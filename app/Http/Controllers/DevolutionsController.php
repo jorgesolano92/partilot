@@ -838,16 +838,12 @@ class DevolutionsController extends Controller
                 }
                 $participationsToSell = $query->pluck('id')->toArray();
             }
-            // Caso 1b: No hay participaciones a devolver pero hay reserve_id (liquidar toda la reserva, todos los sets)
+            // Caso 1b: No hay participaciones a devolver pero hay reserve_id (liquidar pool de inventario, reservas hermanas incluidas)
             elseif (empty($participationsToReturn) && !empty($data['reserve_id']) && $tipoDevolucion !== 'vendedor') {
-                $reserveIdForSell = $data['reserve_id'];
+                $reserveIdForSell = (int) $data['reserve_id'];
                 $reserve = Reserve::forUser(auth()->user())->find($reserveIdForSell);
                 if ($reserve && $reserve->lottery_id == ($data['lottery_id'] ?? null)) {
-                    $setIdsReserve = Set::forUser(auth()->user())
-                        ->where('reserve_id', $reserveIdForSell)
-                        ->where('status', 1)
-                        ->pluck('id')
-                        ->toArray();
+                    $setIdsReserve = $this->setIdsForReserveInventoryPool($reserveIdForSell);
                     $queryReserve = Participation::forUser(auth()->user())
                         ->whereIn('set_id', $setIdsReserve)
                         ->whereIn('status', ['disponible', 'asignada'])
@@ -856,19 +852,15 @@ class DevolutionsController extends Controller
                     $participationsToSell = $queryReserve->pluck('id')->toArray();
                 }
             }
-            // Caso 2: Hay participaciones a devolver. Entidad→admin: el resto de la reserva (todos los sets) se marca vendida. Vendedor→entidad: solo se devuelven las seleccionadas.
+            // Caso 2: Hay participaciones a devolver. Entidad→admin: el resto del pool (hermanas incluidas) se marca vendida. Vendedor→entidad: solo se devuelven las seleccionadas.
             elseif (!empty($participationsToReturn) && $tipoDevolucion !== 'vendedor') {
                 $participations = Participation::forUser(auth()->user())
                     ->whereIn('id', $participationsToReturn)->get();
                 $returnedIds = $participations->pluck('id')->toArray();
-                // Si hay reserve_id: considerar todos los sets de la reserva para "vender" el resto (no solo los sets de las devueltas)
+                // Si hay reserve_id: considerar todos los sets del pool de inventario para "vender" el resto
                 $setIdsToProcess = [];
                 if (!empty($data['reserve_id'])) {
-                    $setIdsToProcess = Set::forUser(auth()->user())
-                        ->where('reserve_id', $data['reserve_id'])
-                        ->where('status', 1)
-                        ->pluck('id')
-                        ->toArray();
+                    $setIdsToProcess = $this->setIdsForReserveInventoryPool((int) $data['reserve_id']);
                 }
                 if (empty($setIdsToProcess)) {
                     $setIdsToProcess = $participations->pluck('set_id')->unique()->toArray();
@@ -935,11 +927,15 @@ class DevolutionsController extends Controller
                     }
                 }
             } elseif (empty($participationsToReturn) && !empty($data['reserve_id']) && $tipoDevolucion !== 'vendedor') {
-                // Liquidar toda la reserva sin devolver: total y liquidación por todos los sets de la reserva
-                $reserveIdCalc = $data['reserve_id'];
+                // Liquidar todo el pool de inventario (reservas hermanas con mismos números)
+                $reserveIdCalc = (int) $data['reserve_id'];
                 $reserveCalc = Reserve::forUser(auth()->user())->find($reserveIdCalc);
                 if ($reserveCalc && $reserveCalc->lottery_id == ($data['lottery_id'] ?? null)) {
-                    $setsReserve = Set::forUser(auth()->user())->where('reserve_id', $reserveIdCalc)->where('status', 1)->get();
+                    $setsReserve = Set::forUser(auth()->user())
+                        ->whereIn('id', $this->setIdsForReserveInventoryPool($reserveIdCalc))
+                        ->orderBy('set_number')
+                        ->orderBy('id')
+                        ->get();
                     foreach ($setsReserve as $set) {
                         // Entidad→admin: físicas no devueltas (incluye ya vendidas) + digitales SOLO vendidas
                         $fisicas = Participation::forUser(auth()->user())
@@ -964,10 +960,7 @@ class DevolutionsController extends Controller
                 $settlementService = app(SellerSettlementRegistrationService::class);
                 $eligible = $settlementService->eligibleParticipations((int) $data['seller_id'], (int) $data['lottery_id']);
                 if (! empty($data['reserve_id'])) {
-                    $setIdsReserve = Set::query()
-                        ->where('reserve_id', (int) $data['reserve_id'])
-                        ->pluck('id')
-                        ->all();
+                    $setIdsReserve = $this->setIdsForReserveInventoryPool((int) $data['reserve_id'], false);
                     $eligible = $eligible->whereIn('set_id', $setIdsReserve)->values();
                 } elseif (! empty($data['set_id'])) {
                     $eligible = $eligible->where('set_id', (int) $data['set_id'])->values();
@@ -980,13 +973,9 @@ class DevolutionsController extends Controller
                 $participations = Participation::forUser(auth()->user())
                     ->whereIn('id', $participationsToReturn)->get();
                 $setIds = $participations->pluck('set_id')->unique()->toArray();
-                // Entidad→admin con reserve_id: liquidación sobre toda la reserva (todos los sets)
+                // Entidad→admin con reserve_id: liquidación sobre todo el pool de inventario
                 if ($tipoDevolucion !== 'vendedor' && !empty($data['reserve_id'])) {
-                    $setIds = Set::forUser(auth()->user())
-                        ->where('reserve_id', $data['reserve_id'])
-                        ->where('status', 1)
-                        ->pluck('id')
-                        ->toArray();
+                    $setIds = $this->setIdsForReserveInventoryPool((int) $data['reserve_id']);
                 }
                 $sellerIdForCalc = $data['seller_id'] ?? null;
                 foreach ($setIds as $setId) {
@@ -1124,11 +1113,7 @@ class DevolutionsController extends Controller
 
                 $setIdsForSpecialPrize = [];
                 if (! empty($data['reserve_id'])) {
-                    $setIdsForSpecialPrize = Set::forUser(auth()->user())
-                        ->where('reserve_id', $data['reserve_id'])
-                        ->where('status', 1)
-                        ->pluck('id')
-                        ->all();
+                    $setIdsForSpecialPrize = $this->setIdsForReserveInventoryPool((int) $data['reserve_id']);
                 } elseif (! empty($data['set_id'])) {
                     $setIdsForSpecialPrize = [(int) $data['set_id']];
                 } else {
@@ -1270,11 +1255,7 @@ class DevolutionsController extends Controller
                 $reserveIdForDigital = Set::forUser(auth()->user())->find((int) $data['set_id'])?->reserve_id;
             }
             if (! $soloDevolucion && $tipoDevolucion !== 'vendedor' && $reserveIdForDigital && !empty($data['entity_id']) && !empty($data['lottery_id'])) {
-                $setIdsReserve = Set::forUser(auth()->user())
-                    ->where('reserve_id', $reserveIdForDigital)
-                    ->where('status', 1)
-                    ->pluck('id')
-                    ->toArray();
+                $setIdsReserve = $this->setIdsForReserveInventoryPool((int) $reserveIdForDigital);
                 if (!empty($setIdsReserve)) {
                     $digitalEntityToReturn = Participation::forUser(auth()->user())
                         ->whereIn('set_id', $setIdsReserve)
@@ -1699,6 +1680,33 @@ class DevolutionsController extends Controller
         }
 
         return (int) $counts->sortDesc()->keys()->first();
+    }
+
+    /**
+     * Reservas hermanas del mismo inventario (misma entidad + sorteo + números jugados).
+     *
+     * @return array<int>
+     */
+    private function siblingReserveIdsForDevolutionPool(int $reserveId): array
+    {
+        return Set::siblingReserveIdsForNumbering($reserveId);
+    }
+
+    /**
+     * Sets del pool de inventario de una reserva (incluye reservas hermanas con los mismos números).
+     * La ficha visual sigue siendo por reserva; el wizard opera sobre el pool compartido.
+     *
+     * @return array<int>
+     */
+    private function setIdsForReserveInventoryPool(int $reserveId, bool $activeOnly = true): array
+    {
+        $siblingIds = $this->siblingReserveIdsForDevolutionPool($reserveId);
+        $query = Set::forUser(auth()->user())->whereIn('reserve_id', $siblingIds);
+        if ($activeOnly) {
+            $query->where('status', 1);
+        }
+
+        return $query->orderBy('set_number')->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**
@@ -2254,19 +2262,55 @@ class DevolutionsController extends Controller
             })
             ->orderBy('id');
 
-        $reserves = $reservesQuery->get()->map(function ($reserve) {
+        // Agrupar por números jugados: mismas cifras = un solo inventario en el wizard
+        $grouped = [];
+        foreach ($reservesQuery->get() as $reserve) {
             $nums = $reserve->reservation_numbers;
-            if (is_array($nums) && count($nums) > 0) {
-                $label = implode(' - ', $nums);
-            } else {
-                $label = 'Reserva #' . str_pad((string) $reserve->id, 5, '0', STR_PAD_LEFT);
+            $key = Set::normalizeReservationNumbersKey(is_array($nums) ? $nums : []);
+            if ($key === '') {
+                $key = 'id:'.$reserve->id;
             }
+            if (! isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'anchor' => $reserve,
+                    'ids' => [],
+                    'numbers' => is_array($nums) ? $nums : [],
+                ];
+            }
+            $grouped[$key]['ids'][] = (int) $reserve->id;
+            // Ancla = reserva más antigua del pool (la que ya usa el backend para expandir hermanas)
+            if ((int) $reserve->id < (int) $grouped[$key]['anchor']->id) {
+                $grouped[$key]['anchor'] = $reserve;
+            }
+        }
+
+        $reserves = collect($grouped)->map(function (array $group) {
+            $anchor = $group['anchor'];
+            $ids = array_values(array_unique($group['ids']));
+            sort($ids);
+            $poolCount = count($ids);
+            $nums = $group['numbers'];
+
+            if (is_array($nums) && count($nums) > 0) {
+                $numbersLabel = 'Números '.implode(' · ', $nums);
+            } else {
+                $numbersLabel = 'Reserva #'.str_pad((string) $anchor->id, 5, '0', STR_PAD_LEFT);
+            }
+
+            if ($poolCount > 1) {
+                $label = $numbersLabel.' · inventario unificado ('.$poolCount.' reservas)';
+            } else {
+                $label = $numbersLabel;
+            }
+
             return [
-                'id' => $reserve->id,
-                'reservation_numbers' => $reserve->reservation_numbers,
+                'id' => (int) $anchor->id,
+                'reservation_numbers' => $nums,
                 'display_label' => $label,
+                'pool_count' => $poolCount,
+                'sibling_ids' => $ids,
             ];
-        });
+        })->values();
 
         return response()->json([
             'success' => true,
@@ -2305,7 +2349,13 @@ class DevolutionsController extends Controller
             return response()->json(['success' => true, 'available_ranges' => []]);
         }
 
-        $sets = $reserve->sets()->orderBy('set_number')->orderBy('id')->get();
+        // Rangos del pool de inventario (reservas hermanas con los mismos números)
+        $poolSetIds = $this->setIdsForReserveInventoryPool((int) $reserveId, false);
+        $sets = Set::forUser(auth()->user())
+            ->whereIn('id', $poolSetIds)
+            ->orderBy('set_number')
+            ->orderBy('id')
+            ->get();
         if ($sets->isEmpty()) {
             return response()->json(['success' => true, 'available_ranges' => []]);
         }
@@ -2487,7 +2537,8 @@ class DevolutionsController extends Controller
         if (!empty($data['set_id'])) {
             $query->where('participations.set_id', $data['set_id']);
         } else {
-            $query->where('reserves.id', $data['reserve_id']);
+            // Pool de inventario: misma reserva + hermanas con los mismos números jugados
+            $query->whereIn('reserves.id', $this->siblingReserveIdsForDevolutionPool((int) $data['reserve_id']));
         }
 
         // Filtro de acceso (mismo criterio que Participation::forUser, con columnas calificadas para evitar ambigüedad con sets.entity_id)
@@ -2680,7 +2731,7 @@ class DevolutionsController extends Controller
         \Log::info('Reserve ID:', [$reserveId]);
         \Log::info('Selected Participations:', $selectedParticipations);
 
-        // Sin participaciones seleccionadas pero con reserve_id: resumen de la reserva (totales entidad o vendedor)
+        // Sin participaciones seleccionadas pero con reserve_id: resumen del pool de inventario (hermanas incluidas)
         if (empty($selectedParticipations) && $reserveId) {
             $reserve = Reserve::forUser(auth()->user())->find($reserveId);
             if (! $reserve || $reserve->lottery_id != $lotteryId) {
@@ -2695,11 +2746,7 @@ class DevolutionsController extends Controller
                     'message' => 'No tienes permisos para consultar liquidación de esta reserva.',
                 ], 403);
             }
-            $setIds = Set::forUser(auth()->user())
-                ->where('reserve_id', $reserveId)
-                ->where('status', 1)
-                ->pluck('id')
-                ->toArray();
+            $setIds = $this->setIdsForReserveInventoryPool((int) $reserveId);
 
             if (empty($setIds)) {
                 return response()->json([
@@ -2744,9 +2791,13 @@ class DevolutionsController extends Controller
 
             // Liquidar sin devolver: importe = físicas no devueltas + digitales vendidas × precio por set
             $totalLiquidationReserve = 0.0;
+            $setsInReserve = Set::forUser(auth()->user())
+                ->whereIn('id', $setIds)
+                ->orderBy('set_number')
+                ->orderBy('id')
+                ->get();
             if ($tipoDevolucion !== 'vendedor') {
                 // Entidad→admin: físicas no devueltas (incluye ya vendidas) + digitales SOLO vendidas
-                $setsInReserve = Set::forUser(auth()->user())->where('reserve_id', $reserveId)->where('status', 1)->get();
                 foreach ($setsInReserve as $set) {
                     $fisicas = Participation::forUser(auth()->user())
                         ->where('set_id', $set->id)
@@ -2765,7 +2816,6 @@ class DevolutionsController extends Controller
                 }
             } else if ($sellerId) {
                 // Vendedor: TODAS las participaciones del vendedor (disponible+asignada+vendida) × PVP (jugado+donación)
-                $setsInReserve = Set::forUser(auth()->user())->where('reserve_id', $reserveId)->where('status', 1)->get();
                 foreach ($setsInReserve as $set) {
                     $q = Participation::forUser(auth()->user())
                         ->where('set_id', $set->id)
@@ -2908,15 +2958,11 @@ class DevolutionsController extends Controller
             ]);
         }
 
-        // Con reserve_id y participaciones seleccionadas: totales siempre de la reserva completa; liquidación solo por las seleccionadas
+        // Con reserve_id y participaciones seleccionadas: totales del pool de inventario; liquidación por las seleccionadas
         if ($reserveId) {
             $reserve = Reserve::forUser(auth()->user())->find($reserveId);
             if ($reserve && $reserve->lottery_id == $lotteryId) {
-                $setIdsReserve = Set::forUser(auth()->user())
-                    ->where('reserve_id', $reserveId)
-                    ->where('status', 1)
-                    ->pluck('id')
-                    ->toArray();
+                $setIdsReserve = $this->setIdsForReserveInventoryPool((int) $reserveId);
                 if (!empty($setIdsReserve)) {
                     $baseQueryReserve = Participation::forUser(auth()->user())
                         ->whereIn('set_id', $setIdsReserve)

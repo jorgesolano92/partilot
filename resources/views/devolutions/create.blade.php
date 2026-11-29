@@ -574,17 +574,30 @@
                                                 <!-- Sección: Selección de Reserva (si hay más de una se muestra el selector) -->
                                                 <div class="col-md-12 mb-3" id="wrapper-seleccion-reserva">
                                                     <div class="form-card bs">
-                                                        <div class="d-flex align-items-center p-3">
+                                                        <div class="d-flex align-items-start p-3">
                                                             <div class="me-3">
                                                                 <img src="{{url('icons_/sets.svg')}}" alt="" width="40px">
                                                             </div>
                                                             <div class="flex-grow-1">
-                                                                <h4 class="m-0 fw-bold">Seleccionar Reserva</h4>
-                                                                <small class="text-muted">Elige la reserva de participaciones</small>
-                                                                <br>
-                                                                <small class="text-info"><i class="ri-information-line"></i> Si solo hay una reserva se selecciona automáticamente</small>
+                                                                <h4 class="m-0 fw-bold">Inventario de la reserva</h4>
+                                                                <small class="text-muted">Por números jugados. Si hay varias opciones distintas, elige una.</small>
+                                                                <div id="reserva-inventario-resumen" class="mt-2" style="display: none;">
+                                                                    <div class="d-flex flex-wrap align-items-baseline gap-2">
+                                                                        <span class="text-muted small">Números:</span>
+                                                                        <span id="reserva-numeros-visibles" class="fw-bold fs-4 text-dark">—</span>
+                                                                    </div>
+                                                                    <div id="reserva-pool-aviso" class="mt-1" style="display: none;">
+                                                                        <span class="badge bg-soft-info text-info">
+                                                                            <i class="ri-stack-line"></i>
+                                                                            <span id="reserva-pool-aviso-texto">Inventario unificado</span>
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+                                                                <small class="text-info d-block mt-1" id="reserva-ayuda-selector">
+                                                                    <i class="ri-information-line"></i> Reservas con los mismos números se tratan como un solo inventario.
+                                                                </small>
                                                             </div>
-                                                            <div style="width: 40%;" id="contenedor-selector-reserva">
+                                                            <div style="width: 40%;" id="contenedor-selector-reserva" class="d-none">
                                                                 <label class="form-label small mb-1">Reserva</label>
                                                                 <div class="input-group input-group-merge group-form">
                                                                     <select class="form-select" id="selector-reserva" style="border-radius: 30px;">
@@ -2268,6 +2281,90 @@ $(document).ready(function() {
         });
     }
 
+    function escapeHtmlAttr(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    function formatearNumerosReserva(numbers) {
+        if (Array.isArray(numbers) && numbers.length > 0) {
+            return numbers.join(' · ');
+        }
+        return '—';
+    }
+
+    function actualizarVistaReservaSeleccionada() {
+        const $wrapper = $('#wrapper-seleccion-reserva');
+        const $resumen = $('#reserva-inventario-resumen');
+        const $aviso = $('#reserva-pool-aviso');
+        const $numeros = $('#reserva-numeros-visibles');
+        const $avisoTexto = $('#reserva-pool-aviso-texto');
+
+        if (!reservaSeleccionada) {
+            $resumen.hide();
+            $aviso.hide();
+            $numeros.text('—');
+            return;
+        }
+
+        $wrapper.removeClass('d-none');
+        $resumen.show();
+        $numeros.text(formatearNumerosReserva(reservaSeleccionada.reservation_numbers));
+
+        const poolCount = parseInt(reservaSeleccionada.pool_count, 10) || 1;
+        if (poolCount > 1) {
+            $avisoTexto.text(
+                'Inventario unificado: se agrupan ' + poolCount + ' reservas con los mismos números'
+            );
+            $aviso.show();
+        } else {
+            $aviso.hide();
+        }
+    }
+
+    function aplicarReservasEnSelector(reserves, emptyMessage) {
+        const selector = $('#selector-reserva');
+        selector.empty().append('<option value="">Seleccionar reserva...</option>');
+        reservaSeleccionada = null;
+
+        if (!reserves || reserves.length === 0) {
+            $('#wrapper-seleccion-reserva').removeClass('d-none');
+            $('#contenedor-selector-reserva').removeClass('d-none');
+            actualizarVistaReservaSeleccionada();
+            mostrarMensaje(emptyMessage, 'warning');
+            return;
+        }
+
+        reserves.forEach(reserve => {
+            const poolCount = reserve.pool_count || 1;
+            const numsJson = escapeHtmlAttr(JSON.stringify(reserve.reservation_numbers || []));
+            selector.append(
+                `<option value="${reserve.id}" data-display-label="${escapeHtmlAttr(reserve.display_label)}" data-pool-count="${poolCount}" data-reservation-numbers='${numsJson}'>${escapeHtmlAttr(reserve.display_label)}</option>`
+            );
+        });
+
+        $('#wrapper-seleccion-reserva').removeClass('d-none');
+
+        if (reserves.length === 1) {
+            // Una sola opción: se selecciona sola y el selector no se muestra
+            reservaSeleccionada = {
+                id: reserves[0].id,
+                display_label: reserves[0].display_label,
+                pool_count: reserves[0].pool_count || 1,
+                reservation_numbers: reserves[0].reservation_numbers || []
+            };
+            selector.val(String(reservaSeleccionada.id));
+            $('#contenedor-selector-reserva').addClass('d-none');
+        } else {
+            $('#contenedor-selector-reserva').removeClass('d-none');
+        }
+
+        actualizarVistaReservaSeleccionada();
+    }
+
     // Función para cargar reservas de la entidad (asignación/devolución por reserva)
     function cargarReservasEntidad() {
         if (!entidadSeleccionada || !sorteoSeleccionado) return;
@@ -2280,27 +2377,10 @@ $(document).ready(function() {
                 lottery_id: sorteoSeleccionado.id
             },
             success: function(response) {
-                const selector = $('#selector-reserva');
-                selector.empty().append('<option value="">Seleccionar reserva...</option>');
-                reservaSeleccionada = null;
-                
-                if (response.success && response.reserves && response.reserves.length > 0) {
-                    response.reserves.forEach(reserve => {
-                        selector.append(`<option value="${reserve.id}" data-display-label="${reserve.display_label}">${reserve.display_label}</option>`);
-                    });
-                    if (response.reserves.length === 1) {
-                        reservaSeleccionada = { id: response.reserves[0].id, display_label: response.reserves[0].display_label };
-                        selector.val(reservaSeleccionada.id);
-                        $('#wrapper-seleccion-reserva').addClass('d-none');
-                    } else {
-                        $('#wrapper-seleccion-reserva').removeClass('d-none');
-                        $('#contenedor-selector-reserva').removeClass('d-none');
-                    }
-                } else {
-                    $('#wrapper-seleccion-reserva').removeClass('d-none');
-                    $('#contenedor-selector-reserva').removeClass('d-none');
-                    mostrarMensaje('No hay reservas disponibles para este sorteo', 'warning');
-                }
+                aplicarReservasEnSelector(
+                    (response.success && response.reserves) ? response.reserves : [],
+                    'No hay reservas disponibles para este sorteo'
+                );
                 actualizarResumenAsignacion();
                 if (typeof actualizarDisponiblesParaDevolver === 'function') actualizarDisponiblesParaDevolver();
             },
@@ -2324,27 +2404,10 @@ $(document).ready(function() {
                 seller_id: vendedorSeleccionado.id
             },
             success: function(response) {
-                const selector = $('#selector-reserva');
-                selector.empty().append('<option value="">Seleccionar reserva...</option>');
-                reservaSeleccionada = null;
-                
-                if (response.success && response.reserves && response.reserves.length > 0) {
-                    response.reserves.forEach(reserve => {
-                        selector.append(`<option value="${reserve.id}" data-display-label="${reserve.display_label}">${reserve.display_label}</option>`);
-                    });
-                    if (response.reserves.length === 1) {
-                        reservaSeleccionada = { id: response.reserves[0].id, display_label: response.reserves[0].display_label };
-                        selector.val(reservaSeleccionada.id);
-                        $('#wrapper-seleccion-reserva').addClass('d-none');
-                    } else {
-                        $('#wrapper-seleccion-reserva').removeClass('d-none');
-                        $('#contenedor-selector-reserva').removeClass('d-none');
-                    }
-                } else {
-                    $('#wrapper-seleccion-reserva').removeClass('d-none');
-                    $('#contenedor-selector-reserva').removeClass('d-none');
-                    mostrarMensaje('No hay reservas con participaciones de este vendedor', 'warning');
-                }
+                aplicarReservasEnSelector(
+                    (response.success && response.reserves) ? response.reserves : [],
+                    'No hay reservas con participaciones de este vendedor'
+                );
                 actualizarResumenAsignacion();
                 if (typeof actualizarDisponiblesParaDevolver === 'function') actualizarDisponiblesParaDevolver();
             },
@@ -2361,13 +2424,23 @@ $(document).ready(function() {
         const selectedOption = $(this).find('option:selected');
         
         if (reserveId) {
+            let numbers = [];
+            try {
+                const raw = selectedOption.attr('data-reservation-numbers');
+                numbers = raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                numbers = [];
+            }
             reservaSeleccionada = {
                 id: reserveId,
-                display_label: selectedOption.data('display-label') || selectedOption.text()
+                display_label: selectedOption.data('display-label') || selectedOption.text(),
+                pool_count: parseInt(selectedOption.data('pool-count'), 10) || 1,
+                reservation_numbers: numbers
             };
         } else {
             reservaSeleccionada = null;
         }
+        actualizarVistaReservaSeleccionada();
         actualizarResumenAsignacion();
         actualizarDisponiblesParaDevolver();
     });
