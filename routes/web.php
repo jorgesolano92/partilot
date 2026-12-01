@@ -689,6 +689,8 @@ Route::get('devolutions/reserves-by-entity', [DevolutionsController::class, 'get
 Route::get('devolutions/participations', [DevolutionsController::class, 'getParticipationsBySellerAndLottery'])->name('devolutions.participations');
 Route::post('devolutions/validate', [DevolutionsController::class, 'validateParticipations'])->name('devolutions.validate');
 Route::get('devolutions/liquidation-summary', [DevolutionsController::class, 'getLiquidationSummary'])->name('devolutions.liquidation-summary');
+Route::get('devolutions/liquidate', [DevolutionsController::class, 'liquidate'])->name('devolutions.liquidate');
+Route::get('devolutions/liquidate/desk', [DevolutionsController::class, 'liquidateDesk'])->name('devolutions.liquidate.desk');
 
 // Rutas para gestión de pagos de devoluciones
 Route::get('devolutions/{id}/payments', [DevolutionsController::class, 'getPayments'])->name('devolutions.payments');

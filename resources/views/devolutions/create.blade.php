@@ -4059,6 +4059,86 @@ $(document).ready(function() {
         }
         return mostrarPasoOriginal(pasoId);
     };
+
+    // Atajo desde /devolutions/liquidate: preselecciona entidad/tipo/sorteo (no cambia Aceptar / Aceptar y liquidar)
+    @if(!empty($liquidateBootstrap) && !empty($liquidateBootstrap['from_liquidate']) && !empty($liquidateBootstrap['entity_id']))
+    (function bootstrapDesdeLiquidar() {
+        const boot = @json($liquidateBootstrap);
+        const waitFor = function(check, done, tries) {
+            tries = tries || 0;
+            if (check()) {
+                done();
+                return;
+            }
+            if (tries > 40) {
+                return;
+            }
+            setTimeout(function() { waitFor(check, done, tries + 1); }, 150);
+        };
+
+        waitFor(function() {
+            return $('#tabla-entidades .seleccionar-entidad[value="' + boot.entity_id + '"]').length > 0;
+        }, function() {
+            const $radio = $('#tabla-entidades .seleccionar-entidad[value="' + boot.entity_id + '"]:not(:disabled)').first();
+            if (!$radio.length) {
+                return;
+            }
+            $radio.prop('checked', true).trigger('change');
+            $('#btn-siguiente-entidad').prop('disabled', false);
+            setTimeout(function() {
+                $('#btn-siguiente-entidad').trigger('click');
+                setTimeout(function() {
+                    if (boot.tipo === 'vendedor') {
+                        $('#btn-devolucion-vendedor').trigger('click');
+                        waitFor(function() {
+                            return boot.seller_id
+                                ? $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').length > 0
+                                : true;
+                        }, function() {
+                            if (boot.seller_id) {
+                                const $seller = $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').first();
+                                if ($seller.length) {
+                                    $seller.prop('checked', true).trigger('change');
+                                    $('#btn-siguiente-vendedor').prop('disabled', false).trigger('click');
+                                }
+                            }
+                            autoSelectSorteo(boot);
+                        });
+                    } else {
+                        $('#btn-devolucion-administracion').trigger('click');
+                        autoSelectSorteo(boot);
+                    }
+                }, 200);
+            }, 120);
+        });
+
+        function autoSelectSorteo(bootCfg) {
+            if (!bootCfg.lottery_id) {
+                return;
+            }
+            waitFor(function() {
+                return $('#tabla-sorteos .seleccionar-sorteo[value="' + bootCfg.lottery_id + '"]').length > 0;
+            }, function() {
+                const $lot = $('#tabla-sorteos .seleccionar-sorteo[value="' + bootCfg.lottery_id + '"]').first();
+                if (!$lot.length) {
+                    return;
+                }
+                $lot.prop('checked', true).trigger('change');
+                $('#btn-siguiente-sorteo').prop('disabled', false);
+                setTimeout(function() {
+                    $('#btn-siguiente-sorteo').trigger('click');
+                    if (bootCfg.reserve_id && bootCfg.tipo === 'administracion') {
+                        waitFor(function() {
+                            return $('#selector-reserva option[value="' + bootCfg.reserve_id + '"]').length > 0;
+                        }, function() {
+                            $('#selector-reserva').val(String(bootCfg.reserve_id)).trigger('change');
+                        });
+                    }
+                }, 150);
+            });
+        }
+    })();
+    @endif
 });
 
 

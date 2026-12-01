@@ -567,7 +567,263 @@ class DevolutionsController extends Controller
         $user = auth()->user();
         $canLiquidateToAdministration = $user->isSuperAdmin() || $user->isAdministration();
 
-        return view('devolutions.create', compact('autoSelectEntityId', 'canLiquidateToAdministration'));
+        // Atajo desde /devolutions/liquidate: preselección sin cambiar el comportamiento del wizard
+        $bootstrapEntityId = (int) $request->query('entity_id', 0) ?: null;
+        $bootstrapLotteryId = (int) $request->query('lottery_id', 0) ?: null;
+        $bootstrapTipo = (string) $request->query('tipo', '');
+        $bootstrapSellerId = (int) $request->query('seller_id', 0) ?: null;
+        $bootstrapReserveId = (int) $request->query('reserve_id', 0) ?: null;
+        if ($bootstrapEntityId && auth()->user()->canAccessEntity($bootstrapEntityId)) {
+            $autoSelectEntityId = $bootstrapEntityId;
+        }
+        $liquidateBootstrap = [
+            'entity_id' => $bootstrapEntityId,
+            'lottery_id' => $bootstrapLotteryId,
+            'tipo' => in_array($bootstrapTipo, ['administracion', 'vendedor'], true) ? $bootstrapTipo : null,
+            'seller_id' => $bootstrapSellerId,
+            'reserve_id' => $bootstrapReserveId,
+            'from_liquidate' => $request->query('from') === 'liquidate',
+        ];
+
+        return view('devolutions.create', compact(
+            'autoSelectEntityId',
+            'canLiquidateToAdministration',
+            'liquidateBootstrap'
+        ));
+    }
+
+    /**
+     * Escritorio de liquidación entidad→administración (atajo desde el index).
+     * No sustituye el wizard: resume y redirige a create para el cierre real.
+     */
+    public function liquidate(Request $request)
+    {
+        if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
+            return $redirect;
+        }
+
+        $user = auth()->user();
+        if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
+            return redirect()->route('devolutions.index')->with(
+                'error',
+                'La liquidación a administración solo la puede tramitar la administración (o superadmin).'
+            );
+        }
+
+        if ($user->isEntityPanelReadOnly()) {
+            return redirect()->route('devolutions.index')->with(
+                'error',
+                'La cuenta de panel de la entidad solo puede consultar devoluciones.'
+            );
+        }
+
+        $entityIds = array_values(array_filter(
+            $user->accessibleEntityIds(),
+            fn ($id) => $user->canViewDevolutionForEntity((int) $id)
+                && $user->canManageEntityDevolutions((int) $id)
+        ));
+
+        $entities = empty($entityIds)
+            ? collect()
+            : Entity::query()->whereIn('id', $entityIds)->where('status', 1)->orderBy('name')->get(['id', 'name']);
+
+        $entityId = (int) $request->query('entity_id', 0) ?: null;
+        $lotteryId = (int) $request->query('lottery_id', 0) ?: null;
+        $desk = null;
+
+        if ($entityId && $lotteryId) {
+            if (! in_array($entityId, $entityIds, true)) {
+                abort(403, 'No tienes permisos para liquidar esta entidad.');
+            }
+            $desk = $this->buildAdministrationLiquidateDesk($entityId, $lotteryId);
+            if ($desk === null) {
+                return redirect()->route('devolutions.liquidate', ['entity_id' => $entityId])
+                    ->with('error', 'No se encontró el sorteo o no hay inventario para liquidar.');
+            }
+        }
+
+        $lotteries = collect();
+        if ($entityId && in_array($entityId, $entityIds, true)) {
+            $lotteries = Lottery::query()
+                ->select(['lotteries.id', 'lotteries.name', 'lotteries.draw_date'])
+                ->join('reserves', 'lotteries.id', '=', 'reserves.lottery_id')
+                ->where('reserves.entity_id', $entityId)
+                ->distinct()
+                ->orderByDesc('lotteries.draw_date')
+                ->get();
+        }
+
+        return view('devolutions.liquidate', compact(
+            'entities',
+            'entityId',
+            'lotteryId',
+            'lotteries',
+            'desk'
+        ));
+    }
+
+    /**
+     * JSON de la ficha (mismo payload que la vista) para refrescar sin recargar.
+     */
+    public function liquidateDesk(Request $request)
+    {
+        if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
+            return $resp;
+        }
+
+        $user = auth()->user();
+        if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos.'], 403);
+        }
+
+        $entityId = (int) $request->query('entity_id', 0);
+        $lotteryId = (int) $request->query('lottery_id', 0);
+        if ($entityId <= 0 || $lotteryId <= 0) {
+            return response()->json(['success' => false, 'message' => 'Faltan entity_id o lottery_id.'], 422);
+        }
+        if (! $user->canAccessEntity($entityId) || ! $user->canManageEntityDevolutions($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para esta entidad.'], 403);
+        }
+
+        $desk = $this->buildAdministrationLiquidateDesk($entityId, $lotteryId);
+        if ($desk === null) {
+            return response()->json(['success' => false, 'message' => 'Sorteo no encontrado.'], 404);
+        }
+
+        return response()->json(['success' => true, 'desk' => $desk]);
+    }
+
+    /**
+     * Resumen operativo entidad+sorteo para el escritorio Liquidar.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function buildAdministrationLiquidateDesk(int $entityId, int $lotteryId): ?array
+    {
+        $entity = Entity::query()->find($entityId);
+        $lottery = Lottery::query()->find($lotteryId);
+        if (! $entity || ! $lottery) {
+            return null;
+        }
+
+        $setIds = Set::forUser(auth()->user())
+            ->where('entity_id', $entityId)
+            ->where('status', 1)
+            ->whereHas('reserve', fn ($q) => $q->where('lottery_id', $lotteryId))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $base = Participation::forUser(auth()->user())
+            ->whereIn('set_id', $setIds)
+            ->where('status', '!=', 'anulada');
+
+        $total = empty($setIds) ? 0 : (clone $base)->count();
+        $fisicas = empty($setIds) ? 0 : (clone $base)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
+        $digitales = empty($setIds) ? 0 : (clone $base)->whereRaw("participation_code LIKE '1D/%'")->count();
+        $vendidas = empty($setIds) ? 0 : (clone $base)->sold()->count();
+        $devueltas = empty($setIds) ? 0 : (clone $base)->where('status', 'devuelta')->count();
+        $disponibles = empty($setIds) ? 0 : (clone $base)->whereIn('status', ['disponible', 'asignada'])->count();
+        $asignadas = empty($setIds) ? 0 : (clone $base)->where('status', 'asignada')->whereNotNull('seller_id')->count();
+
+        // Importe a liquidar (misma idea que liquidar sin devolver: físicas no devueltas + digitales vendidas)
+        $totalLiquidation = 0.0;
+        if (! empty($setIds)) {
+            $sets = Set::forUser(auth()->user())->whereIn('id', $setIds)->get();
+            foreach ($sets as $set) {
+                $fisicasNoDev = Participation::forUser(auth()->user())
+                    ->where('set_id', $set->id)
+                    ->where('status', '!=', 'anulada')
+                    ->where('status', '!=', 'devuelta')
+                    ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                    ->count();
+                $digVendidas = Participation::forUser(auth()->user())
+                    ->where('set_id', $set->id)
+                    ->sold()
+                    ->whereRaw("participation_code LIKE '1D/%'")
+                    ->count();
+                $totalLiquidation += ($fisicasNoDev + $digVendidas) * self::administrationLiquidationUnitPrice($set);
+            }
+        }
+
+        $sellerBreakdown = app(SellerLiquidationService::class)
+            ->pendingBreakdownForEntityLottery($entityId, $lotteryId);
+        $assignedUnsold = (int) array_sum(array_column($sellerBreakdown, 'assigned_unsold'));
+        $sellerPendingAmount = round((float) array_sum(array_column($sellerBreakdown, 'pending_amount')), 2);
+        $blockingSellers = $assignedUnsold > 0 && $sellerPendingAmount > 0.009;
+
+        // Pools de inventario (reservas agrupadas por números) para atajos al wizard
+        $reserves = Reserve::forUser(auth()->user())
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->orderBy('id')
+            ->get(['id', 'reservation_numbers']);
+
+        $pools = [];
+        foreach ($reserves as $reserve) {
+            $nums = $reserve->reservation_numbers;
+            $key = Set::normalizeReservationNumbersKey(is_array($nums) ? $nums : []);
+            if ($key === '') {
+                $key = 'id:'.$reserve->id;
+            }
+            if (! isset($pools[$key])) {
+                $pools[$key] = [
+                    'anchor_id' => (int) $reserve->id,
+                    'ids' => [],
+                    'numbers' => is_array($nums) ? $nums : [],
+                ];
+            }
+            $pools[$key]['ids'][] = (int) $reserve->id;
+            if ((int) $reserve->id < (int) $pools[$key]['anchor_id']) {
+                $pools[$key]['anchor_id'] = (int) $reserve->id;
+            }
+        }
+        $poolRows = [];
+        foreach ($pools as $pool) {
+            $count = count(array_unique($pool['ids']));
+            $numbersLabel = ! empty($pool['numbers'])
+                ? 'Números '.implode(' · ', $pool['numbers'])
+                : 'Reserva #'.str_pad((string) $pool['anchor_id'], 5, '0', STR_PAD_LEFT);
+            if ($count > 1) {
+                $numbersLabel .= ' · inventario unificado ('.$count.' reservas)';
+            }
+            $poolRows[] = [
+                'reserve_id' => $pool['anchor_id'],
+                'label' => $numbersLabel,
+                'pool_count' => $count,
+            ];
+        }
+
+        return [
+            'entity' => ['id' => $entity->id, 'name' => $entity->name],
+            'lottery' => [
+                'id' => $lottery->id,
+                'name' => $lottery->name,
+                'draw_date' => $lottery->draw_date ? $lottery->draw_date->format('d/m/Y') : null,
+            ],
+            'counts' => [
+                'total' => $total,
+                'fisicas' => $fisicas,
+                'digitales' => $digitales,
+                'vendidas' => $vendidas,
+                'devueltas' => $devueltas,
+                'disponibles' => $disponibles,
+                'asignadas' => $asignadas,
+            ],
+            'total_liquidation' => round($totalLiquidation, 2),
+            'blocking_sellers' => $blockingSellers,
+            'assigned_unsold_total' => $assignedUnsold,
+            'seller_pending_amount' => $sellerPendingAmount,
+            'sellers' => $sellerBreakdown,
+            'pools' => $poolRows,
+            'continue_url' => route('devolutions.create', [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+                'tipo' => 'administracion',
+                'from' => 'liquidate',
+            ]),
+            'wizard_help_url' => route('devolutions.create'),
+        ];
     }
 
     /**

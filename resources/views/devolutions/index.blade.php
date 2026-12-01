@@ -59,9 +59,16 @@
                                 <input type="text" class="form-control" placeholder="Liquidación">
                             </div>
                             @unless(Auth::user()->isEntityPanelReadOnly())
-                            <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark float-end">
-                                <i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir
-                            </a>
+                            <div class="float-end d-flex gap-2">
+                                @if(Auth::user()->isSuperAdmin() || Auth::user()->isAdministration())
+                                <a href="{{ route('devolutions.liquidate') }}" style="border-radius: 30px; min-width: 150px;" class="btn btn-md btn-outline-dark">
+                                    <i style="position: relative; top: 2px;" class="ri-money-dollar-circle-line"></i> Liquidar
+                                </a>
+                                @endif
+                                <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark">
+                                    <i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir
+                                </a>
+                            </div>
                             @endunless
                         </h4>
 
@@ -184,11 +191,16 @@
 
                                 <h3 class="mb-0">No hay Devoluciones</h3>
                                 @unless(Auth::user()->isEntityPanelReadOnly())
-                                <small>Añade Devoluciones</small>
+                                <small>Añade Devoluciones o liquida una entidad/sorteo</small>
 
                                 <br>
 
-                                <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark mt-2"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                                <div class="d-flex justify-content-center gap-2 mt-2 flex-wrap">
+                                    @if(Auth::user()->isSuperAdmin() || Auth::user()->isAdministration())
+                                    <a href="{{ route('devolutions.liquidate') }}" style="border-radius: 30px; min-width: 150px;" class="btn btn-md btn-outline-dark"><i style="position: relative; top: 2px;" class="ri-money-dollar-circle-line"></i> Liquidar</a>
+                                    @endif
+                                    <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                                </div>
                                 @else
                                 <small class="text-muted">Puede consultar aquí las devoluciones registradas por el gestor.</small>
                                 @endunless
