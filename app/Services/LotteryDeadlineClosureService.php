@@ -37,10 +37,16 @@ class LotteryDeadlineClosureService
     /**
      * Aplica de inmediato la decisión de administración (asumir deuda / anular por impago).
      *
+     * @param  bool  $ignoreSetDeadline  true = escritorio Liquidar anticipado (todos los sets activos)
      * @return array<string, mixed>
      */
-    public function applyAdminDecision(int $entityId, int $lotteryId, string $decision, bool $force = true): array
-    {
+    public function applyAdminDecision(
+        int $entityId,
+        int $lotteryId,
+        string $decision,
+        bool $force = true,
+        bool $ignoreSetDeadline = false
+    ): array {
         $entity = Entity::query()->findOrFail($entityId);
         $lottery = Lottery::query()->findOrFail($lotteryId);
         $deadline = $this->reminderService->resolveEffectiveDeadline($entity, $lottery) ?? now()->startOfDay();
@@ -54,7 +60,8 @@ class LotteryDeadlineClosureService
             now()->startOfDay(),
             false,
             $force,
-            $decision
+            $decision,
+            $ignoreSetDeadline
         );
     }
 
@@ -140,7 +147,8 @@ class LotteryDeadlineClosureService
         Carbon $asOf,
         bool $dryRun = false,
         bool $force = false,
-        ?string $forcedDecision = null
+        ?string $forcedDecision = null,
+        bool $ignoreSetDeadline = false
     ): array {
         /** @var Entity $entity */
         $entity = $candidate['entity'];
@@ -212,12 +220,15 @@ class LotteryDeadlineClosureService
         }
 
         // AUD-046: solo cerrar sets cuya fecha límite ya ha pasado (no la más temprana de todos).
-        // Si la decisión se aplica en el día 0, permitir sets cuya deadline es hoy o ya pasó.
+        // Día 0 / decisión forzada: deadline hoy o pasada. Escritorio Liquidar: todos los sets activos.
         $setIds = Set::query()
             ->whereIn('reserve_id', $reserveIds)
             ->where('status', 1)
             ->get()
-            ->filter(function (Set $set) use ($lottery, $asOf, $forcedDecision) {
+            ->filter(function (Set $set) use ($lottery, $asOf, $forcedDecision, $ignoreSetDeadline) {
+                if ($ignoreSetDeadline) {
+                    return true;
+                }
                 if ($forcedDecision !== null) {
                     return $this->setDeadlineHasPassedOrIsToday($set, $lottery, $asOf);
                 }
@@ -525,7 +536,7 @@ class LotteryDeadlineClosureService
                             'sale_date' => $now->format('Y-m-d'),
                             'sale_time' => $now->format('H:i:s'),
                             'sale_amount' => $saleAmount,
-                            'notes' => 'Liquidación por asunción de deuda (fecha límite)',
+                            'notes' => 'Liquidación por asunción de deuda',
                             'updated_at' => $now,
                         ]);
                         $details[] = [

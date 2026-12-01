@@ -25,11 +25,14 @@ use App\Services\EntityLotteryPrizePaymentService;
 use App\Services\LegalAcceptanceService;
 use App\Services\SellerLiquidationService;
 use App\Services\SellerSettlementRegistrationService;
+use App\Services\LotteryDeadlineClosureService;
 use App\Models\SellerSettlement;
 use App\Models\SellerSettlementPayment;
+use App\Models\LotteryDeadlineAdminDecision;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 
 class DevolutionsController extends Controller
@@ -691,6 +694,117 @@ class DevolutionsController extends Controller
         }
 
         return response()->json(['success' => true, 'desk' => $desk]);
+    }
+
+    /**
+     * Acciones del escritorio Liquidar: asumir deuda / anular (misma lógica que el modal de fecha límite).
+     * Pagado se resuelve en cliente redirigiendo al wizard.
+     */
+    public function liquidateAction(Request $request, LotteryDeadlineClosureService $closureService)
+    {
+        if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
+            return $redirect;
+        }
+
+        $user = auth()->user();
+        if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
+            return redirect()->route('devolutions.index')->with('error', 'Sin permisos.');
+        }
+        if ($user->isEntityPanelReadOnly()) {
+            return redirect()->route('devolutions.index')->with('error', 'Cuenta de solo lectura.');
+        }
+
+        $validated = $request->validate([
+            'entity_id' => ['required', 'integer', 'exists:entities,id'],
+            'lottery_id' => ['required', 'integer', 'exists:lotteries,id'],
+            'action' => ['required', 'in:assume,annul'],
+        ]);
+
+        $entityId = (int) $validated['entity_id'];
+        $lotteryId = (int) $validated['lottery_id'];
+        $action = $validated['action'];
+
+        if (! $user->canAccessEntity($entityId) || ! $user->canManageEntityDevolutions($entityId)) {
+            abort(403, 'Sin permisos para esta entidad.');
+        }
+
+        $desk = $this->buildAdministrationLiquidateDesk($entityId, $lotteryId);
+        if ($desk === null) {
+            return redirect()->route('devolutions.liquidate', ['entity_id' => $entityId])
+                ->with('error', 'No se encontró el sorteo o no hay inventario.');
+        }
+
+        if (! empty($desk['blocking_sellers'])) {
+            return redirect()->route('devolutions.liquidate', [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+            ])->with('error', 'Primero liquida o recibe devolución de los vendedores con participaciones asignadas.');
+        }
+
+        $decision = $action === 'assume'
+            ? LotteryDeadlineAdminDecision::DECISION_ASSUME_DEBT
+            : LotteryDeadlineAdminDecision::DECISION_ANNUL;
+
+        $notes = $action === 'assume'
+            ? 'Escritorio Liquidar: asunción de deuda (inventario pendiente como liquidado / deuda a 0).'
+            : 'Escritorio Liquidar: anulación por impago (misma lógica que modal fecha límite).';
+
+        try {
+            $closureResult = DB::transaction(function () use ($entityId, $lotteryId, $decision, $user, $notes, $closureService) {
+                LotteryDeadlineAdminDecision::query()->updateOrCreate(
+                    [
+                        'entity_id' => $entityId,
+                        'lottery_id' => $lotteryId,
+                    ],
+                    [
+                        'decision' => $decision,
+                        'user_id' => $user->id,
+                        'notes' => $notes,
+                    ]
+                );
+
+                // ignoreSetDeadline: permite anticipar el cierre sin esperar al día de la fecha límite
+                return $closureService->applyAdminDecision($entityId, $lotteryId, $decision, true, true);
+            });
+        } catch (\Throwable $e) {
+            Log::error('Error en liquidateAction: '.$e->getMessage(), [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+                'action' => $action,
+            ]);
+
+            return redirect()->route('devolutions.liquidate', [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+            ])->with('error', 'No se pudo aplicar la acción: '.$e->getMessage());
+        }
+
+        if (($closureResult['stat_key'] ?? null) === 'failed') {
+            return redirect()->route('devolutions.liquidate', [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+            ])->with('error', $closureResult['message'] ?? 'Error al procesar el cierre.');
+        }
+
+        if (($closureResult['stat_key'] ?? null) === 'skipped') {
+            return redirect()->route('devolutions.liquidate', [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+            ])->with('error', $closureResult['message'] ?? 'No había nada pendiente que procesar.');
+        }
+
+        $message = $action === 'assume'
+            ? 'Deuda asumida: el inventario pendiente se liquidó como vendido y el importe a liquidar queda a 0.'
+            : 'Participaciones pendientes anuladas por impago. Al escanear mostrarán que no son válidas.';
+
+        if (! empty($closureResult['message'])) {
+            $message .= ' '.$closureResult['message'];
+        }
+
+        return redirect()->route('devolutions.liquidate', [
+            'entity_id' => $entityId,
+            'lottery_id' => $lotteryId,
+        ])->with('success', $message);
     }
 
     /**

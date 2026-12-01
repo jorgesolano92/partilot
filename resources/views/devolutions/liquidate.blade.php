@@ -30,9 +30,10 @@
             <div class="card">
                 <div class="card-body">
                     <p class="text-muted mb-3">
-                        Escritorio de cierre para administración: resume el inventario de la entidad en un sorteo,
-                        bloquea si aún hay participaciones asignadas a vendedores con deuda, y continúa en el wizard
-                        de devoluciones (Aceptar / Aceptar y liquidar) para el cierre real.
+                        Escritorio de cierre para administración: resume el inventario, bloquea si hay deuda de
+                        vendedores y ofrece las mismas salidas que el wizard / modal de fecha límite:
+                        <strong>Pagado</strong> (cobro en mano → wizard), <strong>Asumir</strong> (deuda a 0) o
+                        <strong>Anular</strong> (impago).
                     </p>
 
                     <form method="get" action="{{ route('devolutions.liquidate') }}" class="row g-3 align-items-end mb-4">
@@ -169,26 +170,52 @@
                             </div>
                         @endif
 
-                        <div class="d-flex flex-wrap gap-2 align-items-center">
-                            @if(!$blocking)
-                                <a href="{{ $desk['continue_url'] }}" class="btn btn-dark" style="border-radius: 30px;">
-                                    Continuar liquidación
+                        <div class="mb-2">
+                            <div class="text-muted small mb-2">Elige cómo cerrar esta liquidación:</div>
+                            <div class="d-flex flex-wrap gap-2 align-items-center">
+                                @if(!$blocking)
+                                    <button type="button" class="btn btn-success" style="border-radius: 30px;"
+                                            id="btn-liquidate-paid"
+                                            data-continue-url="{{ $desk['continue_url'] }}">
+                                        Pagado
+                                    </button>
+                                    <form method="post" action="{{ route('devolutions.liquidate.action') }}" class="d-inline"
+                                          id="form-liquidate-assume">
+                                        @csrf
+                                        <input type="hidden" name="entity_id" value="{{ $desk['entity']['id'] }}">
+                                        <input type="hidden" name="lottery_id" value="{{ $desk['lottery']['id'] }}">
+                                        <input type="hidden" name="action" value="assume">
+                                        <button type="submit" class="btn btn-warning" style="border-radius: 30px;" id="btn-liquidate-assume">
+                                            Asumir deuda
+                                        </button>
+                                    </form>
+                                    <form method="post" action="{{ route('devolutions.liquidate.action') }}" class="d-inline"
+                                          id="form-liquidate-annul">
+                                        @csrf
+                                        <input type="hidden" name="entity_id" value="{{ $desk['entity']['id'] }}">
+                                        <input type="hidden" name="lottery_id" value="{{ $desk['lottery']['id'] }}">
+                                        <input type="hidden" name="action" value="annul">
+                                        <button type="submit" class="btn btn-danger" style="border-radius: 30px;" id="btn-liquidate-annul">
+                                            Anular
+                                        </button>
+                                    </form>
+                                @else
+                                    <button type="button" class="btn btn-success" style="border-radius: 30px;" disabled>Pagado</button>
+                                    <button type="button" class="btn btn-warning" style="border-radius: 30px;" disabled>Asumir deuda</button>
+                                    <button type="button" class="btn btn-danger" style="border-radius: 30px;" disabled>Anular</button>
+                                @endif
+                                <a href="{{ $desk['wizard_help_url'] }}" class="btn btn-outline-secondary" style="border-radius: 30px;">
+                                    Ir al wizard
                                 </a>
-                            @else
-                                <button type="button" class="btn btn-dark" style="border-radius: 30px;" disabled>
-                                    Continuar liquidación
-                                </button>
-                            @endif
-                            <a href="{{ $desk['wizard_help_url'] }}" class="btn btn-outline-secondary" style="border-radius: 30px;">
-                                Ir al wizard de devoluciones
-                            </a>
-                            <a href="{{ route('devolutions.index') }}" class="btn btn-light" style="border-radius: 30px;">
-                                Volver al listado
-                            </a>
+                                <a href="{{ route('devolutions.index') }}" class="btn btn-light" style="border-radius: 30px;">
+                                    Volver al listado
+                                </a>
+                            </div>
                         </div>
                         <small class="text-muted d-block mt-2">
-                            El cierre definitivo (pagos, modalidad de premios y confirmación) se hace en el wizard,
-                            igual que «Aceptar y liquidar». Esta pantalla no sustituye ese flujo.
+                            <strong>Pagado:</strong> cobro recibido → wizard (devolver + liquidar).<br>
+                            <strong>Asumir:</strong> el pendiente se marca liquidado y la deuda queda a 0 (como el modal de fecha límite).<br>
+                            <strong>Anular:</strong> impago → participaciones no válidas al escanear (como el modal).
                         </small>
                     @elseif($entityId && !$lotteryId)
                         <div class="alert alert-light border">Elige un sorteo y pulsa «Ver resumen».</div>
@@ -211,6 +238,48 @@ $(function () {
             return;
         }
         window.location = "{{ route('devolutions.liquidate') }}?entity_id=" + encodeURIComponent(entityId);
+    });
+
+    $('#btn-liquidate-paid').on('click', function () {
+        const url = $(this).data('continue-url');
+        const ok = window.confirm(
+            'PAGADO\n\n' +
+            'Confirmas que ya tienes el dinero y quieres el paso corto de liquidación:\n' +
+            'se abrirá el wizard de devolución a administración para devolver lo pendiente y registrar la liquidación ' +
+            '(mismo flujo que «Aceptar y liquidar»).\n\n' +
+            '¿Continuar?'
+        );
+        if (ok && url) {
+            window.location = url;
+        }
+    });
+
+    $('#form-liquidate-assume').on('submit', function (e) {
+        const ok = window.confirm(
+            'ASUMIR DEUDA\n\n' +
+            'Se asumirá la deuda de esta entidad/sorteo:\n' +
+            '· El inventario pendiente se tratará como vendido/liquidado.\n' +
+            '· El importe a liquidar quedará a 0.\n' +
+            '· Misma lógica que el modal de fecha límite (también anticipable desde aquí).\n\n' +
+            '¿Confirmas asumir la deuda?'
+        );
+        if (!ok) {
+            e.preventDefault();
+        }
+    });
+
+    $('#form-liquidate-annul').on('submit', function (e) {
+        const ok = window.confirm(
+            'ANULAR POR IMPAGO\n\n' +
+            'Se anularán las participaciones pendientes:\n' +
+            '· Quedarán no válidas al escanear.\n' +
+            '· Misma lógica que el modal de fecha límite (también anticipable desde aquí).\n\n' +
+            'Esta acción no se puede deshacer fácilmente.\n\n' +
+            '¿Confirmas anular?'
+        );
+        if (!ok) {
+            e.preventDefault();
+        }
     });
 });
 </script>

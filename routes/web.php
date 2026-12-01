@@ -691,6 +691,7 @@ Route::post('devolutions/validate', [DevolutionsController::class, 'validatePart
 Route::get('devolutions/liquidation-summary', [DevolutionsController::class, 'getLiquidationSummary'])->name('devolutions.liquidation-summary');
 Route::get('devolutions/liquidate', [DevolutionsController::class, 'liquidate'])->name('devolutions.liquidate');
 Route::get('devolutions/liquidate/desk', [DevolutionsController::class, 'liquidateDesk'])->name('devolutions.liquidate.desk');
+Route::post('devolutions/liquidate/action', [DevolutionsController::class, 'liquidateAction'])->name('devolutions.liquidate.action');
 
 // Rutas para gestión de pagos de devoluciones
 Route::get('devolutions/{id}/payments', [DevolutionsController::class, 'getPayments'])->name('devolutions.payments');
