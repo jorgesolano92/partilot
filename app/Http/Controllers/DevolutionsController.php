@@ -697,8 +697,8 @@ class DevolutionsController extends Controller
     }
 
     /**
-     * Acciones del escritorio Liquidar: asumir deuda / anular (misma lógica que el modal de fecha límite).
-     * Pagado se resuelve en cliente redirigiendo al wizard.
+     * Acciones del escritorio Liquidar: Pagado (cierre directo), asumir deuda / anular (modal fecha límite).
+     * El wizard de devoluciones (Aceptar / Aceptar y liquidar) se mantiene intacto.
      */
     public function liquidateAction(Request $request, LotteryDeadlineClosureService $closureService)
     {
@@ -717,7 +717,7 @@ class DevolutionsController extends Controller
         $validated = $request->validate([
             'entity_id' => ['required', 'integer', 'exists:entities,id'],
             'lottery_id' => ['required', 'integer', 'exists:lotteries,id'],
-            'action' => ['required', 'in:assume,annul'],
+            'action' => ['required', 'in:paid,assume,annul'],
         ]);
 
         $entityId = (int) $validated['entity_id'];
@@ -738,34 +738,38 @@ class DevolutionsController extends Controller
             return redirect()->route('devolutions.liquidate', [
                 'entity_id' => $entityId,
                 'lottery_id' => $lotteryId,
-            ])->with('error', 'Primero liquida o recibe devolución de los vendedores con participaciones asignadas.');
+            ])->with('error', 'Todavía hay participaciones asignadas a vendedores; liquida esos vendedores para continuar.');
         }
 
-        $decision = $action === 'assume'
-            ? LotteryDeadlineAdminDecision::DECISION_ASSUME_DEBT
-            : LotteryDeadlineAdminDecision::DECISION_ANNUL;
-
-        $notes = $action === 'assume'
-            ? 'Escritorio Liquidar: asunción de deuda (inventario pendiente como liquidado / deuda a 0).'
-            : 'Escritorio Liquidar: anulación por impago (misma lógica que modal fecha límite).';
-
         try {
-            $closureResult = DB::transaction(function () use ($entityId, $lotteryId, $decision, $user, $notes, $closureService) {
-                LotteryDeadlineAdminDecision::query()->updateOrCreate(
-                    [
-                        'entity_id' => $entityId,
-                        'lottery_id' => $lotteryId,
-                    ],
-                    [
-                        'decision' => $decision,
-                        'user_id' => $user->id,
-                        'notes' => $notes,
-                    ]
-                );
+            if ($action === 'paid') {
+                $closureResult = $closureService->applyPaidLiquidation($entityId, $lotteryId, (int) $user->id, true);
+            } else {
+                $decision = $action === 'assume'
+                    ? LotteryDeadlineAdminDecision::DECISION_ASSUME_DEBT
+                    : LotteryDeadlineAdminDecision::DECISION_ANNUL;
 
-                // ignoreSetDeadline: permite anticipar el cierre sin esperar al día de la fecha límite
-                return $closureService->applyAdminDecision($entityId, $lotteryId, $decision, true, true);
-            });
+                $notes = $action === 'assume'
+                    ? 'Escritorio Liquidar: asunción de deuda (inventario pendiente como liquidado / deuda a 0).'
+                    : 'Escritorio Liquidar: anulación por impago (misma lógica que modal fecha límite).';
+
+                $closureResult = DB::transaction(function () use ($entityId, $lotteryId, $decision, $user, $notes, $closureService) {
+                    LotteryDeadlineAdminDecision::query()->updateOrCreate(
+                        [
+                            'entity_id' => $entityId,
+                            'lottery_id' => $lotteryId,
+                        ],
+                        [
+                            'decision' => $decision,
+                            'user_id' => $user->id,
+                            'notes' => $notes,
+                        ]
+                    );
+
+                    // ignoreSetDeadline: permite anticipar el cierre sin esperar al día de la fecha límite
+                    return $closureService->applyAdminDecision($entityId, $lotteryId, $decision, true, true);
+                });
+            }
         } catch (\Throwable $e) {
             Log::error('Error en liquidateAction: '.$e->getMessage(), [
                 'entity_id' => $entityId,
@@ -793,9 +797,11 @@ class DevolutionsController extends Controller
             ])->with('error', $closureResult['message'] ?? 'No había nada pendiente que procesar.');
         }
 
-        $message = $action === 'assume'
-            ? 'Deuda asumida: el inventario pendiente se liquidó como vendido y el importe a liquidar queda a 0.'
-            : 'Participaciones pendientes anuladas por impago. Al escanear mostrarán que no son válidas.';
+        $message = match ($action) {
+            'paid' => 'Cobro confirmado: liquidación cerrada desde el escritorio y pago registrado.',
+            'assume' => 'Deuda asumida: el inventario pendiente se liquidó como vendido y el importe a liquidar queda a 0. Al escanear siguen siendo válidas.',
+            default => 'Participaciones pendientes anuladas por impago. Al escanear mostrarán que no son válidas.',
+        };
 
         if (! empty($closureResult['message'])) {
             $message .= ' '.$closureResult['message'];
@@ -841,7 +847,12 @@ class DevolutionsController extends Controller
         $asignadas = empty($setIds) ? 0 : (clone $base)->where('status', 'asignada')->whereNotNull('seller_id')->count();
 
         // Importe a liquidar (misma idea que liquidar sin devolver: físicas no devueltas + digitales vendidas)
+        // Desglose lotería / donativo / a pagar a administración (según LOTTERY_DONATION_RECIPIENT).
         $totalLiquidation = 0.0;
+        $lotteryAmount = 0.0;
+        $donationAmount = 0.0;
+        $pvpAmount = 0.0;
+        $liquidatableCount = 0;
         if (! empty($setIds)) {
             $sets = Set::forUser(auth()->user())->whereIn('id', $setIds)->get();
             foreach ($sets as $set) {
@@ -856,7 +867,16 @@ class DevolutionsController extends Controller
                     ->sold()
                     ->whereRaw("participation_code LIKE '1D/%'")
                     ->count();
-                $totalLiquidation += ($fisicasNoDev + $digVendidas) * self::administrationLiquidationUnitPrice($set);
+                $count = $fisicasNoDev + $digVendidas;
+                $liquidatableCount += $count;
+                $played = round((float) ($set->played_amount ?? 0), 2);
+                $donation = round((float) ($set->donation_amount ?? 0), 2);
+                $pvp = round($set->pricePerParticipation(), 2);
+                $adminUnit = self::administrationLiquidationUnitPrice($set);
+                $lotteryAmount += $count * $played;
+                $donationAmount += $count * $donation;
+                $pvpAmount += $count * $pvp;
+                $totalLiquidation += $count * $adminUnit;
             }
         }
 
@@ -925,6 +945,13 @@ class DevolutionsController extends Controller
                 'asignadas' => $asignadas,
             ],
             'total_liquidation' => round($totalLiquidation, 2),
+            'amounts' => [
+                'liquidatable_count' => $liquidatableCount,
+                'lottery' => round($lotteryAmount, 2),
+                'donation' => round($donationAmount, 2),
+                'pvp' => round($pvpAmount, 2),
+                'to_administration' => round($totalLiquidation, 2),
+            ],
             'blocking_sellers' => $blockingSellers,
             'assigned_unsold_total' => $assignedUnsold,
             'seller_pending_amount' => $sellerPendingAmount,

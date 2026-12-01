@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Devolution;
 use App\Models\DevolutionDetail;
+use App\Models\DevolutionPayment;
 use App\Models\Entity;
 use App\Models\EntityLotteryPrizeSetting;
 use App\Models\Lottery;
@@ -63,6 +64,293 @@ class LotteryDeadlineClosureService
             $decision,
             $ignoreSetDeadline
         );
+    }
+
+    /**
+     * Cierre directo desde escritorio Liquidar con cobro ya comprobado:
+     * cierra inventario pendiente (vender físicas / devolver digitales) y registra el pago completo.
+     *
+     * @return array<string, mixed>
+     */
+    public function applyPaidLiquidation(
+        int $entityId,
+        int $lotteryId,
+        int $userId,
+        bool $ignoreSetDeadline = true
+    ): array {
+        $entity = Entity::query()->findOrFail($entityId);
+        $lottery = Lottery::query()->findOrFail($lotteryId);
+        $deadline = $this->reminderService->resolveEffectiveDeadline($entity, $lottery) ?? now()->startOfDay();
+        $label = "Entidad #{$entity->id} ({$entity->name}) · Sorteo #{$lottery->id} ({$lottery->displayLabel()})";
+
+        if ($this->requiresSpecialPrizeSettlement($lottery)) {
+            return $this->result(
+                'skipped',
+                $label,
+                'Este sorteo requiere asignación manual de premio especial. Usa el wizard de devoluciones (Aceptar y liquidar).',
+                LotteryDeadlineClosureLog::STATUS_SKIPPED_SPECIAL_PRIZE
+            );
+        }
+
+        $reserveIds = Reserve::query()
+            ->where('entity_id', $entity->id)
+            ->where('lottery_id', $lottery->id)
+            ->where('status', 1)
+            ->pluck('id')
+            ->all();
+
+        if ($reserveIds === []) {
+            return $this->result(
+                'skipped',
+                $label,
+                'Sin reserva activa.',
+                LotteryDeadlineClosureLog::STATUS_SKIPPED_NO_PENDING
+            );
+        }
+
+        $asOf = now()->startOfDay();
+        $setIds = Set::query()
+            ->whereIn('reserve_id', $reserveIds)
+            ->where('status', 1)
+            ->get()
+            ->filter(function (Set $set) use ($lottery, $asOf, $ignoreSetDeadline) {
+                if ($ignoreSetDeadline) {
+                    return true;
+                }
+
+                return $this->setDeadlineHasPassedOrIsToday($set, $lottery, $asOf);
+            })
+            ->pluck('id')
+            ->all();
+
+        if ($setIds === []) {
+            return $this->result(
+                'skipped',
+                $label,
+                'Sin sets activos para liquidar.',
+                LotteryDeadlineClosureLog::STATUS_SKIPPED_NO_PENDING
+            );
+        }
+
+        $physicalToSell = Participation::query()
+            ->where('entity_id', $entity->id)
+            ->whereIn('set_id', $setIds)
+            ->whereIn('status', ['disponible', 'asignada'])
+            ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+            ->pluck('id')
+            ->all();
+
+        $digitalToReturn = Participation::query()
+            ->where('entity_id', $entity->id)
+            ->whereIn('set_id', $setIds)
+            ->whereRaw("participation_code LIKE '1D/%'")
+            ->whereIn('status', ['disponible', 'asignada'])
+            ->pluck('id')
+            ->all();
+
+        // Importe a cobrar: mismas reglas que el escritorio (físicas no devueltas + digitales vendidas)
+        $totalLiquidation = $this->calculateDeskLiquidationAmount($setIds);
+
+        if ($physicalToSell === [] && $digitalToReturn === [] && $totalLiquidation <= 0.009) {
+            return $this->result(
+                'skipped',
+                $label,
+                'No hay participaciones ni importe pendiente de liquidar.',
+                LotteryDeadlineClosureLog::STATUS_SKIPPED_NO_PENDING
+            );
+        }
+
+        try {
+            $devolutionId = DB::transaction(function () use (
+                $entity,
+                $lottery,
+                $deadline,
+                $physicalToSell,
+                $digitalToReturn,
+                $totalLiquidation,
+                $userId
+            ) {
+                $this->deletePreviousLogs($entity->id, $lottery->id);
+
+                $now = now();
+                $returnReason = 'Liquidación por cobro confirmado (escritorio Liquidar)';
+                $totalParticipations = count($physicalToSell) + count($digitalToReturn);
+
+                $devolution = Devolution::create([
+                    'entity_id' => $entity->id,
+                    'lottery_id' => $lottery->id,
+                    'seller_id' => null,
+                    'user_id' => $userId,
+                    'total_participations' => $totalParticipations,
+                    'total_liquidation' => $totalLiquidation,
+                    'return_reason' => $returnReason,
+                    'devolution_date' => $now->format('Y-m-d'),
+                    'devolution_time' => $now->format('H:i:s'),
+                    'status' => 'procesada',
+                    'notes' => 'Liquidación Pagado desde escritorio Liquidar — cobro comprobado ('.$deadline->format('d/m/Y').')',
+                    'special_prize_settlement' => null,
+                ]);
+
+                if ($digitalToReturn !== []) {
+                    Participation::query()->whereIn('id', $digitalToReturn)->orderBy('id')->chunkById(200, function ($chunk) use ($now, $returnReason, $userId, $devolution) {
+                        $details = [];
+                        foreach ($chunk as $participation) {
+                            Participation::whereKey($participation->id)->update([
+                                'status' => 'devuelta',
+                                'return_date' => $now->format('Y-m-d'),
+                                'return_time' => $now->format('H:i:s'),
+                                'return_reason' => $returnReason.' (digitales no vendidas)',
+                                'returned_by' => $userId,
+                                'updated_at' => $now,
+                            ]);
+                            $details[] = [
+                                'devolution_id' => $devolution->id,
+                                'participation_id' => $participation->id,
+                                'action' => 'devolver',
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ];
+                        }
+                        if ($details !== []) {
+                            DevolutionDetail::insert($details);
+                        }
+                    });
+                }
+
+                if ($physicalToSell !== []) {
+                    Participation::query()->with('set')->whereIn('id', $physicalToSell)->orderBy('id')->chunkById(200, function ($chunk) use ($now, $devolution) {
+                        $details = [];
+                        foreach ($chunk as $participation) {
+                            $saleAmount = $participation->set ? $this->pricePerParticipationSet($participation->set) : 0;
+                            Participation::whereKey($participation->id)->update([
+                                'status' => 'vendida',
+                                'sale_date' => $now->format('Y-m-d'),
+                                'sale_time' => $now->format('H:i:s'),
+                                'sale_amount' => $saleAmount,
+                                'notes' => 'Liquidación por cobro confirmado',
+                                'updated_at' => $now,
+                            ]);
+                            $details[] = [
+                                'devolution_id' => $devolution->id,
+                                'participation_id' => $participation->id,
+                                'action' => 'vender',
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ];
+                        }
+                        if ($details !== []) {
+                            DevolutionDetail::insert($details);
+                        }
+                    });
+                }
+
+                if ($totalLiquidation > 0.009) {
+                    DevolutionPayment::create([
+                        'devolution_id' => $devolution->id,
+                        'amount' => $totalLiquidation,
+                        'payment_method' => 'efectivo',
+                        'from_number' => null,
+                        'notes' => 'Pago de liquidación — cobro confirmado en escritorio Liquidar',
+                        'payment_date' => $now,
+                    ]);
+                }
+
+                LotteryDeadlineClosureLog::create([
+                    'entity_id' => $entity->id,
+                    'lottery_id' => $lottery->id,
+                    'effective_deadline' => $deadline->toDateString(),
+                    'devolution_id' => $devolution->id,
+                    'participations_sold' => count($physicalToSell),
+                    'participations_returned_digital' => count($digitalToReturn),
+                    'total_liquidation' => $totalLiquidation,
+                    'status' => LotteryDeadlineClosureLog::STATUS_COMPLETED,
+                    'message' => 'Liquidación Pagado (escritorio) completada.',
+                    'processed_at' => $now,
+                ]);
+
+                return $devolution->id;
+            });
+
+            try {
+                $alreadyLocked = EntityLotteryPrizeSetting::query()
+                    ->where('entity_id', $entity->id)
+                    ->where('lottery_id', $lottery->id)
+                    ->whereNotNull('mode_locked_at')
+                    ->exists();
+                if (! $alreadyLocked) {
+                    app(EntityLotteryPrizePaymentService::class)->lockModeFromDevolution(
+                        (int) $entity->id,
+                        (int) $lottery->id,
+                        EntityLotteryPrizeSetting::MODE_PRESENCIAL,
+                        $userId
+                    );
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Liquidar Pagado: no se pudo fijar modalidad de premios: '.$e->getMessage());
+            }
+
+            return $this->result(
+                'completed',
+                $label,
+                "Liquidación Pagado completada. Devolución #{$devolutionId}, cobro registrado {$totalLiquidation} €.",
+                LotteryDeadlineClosureLog::STATUS_COMPLETED,
+                [
+                    'devolution_id' => $devolutionId,
+                    'participations_sold' => count($physicalToSell),
+                    'participations_returned_digital' => count($digitalToReturn),
+                    'total_liquidation' => $totalLiquidation,
+                ]
+            );
+        } catch (\Throwable $e) {
+            LotteryDeadlineClosureLog::create([
+                'entity_id' => $entity->id,
+                'lottery_id' => $lottery->id,
+                'effective_deadline' => $deadline->toDateString(),
+                'devolution_id' => null,
+                'participations_sold' => 0,
+                'participations_returned_digital' => 0,
+                'total_liquidation' => 0,
+                'status' => LotteryDeadlineClosureLog::STATUS_FAILED,
+                'message' => $e->getMessage(),
+                'processed_at' => now(),
+            ]);
+
+            return $this->result(
+                'failed',
+                $label,
+                $e->getMessage(),
+                LotteryDeadlineClosureLog::STATUS_FAILED
+            );
+        }
+    }
+
+    /**
+     * @param  array<int>  $setIds
+     */
+    private function calculateDeskLiquidationAmount(array $setIds): float
+    {
+        if ($setIds === []) {
+            return 0.0;
+        }
+
+        $total = 0.0;
+        $sets = Set::query()->whereIn('id', $setIds)->get();
+        foreach ($sets as $set) {
+            $fisicasNoDev = Participation::query()
+                ->where('set_id', $set->id)
+                ->where('status', '!=', 'anulada')
+                ->where('status', '!=', 'devuelta')
+                ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                ->count();
+            $digVendidas = Participation::query()
+                ->where('set_id', $set->id)
+                ->sold()
+                ->whereRaw("participation_code LIKE '1D/%'")
+                ->count();
+            $total += ($fisicasNoDev + $digVendidas) * $this->administrationLiquidationUnitPrice($set);
+        }
+
+        return round($total, 2);
     }
 
     /**

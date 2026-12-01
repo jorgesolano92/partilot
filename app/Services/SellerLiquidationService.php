@@ -64,7 +64,7 @@ class SellerLiquidationService
      * Desglose por vendedor previo a devolución/liquidación a administración:
      * importe pendiente y participaciones aún asignadas (no vendidas) que deben devolverse antes.
      *
-     * @return list<array{seller_id: int, name: string, pending_amount: float, physical_in_hand: int, assigned_unsold: int}>
+     * @return list<array{seller_id: int, name: string, pending_amount: float, physical_in_hand: int, assigned_unsold: int, participations: list<array{id: int, code: string, set_label: string, is_digital: bool}>}>
      */
     public function pendingBreakdownForEntityLottery(int $entityId, int $lotteryId): array
     {
@@ -96,6 +96,26 @@ class SellerLiquidationService
             ->groupBy('seller_id')
             ->pluck('total', 'seller_id');
 
+        $assignedParticipations = (clone $assignedBase)
+            ->with(['set:id,set_number'])
+            ->orderBy('seller_id')
+            ->orderBy('id')
+            ->limit(300)
+            ->get(['id', 'seller_id', 'set_id', 'participation_code']);
+
+        $participationsBySeller = [];
+        foreach ($assignedParticipations as $participation) {
+            $sid = (int) $participation->seller_id;
+            $code = (string) ($participation->participation_code ?? '');
+            $setNumber = $participation->set?->set_number;
+            $participationsBySeller[$sid][] = [
+                'id' => (int) $participation->id,
+                'code' => $code !== '' ? $code : ('#'.$participation->id),
+                'set_label' => $setNumber !== null ? ('Set '.$setNumber) : ('Set #'.(int) $participation->set_id),
+                'is_digital' => str_starts_with($code, '1D/'),
+            ];
+        }
+
         $rows = [];
         foreach ($sellers as $seller) {
             $pending = round((float) ($pendingBySeller[$seller->id] ?? 0), 2);
@@ -114,6 +134,7 @@ class SellerLiquidationService
                 'pending_amount' => $pending,
                 'physical_in_hand' => $physical,
                 'assigned_unsold' => $assigned,
+                'participations' => $participationsBySeller[(int) $seller->id] ?? [],
             ];
         }
 

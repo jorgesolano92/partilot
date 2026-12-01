@@ -30,10 +30,10 @@
             <div class="card">
                 <div class="card-body">
                     <p class="text-muted mb-3">
-                        Escritorio de cierre para administración: resume el inventario, bloquea si hay deuda de
-                        vendedores y ofrece las mismas salidas que el wizard / modal de fecha límite:
-                        <strong>Pagado</strong> (cobro en mano → wizard), <strong>Asumir</strong> (deuda a 0) o
-                        <strong>Anular</strong> (impago).
+                        Escritorio de cierre para administración: resume inventario e importe (lotería + donativo),
+                        bloquea si hay participaciones asignadas a vendedores y permite cerrar con
+                        <strong>Pagado</strong> (cobro comprobado, cierre directo), <strong>Asumir</strong> o
+                        <strong>Anular</strong>. El wizard de devoluciones no se sustituye.
                     </p>
 
                     <form method="get" action="{{ route('devolutions.liquidate') }}" class="row g-3 align-items-end mb-4">
@@ -75,6 +75,9 @@
                             $blocking = !empty($desk['blocking_sellers']);
                         @endphp
 
+                        @php
+                            $amounts = $desk['amounts'] ?? [];
+                        @endphp
                         <div class="border rounded-3 p-3 mb-3">
                             <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
                                 <div>
@@ -87,9 +90,33 @@
                                     </small>
                                 </div>
                                 <div class="text-end">
-                                    <div class="text-muted small">Importe estimado a liquidar</div>
+                                    <div class="text-muted small">La entidad tiene que pagar a administración</div>
                                     <div class="fs-4 fw-bold text-danger">
-                                        {{ number_format($desk['total_liquidation'], 2, ',', '.') }} €
+                                        {{ number_format($amounts['to_administration'] ?? $desk['total_liquidation'], 2, ',', '.') }} €
+                                    </div>
+                                    <div class="small text-muted">
+                                        {{ (int) ($amounts['liquidatable_count'] ?? 0) }} participación(es) a liquidar
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="row g-2 mb-2">
+                                <div class="col-md-4">
+                                    <div class="border rounded p-2 h-100">
+                                        <small class="text-muted d-block">Lotería</small>
+                                        <strong>{{ number_format($amounts['lottery'] ?? 0, 2, ',', '.') }} €</strong>
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
+                                    <div class="border rounded p-2 h-100">
+                                        <small class="text-muted d-block">Donativo</small>
+                                        <strong>{{ number_format($amounts['donation'] ?? 0, 2, ',', '.') }} €</strong>
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
+                                    <div class="border rounded p-2 h-100">
+                                        <small class="text-muted d-block">PVP (lotería + donativo)</small>
+                                        <strong>{{ number_format($amounts['pvp'] ?? 0, 2, ',', '.') }} €</strong>
                                     </div>
                                 </div>
                             </div>
@@ -127,12 +154,11 @@
 
                         @if($blocking)
                             <div class="alert alert-warning">
-                                <strong>No se puede liquidar a administración todavía.</strong>
-                                Hay {{ $desk['assigned_unsold_total'] }} participación(es) asignadas a vendedores con
-                                {{ number_format($desk['seller_pending_amount'], 2, ',', '.') }} € pendientes.
-                                Primero liquida o recibe devolución de esos vendedores.
+                                <strong>No se puede liquidar todavía.</strong>
+                                Todavía hay {{ $desk['assigned_unsold_total'] }} participación(es) asignadas a vendedores.
+                                Liquida esos vendedores (pagado / devolución) para poder continuar.
                             </div>
-                            <div class="table-responsive mb-3">
+                            <div class="table-responsive mb-2">
                                 <table class="table table-sm table-striped">
                                     <thead>
                                         <tr>
@@ -163,6 +189,49 @@
                                     </tbody>
                                 </table>
                             </div>
+                            @php
+                                $assignedRows = [];
+                                foreach ($desk['sellers'] as $seller) {
+                                    foreach ($seller['participations'] ?? [] as $p) {
+                                        $assignedRows[] = [
+                                            'seller' => $seller['name'],
+                                            'code' => $p['code'],
+                                            'set_label' => $p['set_label'],
+                                            'tipo' => !empty($p['is_digital']) ? 'Digital' : 'Física',
+                                        ];
+                                    }
+                                }
+                            @endphp
+                            @if(!empty($assignedRows))
+                                <div class="mb-3">
+                                    <h6 class="mb-2">Participaciones asignadas (quién las tiene)</h6>
+                                    <div class="table-responsive" style="max-height: 280px; overflow:auto;">
+                                        <table class="table table-sm table-bordered mb-0">
+                                            <thead class="table-light">
+                                                <tr>
+                                                    <th>Código</th>
+                                                    <th>Set</th>
+                                                    <th>Tipo</th>
+                                                    <th>Vendedor</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach($assignedRows as $row)
+                                                    <tr>
+                                                        <td><code>{{ $row['code'] }}</code></td>
+                                                        <td>{{ $row['set_label'] }}</td>
+                                                        <td>{{ $row['tipo'] }}</td>
+                                                        <td>{{ $row['seller'] }}</td>
+                                                    </tr>
+                                                @endforeach
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    @if($desk['assigned_unsold_total'] > count($assignedRows))
+                                        <small class="text-muted">Mostrando {{ count($assignedRows) }} de {{ $desk['assigned_unsold_total'] }}.</small>
+                                    @endif
+                                </div>
+                            @endif
                         @elseif(!empty($desk['sellers']))
                             <div class="alert alert-info">
                                 Hay liquidaciones de vendedor pendientes ({{ number_format($desk['seller_pending_amount'], 2, ',', '.') }} €),
@@ -174,11 +243,16 @@
                             <div class="text-muted small mb-2">Elige cómo cerrar esta liquidación:</div>
                             <div class="d-flex flex-wrap gap-2 align-items-center">
                                 @if(!$blocking)
-                                    <button type="button" class="btn btn-success" style="border-radius: 30px;"
-                                            id="btn-liquidate-paid"
-                                            data-continue-url="{{ $desk['continue_url'] }}">
-                                        Pagado
-                                    </button>
+                                    <form method="post" action="{{ route('devolutions.liquidate.action') }}" class="d-inline"
+                                          id="form-liquidate-paid">
+                                        @csrf
+                                        <input type="hidden" name="entity_id" value="{{ $desk['entity']['id'] }}">
+                                        <input type="hidden" name="lottery_id" value="{{ $desk['lottery']['id'] }}">
+                                        <input type="hidden" name="action" value="paid">
+                                        <button type="submit" class="btn btn-success" style="border-radius: 30px;" id="btn-liquidate-paid">
+                                            Pagado
+                                        </button>
+                                    </form>
                                     <form method="post" action="{{ route('devolutions.liquidate.action') }}" class="d-inline"
                                           id="form-liquidate-assume">
                                         @csrf
@@ -204,7 +278,7 @@
                                     <button type="button" class="btn btn-warning" style="border-radius: 30px;" disabled>Asumir deuda</button>
                                     <button type="button" class="btn btn-danger" style="border-radius: 30px;" disabled>Anular</button>
                                 @endif
-                                <a href="{{ $desk['wizard_help_url'] }}" class="btn btn-outline-secondary" style="border-radius: 30px;">
+                                <a href="{{ $desk['continue_url'] }}" class="btn btn-outline-secondary" style="border-radius: 30px;">
                                     Ir al wizard
                                 </a>
                                 <a href="{{ route('devolutions.index') }}" class="btn btn-light" style="border-radius: 30px;">
@@ -213,9 +287,10 @@
                             </div>
                         </div>
                         <small class="text-muted d-block mt-2">
-                            <strong>Pagado:</strong> cobro recibido → wizard (devolver + liquidar).<br>
-                            <strong>Asumir:</strong> el pendiente se marca liquidado y la deuda queda a 0 (como el modal de fecha límite).<br>
-                            <strong>Anular:</strong> impago → participaciones no válidas al escanear (como el modal).
+                            <strong>Pagado:</strong> cobro ya comprobado → cierra y registra el pago aquí (sin pasar por el wizard).<br>
+                            <strong>Asumir:</strong> no hay cobro físico; el pendiente queda liquidado y las participaciones siguen válidas al escanear.<br>
+                            <strong>Anular:</strong> impago → quedan inválidas al escanear.<br>
+                            En devoluciones se mantienen «Aceptar» y «Aceptar y liquidar».
                         </small>
                     @elseif($entityId && !$lotteryId)
                         <div class="alert alert-light border">Elige un sorteo y pulsa «Ver resumen».</div>
@@ -240,17 +315,18 @@ $(function () {
         window.location = "{{ route('devolutions.liquidate') }}?entity_id=" + encodeURIComponent(entityId);
     });
 
-    $('#btn-liquidate-paid').on('click', function () {
-        const url = $(this).data('continue-url');
+    $('#form-liquidate-paid').on('submit', function (e) {
         const ok = window.confirm(
             'PAGADO\n\n' +
-            'Confirmas que ya tienes el dinero y quieres el paso corto de liquidación:\n' +
-            'se abrirá el wizard de devolución a administración para devolver lo pendiente y registrar la liquidación ' +
-            '(mismo flujo que «Aceptar y liquidar»).\n\n' +
-            '¿Continuar?'
+            'Confirmas que el cobro ya está comprobado y quieres cerrar la liquidación desde aquí:\n' +
+            '· Se devolverán las digitales no vendidas pendientes.\n' +
+            '· Las físicas pendientes se marcarán como vendidas/liquidadas.\n' +
+            '· Se registrará el pago del importe a administración.\n' +
+            '· No pasa por el wizard (Aceptar / Aceptar y liquidar siguen disponibles en devoluciones).\n\n' +
+            '¿Confirmas Pagado y cerrar?'
         );
-        if (ok && url) {
-            window.location = url;
+        if (!ok) {
+            e.preventDefault();
         }
     });
 
@@ -260,7 +336,8 @@ $(function () {
             'Se asumirá la deuda de esta entidad/sorteo:\n' +
             '· El inventario pendiente se tratará como vendido/liquidado.\n' +
             '· El importe a liquidar quedará a 0.\n' +
-            '· Misma lógica que el modal de fecha límite (también anticipable desde aquí).\n\n' +
+            '· Al escanear las participaciones siguen siendo válidas.\n' +
+            '· Misma lógica que el modal de fecha límite.\n\n' +
             '¿Confirmas asumir la deuda?'
         );
         if (!ok) {
@@ -273,7 +350,7 @@ $(function () {
             'ANULAR POR IMPAGO\n\n' +
             'Se anularán las participaciones pendientes:\n' +
             '· Quedarán no válidas al escanear.\n' +
-            '· Misma lógica que el modal de fecha límite (también anticipable desde aquí).\n\n' +
+            '· Misma lógica que el modal de fecha límite.\n\n' +
             'Esta acción no se puede deshacer fácilmente.\n\n' +
             '¿Confirmas anular?'
         );
