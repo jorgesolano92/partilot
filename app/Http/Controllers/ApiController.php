@@ -2270,7 +2270,20 @@ class ApiController extends Controller
             ->where('participation_number', $participationNumber)
             ->first();
         if (!$participation) {
-            return ['has_won' => false, 'prize_amount' => 0, 'prize_category' => null];
+            return ['has_won' => false, 'prize_amount' => 0, 'prize_tax_withheld' => 0, 'prize_net_amount' => 0, 'prize_category' => null];
+        }
+
+        // Participación devuelta, anulada o perdida: nunca entra en premio ni muestra importe
+        $pStatus = (string) ($participation->status ?? '');
+        if (in_array($pStatus, ['devuelta', 'anulada', 'perdida'], true)) {
+            return [
+                'has_won' => false,
+                'prize_amount' => 0,
+                'prize_tax_withheld' => 0,
+                'prize_net_amount' => 0,
+                'prize_category' => $pStatus === 'devuelta' ? 'Participación devuelta' : null,
+                'status' => $pStatus,
+            ];
         }
 
         $reserve = $set->reserve;
@@ -2288,35 +2301,57 @@ class ApiController extends Controller
             return ['has_won' => false, 'prize_amount' => 0, 'prize_category' => null];
         }
 
+        $queryNumbers = \App\Services\Scrutiny\PrizeTaxService::queryNumberVariants($winningNumbers);
+
         $scrutinyResults = DB::table('scrutiny_detailed_results')
             ->join('administration_lottery_scrutinies', 'scrutiny_detailed_results.scrutiny_id', '=', 'administration_lottery_scrutinies.id')
-            ->whereIn('scrutiny_detailed_results.winning_number', $winningNumbers)
+            ->whereIn('scrutiny_detailed_results.winning_number', $queryNumbers)
             ->where('scrutiny_detailed_results.set_id', $set->id)
             ->where('administration_lottery_scrutinies.is_scrutinized', true)
+            ->where('administration_lottery_scrutinies.is_saved', true)
             ->select('scrutiny_detailed_results.*')
             ->get();
 
+        $taxService = app(\App\Services\Scrutiny\PrizeTaxService::class);
+        $playedAmount = (float) ($set->played_amount ?? 0);
+        $ticketPrice = (float) ($lottery?->ticket_price ?? 0);
+
         $amountsByNumber = [];
+        $taxByNumber = [];
         foreach ($scrutinyResults as $result) {
-            $num = (string) $result->winning_number;
-            $amountsByNumber[$num] = ($amountsByNumber[$num] ?? 0) + (float) $result->premio_por_participacion;
+            $normNum = \App\Services\Scrutiny\PrizeTaxService::padNumber((string) $result->winning_number);
+            $grossPart = round((float) $result->premio_por_participacion, 2);
+            $amountsByNumber[$normNum] = ($amountsByNumber[$normNum] ?? 0) + $grossPart;
+            $taxInfo = $taxService->calculateForParticipation($grossPart, $playedAmount, $ticketPrice);
+            $taxByNumber[$normNum] = ($taxByNumber[$normNum] ?? 0) + $taxInfo['tax_withheld'];
         }
 
         $breakdown = [];
+        $totalTaxWithheld = 0.0;
         foreach ($winningNumbers as $number) {
             $num = (string) $number;
+            $normNum = \App\Services\Scrutiny\PrizeTaxService::padNumber($num);
+            $gross = round((float) ($amountsByNumber[$normNum] ?? 0), 2);
+            $tax = round((float) ($taxByNumber[$normNum] ?? 0), 2);
+            $totalTaxWithheld += $tax;
             $breakdown[] = [
                 'number' => $num,
-                'amount' => round((float) ($amountsByNumber[$num] ?? 0), 2),
+                'amount' => $gross,
+                'tax_withheld' => $tax,
+                'net_amount' => round($gross - $tax, 2),
             ];
         }
 
-        $totalPrizeAmount = array_sum(array_column($breakdown, 'amount'));
+        $totalPrizeAmount = round(array_sum(array_column($breakdown, 'amount')), 2);
+        $totalTaxWithheld = round($totalTaxWithheld, 2);
+        $totalNetPrizeAmount = round($totalPrizeAmount - $totalTaxWithheld, 2);
 
         if ($scrutinyResults->count() > 0 && $totalPrizeAmount > 0) {
             return [
                 'has_won' => true,
                 'prize_amount' => (float) $totalPrizeAmount,
+                'prize_tax_withheld' => (float) $totalTaxWithheld,
+                'prize_net_amount' => (float) $totalNetPrizeAmount,
                 'prize_category' => 'Premio del Escrutinio',
                 'breakdown' => $breakdown,
             ];
@@ -2325,6 +2360,8 @@ class ApiController extends Controller
         return [
             'has_won' => false,
             'prize_amount' => 0,
+            'prize_tax_withheld' => 0,
+            'prize_net_amount' => 0,
             'prize_category' => null,
             'breakdown' => $breakdown,
         ];
@@ -2459,15 +2496,22 @@ class ApiController extends Controller
                 $set = \App\Models\Set::find($id);
                 if ($set) {
                     $countBlocking = \App\Models\Participation::where('set_id', $set->id)
-                        ->whereIn('status', ['asignada', 'vendida', 'pagada'])
+                        ->where('status', '!=', 'disponible')
                         ->count();
                     if ($countBlocking > 0) {
                         $canDelete = false;
-                        $message = 'No se puede eliminar el set: hay participaciones asignadas o vendidas. Debe realizar la devolución de todas ellas antes de poder eliminar el set.';
+                        $message = 'No se puede eliminar el set: hay participaciones asignadas, vendidas, pagadas o devueltas definitivamente.';
                     } elseif ($set->hasRealDesignWork()) {
                         $canDelete = false;
                         $message = 'El set no se puede borrar porque tiene un diseño en curso o ya trabajado. Elimine o vacíe el diseño primero.';
                     }
+                }
+                if (! $canDelete && auth()->user()?->isSuperAdmin()) {
+                    return response()->json([
+                        'can_delete' => false,
+                        'message' => $message,
+                        'allow_super_admin_force' => true,
+                    ]);
                 }
                 break;
             case 'reserve':
@@ -2501,16 +2545,9 @@ class ApiController extends Controller
             case 'administration':
                 $administration = \App\Models\Administration::find($id);
                 if ($administration) {
-                    if ($administration->entities()->count() > 0) {
-                        $canDelete = false;
-                        $message = 'La administración no se puede borrar porque tiene entidades asociadas.';
-                    } elseif ($administration->manager()->whereHas('user')->exists()) {
-                        $canDelete = false;
-                        $message = 'La administración no se puede borrar porque tiene un gestor principal asociado.';
-                    } elseif ($administration->lotteryScrutinies()->count() > 0) {
-                        $canDelete = false;
-                        $message = 'La administración no se puede borrar porque tiene escrutinios asociados.';
-                    }
+                    $evaluation = app(\App\Services\AdministrationDeletionGuard::class)->evaluate($administration);
+
+                    return response()->json($evaluation);
                 }
                 break;
             case 'user':
@@ -2555,23 +2592,41 @@ class ApiController extends Controller
                     return response()->json(['success' => false, 'message' => 'Set no encontrado.'], 404);
                 }
                 $countBlocking = \App\Models\Participation::where('set_id', $set->id)
-                    ->whereIn('status', ['asignada', 'vendida', 'pagada'])
+                    ->where('status', '!=', 'disponible')
                     ->count();
-                if ($countBlocking > 0) {
+                $hasDesignWork = $set->hasRealDesignWork();
+                $isSuperAdminForce = auth()->user()?->isSuperAdmin()
+                    && trim((string) $request->input('force_delete_confirm', '')) === 'ELIMINAR';
+
+                if (($countBlocking > 0 || $hasDesignWork) && ! $isSuperAdminForce) {
+                    $msg = $countBlocking > 0
+                        ? 'No se puede eliminar el set: hay participaciones asignadas, vendidas, pagadas o devueltas definitivamente.'
+                        : 'El set no se puede borrar porque tiene un diseño en curso o ya trabajado.';
                     return response()->json([
                         'success' => false,
-                        'message' => 'No se puede eliminar el set: hay participaciones asignadas o vendidas. Debe realizar la devolución de todas ellas antes de poder eliminar el set.'
+                        'message' => $msg,
                     ], 422);
                 }
-                if ($set->hasRealDesignWork()) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'El set no se puede borrar porque tiene un diseño en curso o ya trabajado.',
-                    ], 422);
+
+                if ($isSuperAdminForce && ($countBlocking > 0 || $hasDesignWork)) {
+                    \Log::warning('SuperAdmin forzó eliminación de Set bloqueado desde API', [
+                        'set_id' => $set->id,
+                        'user_id' => auth()->id(),
+                        'blocking_participations' => $countBlocking,
+                        'has_design_work' => $hasDesignWork,
+                        'reason' => $deletionReason,
+                    ]);
+                    \DB::transaction(function () use ($set) {
+                        \App\Models\Participation::where('set_id', $set->id)->delete();
+                        \App\Models\DesignFormat::withoutEvents(function () use ($set) {
+                            \App\Models\DesignFormat::where('set_id', $set->id)->delete();
+                        });
+                    });
+                } else {
+                    // Placeholders vacíos del editor no deben impedir el borrado.
+                    $set->purgeEmptyDesignFormats();
+                    \App\Models\Participation::where('set_id', $set->id)->delete();
                 }
-                // Placeholders vacíos del editor no deben impedir el borrado.
-                $set->purgeEmptyDesignFormats();
-                \App\Models\Participation::where('set_id', $set->id)->delete();
 
                 try {
                     app(CommunicationEmailService::class)->sendSetDeletedToEntityManager($set, $deletionReason);
@@ -2614,9 +2669,31 @@ class ApiController extends Controller
             case 'entity':
                 \App\Models\Entity::find($id)->delete();
                 break;
-            case 'administration':
-                \App\Models\Administration::find($id)->delete();
+            case 'administration': {
+                $administration = \App\Models\Administration::find($id);
+                if (! $administration) {
+                    return response()->json(['success' => false, 'message' => 'Administración no encontrada.'], 404);
+                }
+                $evaluation = app(\App\Services\AdministrationDeletionGuard::class)->evaluate($administration);
+                if (! $evaluation['can_delete']) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => $evaluation['message'],
+                        'blockers' => $evaluation['blockers'],
+                    ], 422);
+                }
+
+                \DB::transaction(function () use ($administration) {
+                    \App\Models\Manager::where('administration_id', $administration->id)
+                        ->whereNull('user_id')
+                        ->delete();
+                    \App\Models\User::where('panel_account_type', 'administration')
+                        ->where('panel_account_id', $administration->id)
+                        ->delete();
+                    $administration->delete();
+                });
                 break;
+            }
             case 'user':
                 \App\Models\User::find($id)->delete();
                 break;

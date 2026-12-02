@@ -3,8 +3,13 @@
 namespace App\Services;
 
 use App\Models\Administration;
+use App\Models\PartilotBillingSetting;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 
 class PrepagoCodigosService
 {
@@ -35,6 +40,91 @@ class PrepagoCodigosService
     public function canGenerateCodes(?Administration $administration): bool
     {
         return $this->resolveConfig($administration) !== null;
+    }
+
+    /**
+     * Administraciones activas que tienen habilitada y completa la generación de códigos.
+     *
+     * @return Collection<int, Administration>
+     */
+    public function eligibleAdministrations(): Collection
+    {
+        return Administration::query()
+            ->where('status', 1)
+            ->orderBy('name')
+            ->get()
+            ->filter(fn (Administration $admin) => $this->canGenerateCodes($admin))
+            ->values();
+    }
+
+    public function hasOrphanFallbackAvailable(): bool
+    {
+        return $this->partilotConfigIsComplete() || $this->eligibleAdministrations()->isNotEmpty();
+    }
+
+    public function resolveBuhoLoteroAdministration(?PartilotBillingSetting $settings = null): ?Administration
+    {
+        $settings ??= PartilotBillingSetting::current();
+        $eligible = $this->eligibleAdministrations();
+
+        if ($settings->orphan_code_buho_lotero_administration_id) {
+            $configured = $eligible->firstWhere('id', (int) $settings->orphan_code_buho_lotero_administration_id);
+            if ($configured) {
+                return $configured;
+            }
+        }
+
+        $buhoMatch = $eligible->first(function (Administration $admin) {
+            $name = mb_strtolower((string) $admin->name);
+            return str_contains($name, 'buho') || str_contains($name, 'búho');
+        });
+
+        return $buhoMatch ?? $eligible->first();
+    }
+
+    /**
+     * Modo automático discriminativo: selecciona aleatoriamente una administración elegible
+     * que quede en la bolsa actual, la retira de la lista y cuando no queda ninguna
+     * vuelve a meter todas las elegibles.
+     */
+    public function pickDiscriminativeAdministration(): ?Administration
+    {
+        return DB::transaction(function () {
+            $settings = PartilotBillingSetting::query()->orderBy('id')->lockForUpdate()->first();
+            if (! $settings) {
+                $settings = PartilotBillingSetting::create([]);
+            }
+
+            $eligible = $this->eligibleAdministrations();
+            if ($eligible->isEmpty()) {
+                return null;
+            }
+
+            $eligibleIds = $eligible->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $currentPool = is_array($settings->orphan_code_pool_administration_ids)
+                ? array_values(array_intersect(
+                    array_map('intval', $settings->orphan_code_pool_administration_ids),
+                    $eligibleIds
+                ))
+                : [];
+
+            if ($currentPool === []) {
+                $currentPool = $eligibleIds;
+            }
+
+            $pickedKey = array_rand($currentPool);
+            $pickedId = (int) $currentPool[$pickedKey];
+
+            $remainingPool = array_values(array_filter(
+                $currentPool,
+                fn (int $id) => $id !== $pickedId
+            ));
+
+            $settings->orphan_code_pool_administration_ids = $remainingPool;
+            $settings->save();
+
+            return $eligible->firstWhere('id', $pickedId);
+        });
     }
 
     public function hasOwnConfig(Administration $administration): bool
@@ -106,25 +196,55 @@ class PrepagoCodigosService
             return null;
         }
 
+        if (Cache::has('gadmin_prepago_circuit_open')) {
+            Log::warning('Prepago códigos: circuit breaker activo, petición omitida', [
+                'administration_id' => $administration?->id,
+            ]);
+
+            return null;
+        }
+
+        $maxPerMinute = max(1, (int) config('prize_wallet.prepago_outbound_per_minute', 30));
+        $allowed = RateLimiter::attempt('gadmin-prepago-outbound', $maxPerMinute, static fn () => true, 60);
+        if (! $allowed) {
+            Log::warning('Prepago códigos: límite saliente por minuto alcanzado', [
+                'administration_id' => $administration?->id,
+                'limit_per_minute' => $maxPerMinute,
+            ]);
+
+            return null;
+        }
+
         $importeStr = number_format($importe, 2, '.', '');
         $importeStr = rtrim(rtrim($importeStr, '0'), '.');
 
-        $response = Http::timeout(15)->get($config['url'], [
-            'apikey' => $config['apikey'],
-            'n_codigos' => $config['n_codigos'],
-            'tamano_cadena' => $config['tamano_cadena'],
-            'importe' => $importeStr,
-            'prefijo' => $config['prefijo'],
-            'accion' => $config['accion'],
-        ]);
+        try {
+            $response = Http::timeout(15)->get($config['url'], [
+                'apikey' => $config['apikey'],
+                'n_codigos' => $config['n_codigos'],
+                'tamano_cadena' => $config['tamano_cadena'],
+                'importe' => $importeStr,
+                'prefijo' => $config['prefijo'],
+                'accion' => $config['accion'],
+            ]);
+        } catch (\Throwable $e) {
+            $this->tripCircuitBreaker($administration?->id, $config['source'], $e->getMessage());
+
+            return null;
+        }
 
         if (! $response->successful()) {
+            $status = $response->status();
             Log::warning('Prepago códigos: request fallido', [
                 'administration_id' => $administration?->id,
                 'source' => $config['source'],
-                'status' => $response->status(),
+                'status' => $status,
                 'body' => $response->body(),
             ]);
+
+            if ($status === 429 || $status >= 500) {
+                $this->tripCircuitBreaker($administration?->id, $config['source'], 'HTTP '.$status);
+            }
 
             return null;
         }
@@ -143,5 +263,17 @@ class PrepagoCodigosService
         $codigo = $data['codigos'][0] ?? null;
 
         return is_string($codigo) && $codigo !== '' ? $codigo : null;
+    }
+
+    private function tripCircuitBreaker(?int $administrationId, string $source, string $reason): void
+    {
+        $cooldown = max(10, (int) config('prize_wallet.prepago_circuit_cooldown_seconds', 60));
+        Cache::put('gadmin_prepago_circuit_open', true, now()->addSeconds($cooldown));
+        Log::warning('Prepago códigos: activado cooldown hacia Gadmin', [
+            'administration_id' => $administrationId,
+            'source' => $source,
+            'reason' => $reason,
+            'cooldown_seconds' => $cooldown,
+        ]);
     }
 }

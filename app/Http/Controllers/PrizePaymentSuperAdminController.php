@@ -40,11 +40,13 @@ class PrizePaymentSuperAdminController extends Controller
             'entity.administration',
             'lottery',
             'contractSignedBy',
-            'activationLogs' => fn ($q) => $q->with('user')->orderByDesc('created_at')->limit(50),
         ]);
+
+        $breakdown = $this->prizePaymentService->buildFundsCalculationBreakdown($prizePayment);
 
         return view('prize_payments.show', [
             'setting' => $prizePayment,
+            'breakdown' => $breakdown,
         ]);
     }
 
@@ -123,16 +125,36 @@ class PrizePaymentSuperAdminController extends Controller
         $data = $request->validate([
             'blocked_user_message' => 'nullable|string|max:2000',
             'unlocked_user_message' => 'nullable|string|max:2000',
+            'unilateral_block_user_message' => 'nullable|string|max:2000',
+            'presencial_contact_address' => 'nullable|string|max:255',
+            'presencial_contact_city' => 'nullable|string|max:120',
+            'presencial_contact_province' => 'nullable|string|max:120',
+            'presencial_contact_schedule' => 'nullable|string|max:1000',
+            'presencial_contact_phone' => 'nullable|string|max:60',
+            'presencial_contact_email' => 'nullable|email|max:150',
+            'presencial_contact_notes' => 'nullable|string|max:1000',
         ]);
+
+        $presencialFields = array_intersect_key($data, array_flip([
+            'presencial_contact_address',
+            'presencial_contact_city',
+            'presencial_contact_province',
+            'presencial_contact_schedule',
+            'presencial_contact_phone',
+            'presencial_contact_email',
+            'presencial_contact_notes',
+        ]));
 
         $this->prizePaymentService->updateAdminMessages(
             $prizePayment,
             (int) auth()->id(),
             $data['blocked_user_message'] ?? null,
-            $data['unlocked_user_message'] ?? null
+            $data['unlocked_user_message'] ?? null,
+            $data['unilateral_block_user_message'] ?? null,
+            $presencialFields !== [] ? $presencialFields : null
         );
 
-        return back()->with('success', 'Mensajes actualizados.');
+        return back()->with('success', 'Mensajes y datos de contacto actualizados correctamente.');
     }
 
     public function sendContract(EntityLotteryPrizeSetting $prizePayment)
@@ -173,12 +195,29 @@ class PrizePaymentSuperAdminController extends Controller
         return back()->with('success', 'Modalidad actualizada por superadmin.');
     }
 
-    public function blockPayments(EntityLotteryPrizeSetting $prizePayment)
+    public function blockPayments(Request $request, EntityLotteryPrizeSetting $prizePayment)
     {
         abort_unless(auth()->user()?->isSuperAdmin(), 403);
 
-        $this->prizePaymentService->blockPaymentsBySuperAdmin($prizePayment, (int) auth()->id());
+        $data = $request->validate([
+            'unilateral_block_user_message' => 'nullable|string|max:2000',
+        ]);
 
-        return back()->with('success', 'Cobros bloqueados para esta entidad y sorteo.');
+        $this->prizePaymentService->blockPaymentsBySuperAdmin(
+            $prizePayment,
+            (int) auth()->id(),
+            $data['unilateral_block_user_message'] ?? null
+        );
+
+        return back()->with('success', 'Entidad bloqueada por impago/incidencia. Se ha notificado a los usuarios afectados.');
+    }
+
+    public function unblockPayments(EntityLotteryPrizeSetting $prizePayment)
+    {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
+
+        $this->prizePaymentService->unblockPaymentsBySuperAdmin($prizePayment, (int) auth()->id());
+
+        return back()->with('success', 'Bloqueo levantado. La entidad vuelve a estado en trámite / lista para activar.');
     }
 }

@@ -468,6 +468,35 @@ class ConfigurationController extends Controller
         $billingDirectDebitOrder = null;
         $billingView = 'charges';
         $billingChargeStatus = '';
+        $orphanEligibleAdministrations = collect();
+        $orphanPoolAdministrations = collect();
+        $orphanPendingDonations = collect();
+        $orphanAssignedDonations = collect();
+
+        if ($section === 'codigos-huerfanos') {
+            if (! $user?->isSuperAdmin()) {
+                abort(403, 'Solo super administrador puede gestionar los códigos huérfanos.');
+            }
+            $prepagoService = app(\App\Services\PrepagoCodigosService::class);
+            $partilotBillingSettings = PartilotBillingSetting::current();
+            $orphanEligibleAdministrations = $prepagoService->eligibleAdministrations();
+            $poolIds = is_array($partilotBillingSettings->orphan_code_pool_administration_ids)
+                ? array_map('intval', $partilotBillingSettings->orphan_code_pool_administration_ids)
+                : [];
+            $orphanPoolAdministrations = $orphanEligibleAdministrations->whereIn('id', $poolIds)->values();
+            $orphanPendingDonations = ParticipationDonation::with(['user', 'entity.administration'])
+                ->where('is_orphan_code', true)
+                ->where('orphan_status', 'pending')
+                ->orderByDesc('id')
+                ->get();
+            $orphanAssignedDonations = ParticipationDonation::with(['user', 'entity.administration', 'targetAdministration'])
+                ->where('is_orphan_code', true)
+                ->where('orphan_status', 'assigned')
+                ->orderByDesc('orphan_assigned_at')
+                ->orderByDesc('id')
+                ->limit(50)
+                ->get();
+        }
 
         if (
             $section === 'facturacion-cobros'
@@ -538,9 +567,9 @@ class ConfigurationController extends Controller
                 ->values();
         }
 
-        $partilotBillingSettings = null;
-        if (in_array($section, ['config-factura-auto', 'datos-partilot'], true)) {
-            $partilotBillingSettings = PartilotBillingSetting::current();
+        $partilotBillingSettings = $partilotBillingSettings ?? null;
+        if (in_array($section, ['config-factura-auto', 'datos-partilot', 'codigos-huerfanos'], true)) {
+            $partilotBillingSettings ??= PartilotBillingSetting::current();
         }
 
         return view('configuration.index', compact(
@@ -601,7 +630,11 @@ class ConfigurationController extends Controller
             'billingDirectDebitOrders',
             'billingDirectDebitOrder',
             'billingView',
-            'billingChargeStatus'
+            'billingChargeStatus',
+            'orphanEligibleAdministrations',
+            'orphanPoolAdministrations',
+            'orphanPendingDonations',
+            'orphanAssignedDonations'
         ));
     }
 
@@ -1670,5 +1703,88 @@ class ConfigurationController extends Controller
         $digits = preg_replace('/\D/', '', $raw);
 
         return $digits !== '' ? $digits : null;
+    }
+
+    public function updateOrphanCodeSettings(Request $request)
+    {
+        if (! $request->user()?->isSuperAdmin()) {
+            abort(403, 'Solo super administrador puede modificar esta configuración.');
+        }
+
+        $validated = $request->validate([
+            'orphan_code_routing_mode' => 'required|in:buho_lotero,manual,automatico_discriminativo',
+            'orphan_code_buho_lotero_administration_id' => 'nullable|integer|exists:administrations,id',
+            'reset_pool' => 'nullable|boolean',
+        ]);
+
+        $settings = PartilotBillingSetting::current();
+        $settings->orphan_code_routing_mode = $validated['orphan_code_routing_mode'];
+        $settings->orphan_code_buho_lotero_administration_id = $validated['orphan_code_buho_lotero_administration_id'] ?? null;
+
+        if ($request->boolean('reset_pool')) {
+            $settings->orphan_code_pool_administration_ids = [];
+        }
+
+        $settings->save();
+
+        return redirect()->route('configuration.index', ['section' => 'codigos-huerfanos'])
+            ->with('success', 'Configuración de derivación de códigos huérfanos guardada correctamente.');
+    }
+
+    public function assignOrphanCode(Request $request, ParticipationDonation $donation)
+    {
+        if (! $request->user()?->isSuperAdmin()) {
+            abort(403, 'Solo super administrador puede asignar códigos huérfanos.');
+        }
+
+        if (! $donation->is_orphan_code || $donation->orphan_status !== 'pending') {
+            return redirect()->route('configuration.index', ['section' => 'codigos-huerfanos'])
+                ->with('error', 'Esta orden no está pendiente de asignación.');
+        }
+
+        $validated = $request->validate([
+            'target_administration_id' => 'required|integer|exists:administrations,id',
+        ]);
+
+        $targetAdmin = Administration::findOrFail((int) $validated['target_administration_id']);
+        $prepagoService = app(\App\Services\PrepagoCodigosService::class);
+
+        if (! $prepagoService->canGenerateCodes($targetAdmin)) {
+            return redirect()->route('configuration.index', ['section' => 'codigos-huerfanos'])
+                ->with('error', 'La administración seleccionada no tiene configurada la generación de códigos de recarga.');
+        }
+
+        $codigo = $prepagoService->generateCode($targetAdmin, (float) $donation->importe_codigo);
+        if ($codigo === null) {
+            return redirect()->route('configuration.index', ['section' => 'codigos-huerfanos'])
+                ->with('error', 'No se pudo generar el código en la administración seleccionada. Revisa su configuración API.');
+        }
+
+        $donation->update([
+            'target_administration_id' => $targetAdmin->id,
+            'codigo_recarga' => $codigo,
+            'orphan_status' => 'assigned',
+            'orphan_assigned_at' => now(),
+        ]);
+
+        if ($donation->user && ! empty($donation->user->email)) {
+            try {
+                app(\App\Services\CommunicationEmailService::class)->sendAndLog(
+                    recipientEmail: (string) $donation->user->email,
+                    recipientRole: 'usuario',
+                    recipientUser: $donation->user,
+                    messageType: 'donation_code_confirmation',
+                    templateKey: null,
+                    mailClass: \App\Mail\DonationCodeConfirmationMail::class,
+                    mailPayload: ['donation_id' => $donation->id],
+                    context: ['source' => 'panel_orphan_assign', 'user_id' => $donation->user->id],
+                );
+            } catch (\Throwable $e) {
+                \Log::warning('Fallo enviando email tras asignar código huérfano: '.$e->getMessage());
+            }
+        }
+
+        return redirect()->route('configuration.index', ['section' => 'codigos-huerfanos'])
+            ->with('success', 'Código ' . $codigo . ' generado y asignado a ' . $targetAdmin->name . '.');
     }
 }

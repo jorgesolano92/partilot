@@ -316,6 +316,34 @@ Route::group(['prefix' => 'prize-payments', 'middleware' => 'role:super_admin', 
     Route::post('/{prizePayment}/send-contract', [PrizePaymentSuperAdminController::class, 'sendContract'])->name('send-contract');
     Route::put('/{prizePayment}/change-mode', [PrizePaymentSuperAdminController::class, 'changeMode'])->name('change-mode');
     Route::post('/{prizePayment}/block-payments', [PrizePaymentSuperAdminController::class, 'blockPayments'])->name('block-payments');
+    Route::post('/{prizePayment}/unblock-payments', [PrizePaymentSuperAdminController::class, 'unblockPayments'])->name('unblock-payments');
+});
+
+Route::group(['prefix' => 'prize-funds', 'middleware' => 'role:super_admin', 'as' => 'prize-funds.'], function () {
+    Route::get('/', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'index'])->name('index');
+    Route::post('/emit-batch', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'emitBatch'])->name('emit-batch');
+    Route::get('/remittances/{sepaPaymentOrder}/beneficiaries', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'remittanceBeneficiaries'])->name('remittance-beneficiaries');
+    Route::post('/remittances/{sepaPaymentOrder}/beneficiaries/{beneficiary}/remove', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'removeEntityFromRemittance'])->name('remittance-remove-beneficiary');
+    Route::post('/remittances/notify-removed', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'notifyRemovedEntity'])->name('remittance-notify-removed');
+    Route::post('/remittances/{sepaPaymentOrder}/mark-paid', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'markRemittancePaid'])->name('remittance-mark-paid');
+    Route::get('/{prizeFund}', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'show'])->name('show');
+    Route::get('/{prizeFund}/pdf', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'downloadPdf'])->name('pdf');
+    Route::post('/{prizeFund}/request-iban', [\App\Http\Controllers\PrizeFundsSuperAdminController::class, 'requestIban'])->name('request-iban');
+});
+
+Route::group(['prefix' => 'transfer-requests', 'middleware' => 'role:super_admin', 'as' => 'transfer-requests.'], function () {
+    Route::get('/', [\App\Http\Controllers\PrizeTransferRequestsController::class, 'index'])->name('index');
+    Route::post('/generate-batch', [\App\Http\Controllers\PrizeTransferRequestsController::class, 'generateBatch'])->name('generate-batch');
+    Route::get('/remittances/{sepaPaymentOrder}/beneficiaries', [\App\Http\Controllers\PrizeTransferRequestsController::class, 'remittanceBeneficiaries'])->name('remittance-beneficiaries');
+    Route::post('/remittances/{sepaPaymentOrder}/beneficiaries/{beneficiary}/remove', [\App\Http\Controllers\PrizeTransferRequestsController::class, 'removeBeneficiaryFromRemittance'])->name('remittance-remove-beneficiary');
+    Route::post('/remittances/notify-removed', [\App\Http\Controllers\PrizeTransferRequestsController::class, 'notifyRemovedBeneficiary'])->name('remittance-notify-removed');
+    Route::post('/remittances/{sepaPaymentOrder}/mark-paid', [\App\Http\Controllers\PrizeTransferRequestsController::class, 'markRemittancePaid'])->name('remittance-mark-paid');
+});
+
+Route::group(['prefix' => 'entity-prize-funds', 'as' => 'entity-prize-funds.'], function () {
+    Route::get('/', [\App\Http\Controllers\EntityPrizeFundsController::class, 'index'])->name('index');
+    Route::post('/bank-account', [\App\Http\Controllers\EntityPrizeFundsController::class, 'saveBankAccount'])->name('save-bank-account');
+    Route::get('/{prizeFund}/pdf', [\App\Http\Controllers\EntityPrizeFundsController::class, 'downloadPdf'])->name('pdf');
 });
 
 Route::group(['prefix' => 'entities'], function() {
@@ -460,7 +488,7 @@ Route::group(['prefix' => 'lottery'], function() {
     Route::get('/results-table', [LotteryController::class, 'resultsTable'])->name('lottery.results-table');
 });
 
-Route::group(['prefix' => 'lottery_types'], function() {
+Route::group(['prefix' => 'lottery_types', 'middleware' => 'role:super_admin'], function() {
     //
     Route::get('/', [LotteryTypeController::class, 'index'])->name('lottery-types.index');
     Route::get('/add', [LotteryTypeController::class, 'create'])->name('lottery-types.create');
@@ -477,8 +505,12 @@ Route::group(['prefix' => 'lottery_types'], function() {
 });
 
 Route::group(['prefix' => 'reserves', 'middleware' => 'role:super_admin,administration,entity'], function() {
-    //
     Route::get('/', [ReserveController::class, 'index'])->name('reserves.index');
+    Route::get('/view/{reserve}', [ReserveController::class, 'show'])->name('reserves.show');
+    Route::get('/lotteries-by-entity', [ReserveController::class, 'getLotteriesByEntity'])->name('reserves.lotteries-by-entity');
+});
+
+Route::group(['prefix' => 'reserves', 'middleware' => 'role:super_admin,administration'], function() {
     Route::get('/add', [ReserveController::class, 'create'])->name('reserves.create');
     Route::post('/store-entity', [ReserveController::class, 'store_entity'])->name('reserves.store-entity');
     Route::post('/store-entity-ajax', [ReserveController::class, 'store_entity_ajax'])->name('reserves.store-entity-ajax');
@@ -486,13 +518,11 @@ Route::group(['prefix' => 'reserves', 'middleware' => 'role:super_admin,administ
     Route::post('/store-lottery-ajax', [ReserveController::class, 'store_lottery_ajax'])->name('reserves.store-lottery-ajax');
     Route::get('/add/information', [ReserveController::class, 'add_information'])->name('reserves.add-information');
     Route::post('/store-information', [ReserveController::class, 'store_information'])->name('reserves.store-information');
-    Route::get('/view/{reserve}', [ReserveController::class, 'show'])->name('reserves.show');
     Route::get('/edit/{reserve}', [ReserveController::class, 'edit'])->name('reserves.edit');
     Route::put('/update/{reserve}', [ReserveController::class, 'update'])->name('reserves.update');
     Route::delete('/destroy/{reserve}', [ReserveController::class, 'destroy'])->name('reserves.destroy');
     Route::get('/delete/{reserve}', [ReserveController::class, 'destroy'])->name('reserves.delete');
     Route::post('/change-status/{reserve}', [ReserveController::class, 'changeStatus'])->name('reserves.change-status');
-    Route::get('/lotteries-by-entity', [ReserveController::class, 'getLotteriesByEntity'])->name('reserves.lotteries-by-entity');
 });
 
 Route::group(['prefix' => 'sets', 'middleware' => 'role:super_admin,administration,entity'], function() {
@@ -664,6 +694,8 @@ Route::group(['prefix' => 'configuration', 'middleware' => 'entity.permission:pa
     Route::get('ordenes-pago-entidades/nueva-orden', [App\Http\Controllers\ConfigurationController::class, 'nuevaOrdenSepa'])->name('ordenes-pago-entidades.nueva-orden');
     Route::post('ordenes-pago-entidades/store-sepa', [App\Http\Controllers\ConfigurationController::class, 'storeOrdenSepa'])->name('ordenes-pago-entidades.store-sepa');
     Route::delete('ordenes-pago-entidades/beneficiaries/{sepaPaymentBeneficiary}', [App\Http\Controllers\ConfigurationController::class, 'destroyBeneficiary'])->name('ordenes-pago-entidades.beneficiaries.destroy');
+    Route::post('codigos-huerfanos/settings', [App\Http\Controllers\ConfigurationController::class, 'updateOrphanCodeSettings'])->name('configuration.codigos-huerfanos.settings');
+    Route::post('codigos-huerfanos/{donation}/assign', [App\Http\Controllers\ConfigurationController::class, 'assignOrphanCode'])->name('configuration.codigos-huerfanos.assign');
 });
 Route::group(['prefix' => 'communications', 'middleware' => 'role:super_admin,administration,entity'], function() {
     Route::get('/', [CommunicationEmailController::class, 'index'])->name('communications.index');

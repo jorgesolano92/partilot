@@ -60,6 +60,7 @@ class AppServiceProvider extends ServiceProvider
             }
 
             $reminderService = app(LotteryDeadlineReminderService::class);
+            $economicService = app(\App\Services\EconomicPaymentDeadlineReminderService::class);
 
             $panelLegalService = app(PanelLegalAcceptanceService::class);
             $panelLegalModal = $panelLegalService->userMustAcceptBeforeAccess($user)
@@ -75,11 +76,21 @@ class AppServiceProvider extends ServiceProvider
             $view->with('panelLegalAcceptanceModal', $panelLegalModal);
             $view->with(
                 'lotteryDeadlineModalAlerts',
-                $panelLegalModal ? [] : $reminderService->getModalAlertsForUser($user)
+                $panelLegalModal
+                    ? []
+                    : array_merge(
+                        $reminderService->getModalAlertsForUser($user),
+                        $economicService->getModalAlertsForUser($user)
+                    )
             );
             $view->with(
                 'lotteryDeadlineAdminDecisionAlerts',
-                $panelLegalModal ? [] : $reminderService->getAdminDecisionModalsForUser($user)
+                $panelLegalModal
+                    ? []
+                    : array_merge(
+                        $reminderService->getAdminDecisionModalsForUser($user),
+                        $economicService->getAdminDecisionModalsForUser($user)
+                    )
             );
         });
     }

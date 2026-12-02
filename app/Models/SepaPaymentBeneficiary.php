@@ -17,6 +17,12 @@ class SepaPaymentBeneficiary extends Model
     protected $fillable = [
         'sepa_payment_order_id',
         'participation_collection_id',
+        'beneficiary_type',
+        'administration_id',
+        'entity_id',
+        'entity_lottery_prize_setting_id',
+        'settlement_concept',
+        'donation_ids',
         'end_to_end_id',
         'amount',
         'currency',
@@ -27,11 +33,15 @@ class SepaPaymentBeneficiary extends Model
         'remittance_info',
         'status',
         'paid_at',
+        'removed_at',
+        'removed_by_user_id',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
         'paid_at' => 'datetime',
+        'removed_at' => 'datetime',
+        'donation_ids' => 'array',
     ];
 
     public function isPending(): bool

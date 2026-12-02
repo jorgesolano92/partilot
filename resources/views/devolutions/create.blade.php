@@ -1034,7 +1034,7 @@
                                                                 </div>
                                                                 <div class="col-4">
                                                                     <div class="mb-2">
-                                                                        <strong>Total a Pagar:</strong>
+                                                                        <strong id="liquidacion-total-pagar-label">Total a Pagar:</strong>
                                                                         <span id="liquidacion-total-pagar">0,00€</span>
                                                                     </div>
                                                                 </div>
@@ -1294,6 +1294,47 @@
     </div>
 </div>
 
+<div class="modal fade" id="modal-disponibles-antes-liquidar" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-warning text-dark">
+                <h5 class="modal-title fw-bold">
+                    <i class="ri-alert-line me-1"></i> Participaciones aún disponibles sin devolver (<span id="modal-disponibles-count">0</span>)
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning small mb-3">
+                    Estas participaciones aún figuran como <strong>Disponible</strong> o <strong>DISPONIBLE DV</strong> (sin vender ni devolver).
+                    Si procedes con la liquidación, <strong>se considerarán automáticamente como vendidas</strong>.
+                    Puedes volver para añadirlas a la devolución o continuar si realmente están vendidas.
+                </div>
+                <div class="table-responsive" style="max-height: 290px; overflow-y: auto;">
+                    <table class="table table-sm table-striped align-middle mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th>Participación</th>
+                                <th>Set</th>
+                                <th>Estado actual</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modal-disponibles-tbody"></tbody>
+                    </table>
+                </div>
+                <small id="modal-disponibles-trunc-note" class="text-muted d-none mt-2 d-block">
+                    Mostrando las primeras 250 participaciones disponibles.
+                </small>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" style="border-radius: 30px;">Volver y revisar</button>
+                <button type="button" class="btn btn-warning fw-semibold" id="btn-continuar-desde-disponibles" style="border-radius: 30px;">
+                    Continuar con la liquidación
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="modal-liquidacion-definitiva" tabindex="-1" aria-labelledby="modal-liquidacion-definitiva-label" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
@@ -1334,32 +1375,93 @@
                 </div>
 
                 <div class="row g-3">
-                    <div class="col-md-4">
+                    <div class="col-md-6">
                         <label class="card h-100 border p-3 mb-0" style="cursor: pointer;">
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="prize_payment_mode" id="prize-mode-presencial" value="presencial">
-                                <span class="form-check-label fw-semibold">Opción A € Pago presencial</span>
+                                <span class="form-check-label fw-semibold">Opción A · Pago presencial</span>
                             </div>
-                            <small class="text-muted d-block mt-2">La entidad paga en sus instalaciones (app gestor). Sin ingreso en PARTILOT salvo participaciones digitales vendidas.</small>
+                            <small class="text-muted d-block mt-2">La entidad paga en persona las participaciones físicas. Sin ingreso en PARTILOT salvo que existan participaciones digitales nativas vendidas.</small>
                         </label>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-6">
                         <label class="card h-100 border p-3 mb-0" style="cursor: pointer;">
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="prize_payment_mode" id="prize-mode-online" value="online" data-online-payer="partilot">
-                                <span class="form-check-label fw-semibold">Opción B € Pago online (PARTILOT)</span>
+                                <span class="form-check-label fw-semibold">Opción B · Pago online (PARTILOT)</span>
                             </div>
-                            <small class="text-muted d-block mt-2">PARTILOT gestiona la remesa. Requiere ingreso del 100% del importe premiado, contrato y activación por superadministrador.</small>
+                            <small class="text-muted d-block mt-2">PARTILOT gestiona el cobro y la remesa SEPA. Requiere ingreso del 100% del importe premiado, firma de contrato y activación por superadministrador.</small>
                         </label>
                     </div>
-                    <div class="col-md-4">
-                        <label class="card h-100 border p-3 mb-0" style="cursor: pointer;">
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="prize_payment_mode" id="prize-mode-online-entity" value="online" data-online-payer="entity">
-                                <span class="form-check-label fw-semibold">Opción C € Pago online (entidad)</span>
-                            </div>
-                            <small class="text-muted d-block mt-2">La entidad gestiona sus remesas desde su panel. Los usuarios cobran online tras el escrutinio, sin bloqueo PARTILOT.</small>
-                        </label>
+                </div>
+
+                {{-- Formulario flexible de datos de cobro presencial (visible solo al elegir Pago presencial) --}}
+                <div id="bloque-pago-presencial-datos" class="border rounded p-3 mt-3 bg-light" style="display: none;">
+                    <h6 class="fw-bold mb-2"><i class="ri-map-pin-time-line me-1"></i> Datos de pago presencial (visibles para los ganadores en la App)</h6>
+                    <p class="small text-muted mb-3">Indica cuándo empezáis a pagar, en qué días y horarios (puedes añadir varias franjas o días salteados), la dirección geolocalizada en Google Maps y un contacto.</p>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-start-date">Fecha inicio de pagos</label>
+                            <input type="date" id="presencial-start-date" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-phone">Teléfono de contacto</label>
+                            <input type="text" id="presencial-phone" class="form-control form-control-sm" placeholder="Ej. 600 123 456">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-email">Email de contacto</label>
+                            <input type="email" id="presencial-email" class="form-control form-control-sm" placeholder="Ej. pagos@entidad.org">
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label small fw-semibold mb-0">Días y horarios de pago</label>
+                            <button type="button" id="btn-add-presencial-schedule" class="btn btn-outline-primary btn-sm py-0 px-2">
+                                + Añadir horario
+                            </button>
+                        </div>
+                        <div id="presencial-schedules-list" class="d-flex flex-column gap-2"></div>
+                        <div class="mt-2">
+                            <label class="form-label small text-muted mb-1" for="presencial-schedule-text">Resumen editable del horario (también puedes escribir días salteados o texto libre):</label>
+                            <textarea id="presencial-schedule-text" class="form-control form-control-sm" rows="2" placeholder="Ej. Martes y Jueves de 17:00 a 19:00 · Sábados de 10:00 a 13:00"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-address">Dirección del punto de pago</label>
+                            <input type="text" id="presencial-address" class="form-control form-control-sm" placeholder="Calle, número, local o sede">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-city">Localidad</label>
+                            <input type="text" id="presencial-city" class="form-control form-control-sm" placeholder="Ciudad / municipio">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-province">Provincia</label>
+                            <input type="text" id="presencial-province" class="form-control form-control-sm" placeholder="Provincia">
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-8">
+                            <label class="form-label small fw-semibold mb-1" for="presencial-maps-url">Enlace / ubicación Google Maps</label>
+                            <input type="url" id="presencial-maps-url" class="form-control form-control-sm" placeholder="https://maps.google.com/?q=...">
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end gap-1">
+                            <button type="button" id="btn-presencial-open-maps" class="btn btn-outline-secondary btn-sm w-50">
+                                Buscar Maps
+                            </button>
+                            <button type="button" id="btn-presencial-geolocate" class="btn btn-outline-success btn-sm w-50">
+                                Geolocalizar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="form-label small fw-semibold mb-1" for="presencial-notes">Observaciones adicionales (opcional)</label>
+                        <textarea id="presencial-notes" class="form-control form-control-sm" rows="2" placeholder="Ej. Imprescindible presentar la participación física original y DNI"></textarea>
                     </div>
                 </div>
 
@@ -2247,8 +2349,11 @@ $(document).ready(function() {
                     }
                     $('#liquidacion-total-liquidacion').text(summary.total_liquidation.toFixed(2) + '€');
                     $('#liquidacion-pagos-registrados').text(summary.registered_payments.toFixed(2) + '€');
-                    $('#liquidacion-total-pagar').text(summary.total_to_pay.toFixed(2) + '€');
-                    $('#liquidacion-importe-total').text(summary.total_to_pay.toFixed(2) + '€');
+                    const refundToSeller = parseFloat(summary.refund_to_seller || 0) || 0;
+                    const displayAmount = refundToSeller > 0.009 ? refundToSeller : (parseFloat(summary.total_to_pay || 0) || 0);
+                    $('#liquidacion-total-pagar-label').text(refundToSeller > 0.009 ? 'A devolver al vendedor:' : 'Total a Pagar:');
+                    $('#liquidacion-total-pagar').text(displayAmount.toFixed(2) + '€');
+                    $('#liquidacion-importe-total').text(displayAmount.toFixed(2) + '€');
 
                     specialPrizeRequirement = summary.special_prize_requirement || { required: false, max_series: 0 };
                     const nextRequirementKey = JSON.stringify({
@@ -2576,9 +2681,13 @@ $(document).ready(function() {
                             }
                         });
                         actualizarResumenAsignacion();
-                        mostrarMensaje('Participaciones asignadas correctamente', 'success');
+                        if (response.warning_message) {
+                            mostrarMensaje(response.warning_message, 'warning');
+                        } else {
+                            mostrarMensaje('Participaciones asignadas correctamente', 'success');
+                        }
                     } else {
-                        mostrarMensaje('No hay participaciones disponibles en ese rango', 'warning');
+                        mostrarMensaje(response.warning_message || 'No hay participaciones disponibles en ese rango', 'warning');
                     }
                 })
                 .catch(error => {
@@ -3360,7 +3469,7 @@ $(document).ready(function() {
             });
         }
 
-        const totalAPagar = parseFloat(liquidacionSummaryActual?.total_to_pay ?? 0) || 0;
+        const totalAPagar = parseFloat((liquidacionSummaryActual?.refund_to_seller > 0.009 ? liquidacionSummaryActual.refund_to_seller : liquidacionSummaryActual?.total_to_pay) ?? 0) || 0;
         const liquidacionYaCubierta = totalAPagar <= 0.009;
         const pagosSum = pagos.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
 
@@ -3403,8 +3512,39 @@ $(document).ready(function() {
 
         if (tipoDevolucion === 'administracion') {
             pendingLiquidacionData = liquidacionData;
+            const availCount = parseInt(liquidacionSummaryActual?.available_participations ?? 0, 10) || 0;
+            const availList = Array.isArray(liquidacionSummaryActual?.available_participations_list)
+                ? liquidacionSummaryActual.available_participations_list
+                : [];
+
             $('#confirmacion-liquidacion-definitiva').val('');
             $('#btn-confirmar-liquidacion-definitiva').prop('disabled', true);
+
+            if (availCount > 0) {
+                $('#modal-disponibles-count').text(availCount);
+                const $tbody = $('#modal-disponibles-tbody').empty();
+                availList.forEach(item => {
+                    const badgeClass = item.status_badge || 'bg-success';
+                    $tbody.append(
+                        '<tr>'
+                        + '<td><strong>' + escapeHtmlAttr(item.code) + '</strong></td>'
+                        + '<td>' + escapeHtmlAttr(item.set_name) + '</td>'
+                        + '<td><span class="badge ' + escapeHtmlAttr(badgeClass) + '">' + escapeHtmlAttr(item.status_text) + '</span></td>'
+                        + '</tr>'
+                    );
+                });
+                if (availCount > availList.length) {
+                    $('#modal-disponibles-trunc-note').removeClass('d-none');
+                } else {
+                    $('#modal-disponibles-trunc-note').addClass('d-none');
+                }
+                const dispModal = document.getElementById('modal-disponibles-antes-liquidar');
+                if (dispModal && window.bootstrap) {
+                    bootstrap.Modal.getOrCreateInstance(dispModal).show();
+                    return;
+                }
+            }
+
             const l8Modal = document.getElementById('modal-liquidacion-definitiva');
             if (l8Modal && window.bootstrap) {
                 bootstrap.Modal.getOrCreateInstance(l8Modal).show();
@@ -3416,6 +3556,17 @@ $(document).ready(function() {
 
         $(this).prop('disabled', true).text('Procesando...');
         enviarLiquidacionCompleta(liquidacionData, $(this));
+    });
+
+    $('#btn-continuar-desde-disponibles').on('click', function() {
+        const dispModal = document.getElementById('modal-disponibles-antes-liquidar');
+        if (dispModal && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(dispModal).hide();
+        }
+        const l8Modal = document.getElementById('modal-liquidacion-definitiva');
+        if (l8Modal && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(l8Modal).show();
+        }
     });
 
     const expectedLiquidacionPhrase = @json(config('legal_prizes.definitive_liquidation.confirmation_phrase'));
@@ -3450,9 +3601,109 @@ $(document).ready(function() {
         }
     });
 
+    const PRESENCIAL_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+
+    function addPresencialScheduleRow() {
+        const idx = $('#presencial-schedules-list .presencial-schedule-row').length;
+        const dayChecks = PRESENCIAL_DAYS.map((d, i) => `
+            <label class="form-check form-check-inline mb-0 small me-2">
+                <input type="checkbox" class="form-check-input presencial-day-chk" value="${d}">
+                <span class="form-check-label">${d.slice(0, 3)}</span>
+            </label>
+        `).join('');
+        const rowHtml = `
+            <div class="presencial-schedule-row border rounded p-2 bg-white">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                    <div class="d-flex flex-wrap align-items-center">${dayChecks}</div>
+                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 btn-remove-presencial-schedule" title="Quitar franja">&times;</button>
+                </div>
+                <div class="row g-2 align-items-center">
+                    <div class="col-md-4">
+                        <input type="text" class="form-control form-control-sm presencial-custom-day" placeholder="O fecha / día concreto (ej. 26 Dic)">
+                    </div>
+                    <div class="col-md-3">
+                        <input type="time" class="form-control form-control-sm presencial-time-from" value="17:00">
+                    </div>
+                    <div class="col-md-1 text-center small text-muted">a</div>
+                    <div class="col-md-3">
+                        <input type="time" class="form-control form-control-sm presencial-time-to" value="19:00">
+                    </div>
+                </div>
+            </div>`;
+        $('#presencial-schedules-list').append(rowHtml);
+    }
+
+    function syncPresencialScheduleTextFromRows() {
+        const lines = [];
+        $('#presencial-schedules-list .presencial-schedule-row').each(function() {
+            const $row = $(this);
+            const days = $row.find('.presencial-day-chk:checked').map((_, el) => el.value).get();
+            const customDay = ($row.find('.presencial-custom-day').val() || '').trim();
+            const from = ($row.find('.presencial-time-from').val() || '').trim();
+            const to = ($row.find('.presencial-time-to').val() || '').trim();
+            const labelParts = [];
+            if (days.length > 0) labelParts.push(days.join(', '));
+            if (customDay) labelParts.push(customDay);
+            if (labelParts.length === 0) return;
+            const timePart = (from && to) ? ` de ${from} a ${to}` : (from ? ` desde ${from}` : '');
+            lines.push(labelParts.join(' / ') + timePart);
+        });
+        if (lines.length > 0) {
+            $('#presencial-schedule-text').val(lines.join(' · '));
+        }
+    }
+
+    $(document).on('click', '#btn-add-presencial-schedule', function() {
+        addPresencialScheduleRow();
+    });
+
+    $(document).on('click', '.btn-remove-presencial-schedule', function() {
+        $(this).closest('.presencial-schedule-row').remove();
+        syncPresencialScheduleTextFromRows();
+    });
+
+    $(document).on('change input', '.presencial-day-chk, .presencial-custom-day, .presencial-time-from, .presencial-time-to', syncPresencialScheduleTextFromRows);
+
+    $(document).on('click', '#btn-presencial-open-maps', function() {
+        const q = [$('#presencial-address').val(), $('#presencial-city').val(), $('#presencial-province').val()]
+            .map(s => (s || '').trim()).filter(Boolean).join(', ');
+        const url = q ? ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q)) : 'https://www.google.com/maps';
+        if (q && !$('#presencial-maps-url').val().trim()) {
+            $('#presencial-maps-url').val(url);
+        }
+        window.open(url, '_blank', 'noopener');
+    });
+
+    $(document).on('click', '#btn-presencial-geolocate', function() {
+        if (!navigator.geolocation) {
+            mostrarMensaje('Tu navegador no soporta geolocalización. Puedes pegar el enlace de Google Maps manualmente.', 'warning');
+            return;
+        }
+        const $btn = $(this);
+        $btn.prop('disabled', true).text('Ubicando...');
+        navigator.geolocation.getCurrentPosition(function(pos) {
+            const lat = pos.coords.latitude.toFixed(6);
+            const lng = pos.coords.longitude.toFixed(6);
+            $('#presencial-maps-url').val(`https://maps.google.com/?q=${lat},${lng}`);
+            $btn.prop('disabled', false).text('Geolocalizar');
+            mostrarMensaje('Ubicación geolocalizada en Google Maps.', 'success');
+        }, function() {
+            $btn.prop('disabled', false).text('Geolocalizar');
+            mostrarMensaje('No se pudo obtener la ubicación actual. Puedes usar "Buscar Maps" o pegar el enlace.', 'warning');
+        });
+    });
+
     function actualizarBotonModalidadPago() {
         const modo = $('input[name="prize_payment_mode"]:checked').val();
         const confirmado = $('#prize-payment-mode-confirm').is(':checked');
+        if (modo === 'presencial') {
+            $('#bloque-pago-presencial-datos').slideDown(150);
+            if ($('#presencial-schedules-list .presencial-schedule-row').length === 0) {
+                addPresencialScheduleRow();
+            }
+        } else {
+            $('#bloque-pago-presencial-datos').slideUp(150);
+        }
         $('#btn-confirmar-modalidad-pago').prop('disabled', !(modo && confirmado));
     }
 
@@ -3467,15 +3718,38 @@ $(document).ready(function() {
             mostrarMensaje('Debes seleccionar la modalidad de pago y confirmarla.', 'warning');
             return;
         }
+        if (modo === 'presencial') {
+            const addr = ($('#presencial-address').val() || '').trim();
+            const mapsUrl = ($('#presencial-maps-url').val() || '').trim();
+            const scheduleText = ($('#presencial-schedule-text').val() || '').trim();
+            const startDate = ($('#presencial-start-date').val() || '').trim();
+            if (!addr && !mapsUrl) {
+                mostrarMensaje('Indica la dirección del punto de pago presencial o su enlace de Google Maps.', 'warning');
+                return;
+            }
+            if (!scheduleText && !startDate) {
+                mostrarMensaje('Indica al menos la fecha de inicio o el horario de pago presencial.', 'warning');
+                return;
+            }
+            pendingLiquidacionData.presencial_contact = {
+                start_date: startDate || null,
+                schedule: scheduleText || null,
+                address: addr || null,
+                city: ($('#presencial-city').val() || '').trim() || null,
+                province: ($('#presencial-province').val() || '').trim() || null,
+                maps_url: mapsUrl || null,
+                phone: ($('#presencial-phone').val() || '').trim() || null,
+                email: ($('#presencial-email').val() || '').trim() || null,
+                notes: ($('#presencial-notes').val() || '').trim() || null,
+            };
+        }
         const confirmMsg = @json(config('legal_prizes.payment_mode.double_confirm_message'));
         if (!window.confirm(confirmMsg)) {
             return;
         }
         pendingLiquidacionData.prize_payment_mode = modo;
-        const $checked = $('input[name="prize_payment_mode"]:checked');
-        const onlinePayer = $checked.data('online-payer');
-        if (modo === 'online' && onlinePayer) {
-            pendingLiquidacionData.online_payer = onlinePayer;
+        if (modo === 'online') {
+            pendingLiquidacionData.online_payer = 'partilot';
         }
         const modalEl = document.getElementById('modal-modalidad-pago-premios');
         if (modalEl && window.bootstrap) {
@@ -3510,10 +3784,15 @@ $(document).ready(function() {
                     return;
                 }
                 if (response.success) {
-                    mostrarMensaje('Liquidacion procesada correctamente', 'success');
+                    if (response.devolution_id) {
+                        window.open('/devolutions/' + response.devolution_id + '/pdf', '_blank');
+                    }
+                    mostrarMensaje('Liquidación procesada correctamente. Se ha generado el PDF justificante.', 'success');
                     setTimeout(() => {
-                        window.location.href = "{{ route('devolutions.index') }}";
-                    }, 2000);
+                        window.location.href = response.devolution_id
+                            ? ('/devolutions/' + response.devolution_id)
+                            : "{{ route('devolutions.index') }}";
+                    }, 1800);
                 } else {
                     mostrarMensaje(response.message || 'Error al procesar la liquidacion', 'error');
                 }

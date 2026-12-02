@@ -8815,7 +8815,7 @@ class DesignController extends Controller
     {
         $assignedCount = Participation::where('set_id', $set->id)->whereNotNull('seller_id')->count();
         $statusLockedCount = Participation::where('set_id', $set->id)
-            ->whereIn('status', ['vendida', 'reservada', 'pagada', 'perdida'])
+            ->whereIn('status', ['asignada', 'vendida', 'reservada', 'pagada', 'perdida', 'devuelta'])
             ->count();
 
         return $this->buildDesignLockContext($assignedCount, $statusLockedCount);
@@ -8841,7 +8841,7 @@ class DesignController extends Controller
 
         $statusRows = Participation::query()
             ->whereIn('set_id', $setIds)
-            ->whereIn('status', ['vendida', 'reservada', 'pagada', 'perdida'])
+            ->whereIn('status', ['asignada', 'vendida', 'reservada', 'pagada', 'perdida', 'devuelta'])
             ->groupBy('set_id')
             ->selectRaw('set_id, COUNT(*) as c')
             ->pluck('c', 'set_id');

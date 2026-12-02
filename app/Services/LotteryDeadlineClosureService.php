@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Mail\ParticipationAnnulledNonPaymentMail;
 use App\Models\Devolution;
 use App\Models\DevolutionDetail;
 use App\Models\DevolutionPayment;
@@ -19,6 +20,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
 class LotteryDeadlineClosureService
 {
@@ -356,6 +358,247 @@ class LotteryDeadlineClosureService
     /**
      * @return array{processed: int, completed: int, skipped: int, failed: int, details: array<int, array<string, mixed>>}
      */
+    public function applyEconomicPaymentDecision(int $entityId, int $lotteryId, string $decision): array
+    {
+        $entity = Entity::query()->with(['administration', 'manager.user'])->findOrFail($entityId);
+        $lottery = Lottery::query()->findOrFail($lotteryId);
+        $paymentDeadline = app(EconomicPaymentDeadlineReminderService::class)->resolvePaymentDeadline($lottery)
+            ?? now()->startOfDay();
+        $label = "Entidad #{$entity->id} ({$entity->name}) · Sorteo #{$lottery->id} ({$lottery->displayLabel()})";
+
+        if ($decision === LotteryDeadlineAdminDecision::DECISION_ASSUME_DEBT) {
+            $now = now();
+            LotteryDeadlineClosureLog::create([
+                'entity_id' => $entity->id,
+                'lottery_id' => $lottery->id,
+                'effective_deadline' => $paymentDeadline->toDateString(),
+                'devolution_id' => null,
+                'participations_sold' => 0,
+                'participations_returned_digital' => 0,
+                'total_liquidation' => 0,
+                'status' => LotteryDeadlineClosureLog::STATUS_COMPLETED,
+                'message' => 'Riesgo asumido por la administración en fecha límite de pago económico: las participaciones continúan válidas.',
+                'processed_at' => $now,
+            ]);
+
+            return $this->result(
+                'completed',
+                $label,
+                'Riesgo asumido: las participaciones continúan válidas y no se bloquean ni devuelven a SELAE.',
+                LotteryDeadlineClosureLog::STATUS_COMPLETED,
+                ['decision' => LotteryDeadlineAdminDecision::DECISION_ASSUME_DEBT]
+            );
+        }
+
+        // DECISION_ANNUL: anular TODAS las participaciones activas (disponible, asignada, vendida, pagada)
+        $reserveIds = Reserve::query()
+            ->where('entity_id', $entity->id)
+            ->where('lottery_id', $lottery->id)
+            ->where('status', 1)
+            ->pluck('id')
+            ->all();
+
+        $setIds = $reserveIds !== []
+            ? Set::query()->whereIn('reserve_id', $reserveIds)->where('status', 1)->pluck('id')->all()
+            : [];
+
+        $allActiveIds = $setIds !== []
+            ? Participation::query()
+                ->where('entity_id', $entity->id)
+                ->whereIn('set_id', $setIds)
+                ->whereNotIn('status', ['devuelta', 'anulada'])
+                ->pluck('id')
+                ->all()
+            : [];
+
+        try {
+            $annulled = DB::transaction(function () use ($entity, $lottery, $paymentDeadline, $allActiveIds) {
+                $now = now();
+                $userId = $this->resolveSystemUserId();
+                $reason = self::ANNUL_REASON;
+                $count = 0;
+
+                if ($allActiveIds !== []) {
+                    Participation::query()->whereIn('id', $allActiveIds)->orderBy('id')->chunkById(200, function ($chunk) use ($now, $userId, $reason, &$count) {
+                        $ids = $chunk->pluck('id')->all();
+                        Participation::whereIn('id', $ids)->update([
+                            'status' => 'anulada',
+                            'cancellation_reason' => $reason,
+                            'cancelled_by' => $userId,
+                            'cancellation_date' => $now->format('Y-m-d'),
+                            'updated_at' => $now,
+                        ]);
+
+                        foreach ($chunk as $participation) {
+                            ParticipationActivityLog::log($participation->id, 'cancelled', [
+                                'entity_id' => $participation->entity_id,
+                                'seller_id' => $participation->seller_id,
+                                'old_status' => $participation->status,
+                                'new_status' => 'anulada',
+                                'description' => 'Participación anulada por impago económico (devolución a SELAE)',
+                                'metadata' => [
+                                    'cancellation_reason' => $reason,
+                                    'cancelled_by' => $userId,
+                                    'cancellation_date' => $now->format('Y-m-d'),
+                                    'source' => 'economic_payment_deadline_admin_annul',
+                                ],
+                            ]);
+                        }
+
+                        $count += count($ids);
+                    });
+                }
+
+                LotteryDeadlineClosureLog::create([
+                    'entity_id' => $entity->id,
+                    'lottery_id' => $lottery->id,
+                    'effective_deadline' => $paymentDeadline->toDateString(),
+                    'devolution_id' => null,
+                    'participations_sold' => 0,
+                    'participations_returned_digital' => 0,
+                    'total_liquidation' => 0,
+                    'status' => LotteryDeadlineClosureLog::STATUS_COMPLETED,
+                    'message' => "Anulación total por impago económico completada ({$count} participaciones).",
+                    'processed_at' => $now,
+                ]);
+
+                return $count;
+            });
+
+            $notified = $this->notifyAnnulledBuyers($entity, $lottery, $allActiveIds);
+
+            return $this->result(
+                'completed',
+                $label,
+                "Anulación total por impago completada ({$annulled} participaciones anuladas; avisados {$notified['users_pushed']} usuarios por push y {$notified['emails_sent']} por email).",
+                LotteryDeadlineClosureLog::STATUS_COMPLETED,
+                [
+                    'decision' => LotteryDeadlineAdminDecision::DECISION_ANNUL,
+                    'participations_annulled' => $annulled,
+                    'buyers_pushed' => $notified['users_pushed'],
+                    'buyers_emailed' => $notified['emails_sent'],
+                ]
+            );
+        } catch (\Throwable $e) {
+            Log::error('Error en anulación total por impago económico: '.$e->getMessage());
+
+            return $this->result(
+                'failed',
+                $label,
+                $e->getMessage(),
+                LotteryDeadlineClosureLog::STATUS_FAILED
+            );
+        }
+    }
+
+    /**
+     * Notifica por push (in-app) y email a todos los compradores/usuarios vinculados a las participaciones anuladas.
+     *
+     * @param  array<int>  $participationIds
+     * @return array{users_pushed: int, emails_sent: int}
+     */
+    private function notifyAnnulledBuyers(Entity $entity, Lottery $lottery, array $participationIds): array
+    {
+        if ($participationIds === []) {
+            return ['users_pushed' => 0, 'emails_sent' => 0];
+        }
+
+        $codesByUserId = [];
+        $codesByEmail = [];
+
+        Participation::query()
+            ->whereIn('id', $participationIds)
+            ->get(['id', 'participation_code', 'participation_number', 'buyer_name', 'buyer_email'])
+            ->each(function (Participation $p) use (&$codesByUserId, &$codesByEmail) {
+                $code = (string) ($p->participation_code ?: ('#'.$p->participation_number));
+                $rawBuyer = trim((string) ($p->buyer_name ?? ''));
+                if ($rawBuyer !== '' && ctype_digit($rawBuyer)) {
+                    $codesByUserId[(int) $rawBuyer][] = $code;
+                }
+                $email = strtolower(trim((string) ($p->buyer_email ?? '')));
+                if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $codesByEmail[$email][] = $code;
+                }
+            });
+
+        // Resolver emails de los wallet owners y posibles user_id para emails conocidos
+        if ($codesByUserId !== []) {
+            $users = User::query()->whereIn('id', array_keys($codesByUserId))->get(['id', 'email']);
+            foreach ($users as $user) {
+                $email = strtolower(trim((string) ($user->email ?? '')));
+                if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $codesByEmail[$email] = array_values(array_unique(array_merge(
+                        $codesByEmail[$email] ?? [],
+                        $codesByUserId[(int) $user->id] ?? []
+                    )));
+                }
+            }
+        }
+
+        if ($codesByEmail !== []) {
+            $usersByEmail = User::query()->whereIn('email', array_keys($codesByEmail))->get(['id', 'email']);
+            foreach ($usersByEmail as $user) {
+                $email = strtolower(trim((string) $user->email));
+                $codesByUserId[(int) $user->id] = array_values(array_unique(array_merge(
+                    $codesByUserId[(int) $user->id] ?? [],
+                    $codesByEmail[$email] ?? []
+                )));
+            }
+        }
+
+        $inboxService = app(AppInboxNotificationService::class);
+        $senderId = (int) ($entity->manager?->user_id ?? $this->resolveSystemUserId());
+        $lotteryName = $lottery->displayLabel();
+        $usersPushed = 0;
+        $emailsSent = 0;
+
+        foreach ($codesByUserId as $recipientUserId => $codes) {
+            try {
+                $count = count($codes);
+                $inboxService->notifyUser(
+                    recipientUserId: (int) $recipientUserId,
+                    entityId: (int) $entity->id,
+                    administrationId: $entity->administration_id ? (int) $entity->administration_id : null,
+                    senderId: $senderId,
+                    kind: 'participacion_anulada_impago',
+                    title: 'Participaciones anuladas por impago',
+                    message: "Se han anulado {$count} participación(es) del sorteo {$lotteryName} ({$entity->name}) por impago de la lotería. Contacta con la entidad para la devolución.",
+                    meta: [
+                        'lottery_id' => (int) $lottery->id,
+                        'entity_id' => (int) $entity->id,
+                        'participation_codes' => array_slice($codes, 0, 20),
+                    ],
+                    sendPush: true,
+                );
+                $usersPushed++;
+            } catch (\Throwable $e) {
+                Log::warning("Push anulación impago user #{$recipientUserId}: ".$e->getMessage());
+            }
+        }
+
+        foreach ($codesByEmail as $email => $codes) {
+            try {
+                Mail::to($email)->send(new ParticipationAnnulledNonPaymentMail([
+                    'entity_name' => $entity->name,
+                    'lottery_name' => $lotteryName,
+                    'participation_codes' => array_values(array_unique($codes)),
+                ]));
+                $emailsSent++;
+            } catch (\Throwable $e) {
+                Log::warning("Email anulación impago {$email}: ".$e->getMessage());
+            }
+        }
+
+        return [
+            'users_pushed' => $usersPushed,
+            'emails_sent' => $emailsSent,
+        ];
+    }
+
+    /**
+     * @return array{processed: int, completed: int, skipped: int, failed: int, details: array<int, array<string, mixed>>}
+     */
+
     public function run(
         bool $dryRun = false,
         ?Carbon $asOf = null,

@@ -1,0 +1,261 @@
+@extends('layouts.layout')
+
+@section('title', 'Resumen de Liquidación de Premios')
+
+@section('content')
+<style>
+    .pl-page-card {
+        background: #ffffff;
+        border: 1px solid #eef0f4;
+        border-radius: 16px;
+        box-shadow: 0 2px 12px rgba(17, 24, 39, 0.04);
+    }
+    .pl-soft-box {
+        background: #f8f9fb;
+        border: 1px solid #eceff4;
+        border-radius: 12px;
+    }
+    .pl-btn-orange {
+        background-color: #e78307;
+        border-color: #e78307;
+        color: #ffffff;
+        font-weight: 600;
+        border-radius: 999px;
+    }
+    .pl-btn-orange:hover, .pl-btn-orange:focus {
+        background-color: #cf7305;
+        border-color: #cf7305;
+        color: #ffffff;
+    }
+    .pl-tabular {
+        font-variant-numeric: tabular-nums;
+    }
+</style>
+
+<div class="container-fluid">
+    <div class="row mb-3">
+        <div class="col-12">
+            <div class="page-title-box d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h4 class="page-title mb-0">Liquidación de Premios y Fondos</h4>
+                    <p class="text-muted small mb-0">Resumen económico agregado por sorteo: importe ingresado en Partilot, pagado a premiados, donado a tu entidad y saldo a recuperar tras el plazo oficial de cobro (3 meses).</p>
+                </div>
+                @if($activeEntity)
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button"
+                                class="btn {{ $hasBankAccount ? 'btn-dark rounded-pill' : 'pl-btn-orange' }} px-4 py-2 d-inline-flex align-items-center gap-2"
+                                data-bs-toggle="modal"
+                                data-bs-target="#entityBankAccountModal">
+                            <i class="ri-bank-line"></i>
+                            <span>Cuenta bancaria de ingreso</span>
+                            @if($hasBankAccount)
+                                <span class="badge bg-success rounded-pill pl-tabular">{{ $maskedIban }}</span>
+                            @else
+                                <span class="badge bg-white text-dark rounded-pill">Pendiente</span>
+                            @endif
+                        </button>
+                    </div>
+                @endif
+            </div>
+        </div>
+    </div>
+
+    @if(session('success'))
+        <div class="alert alert-success alert-dismissible fade show rounded-3 border-0 shadow-sm" role="alert">
+            <i class="ri-checkbox-circle-line me-1"></i> {{ session('success') }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+        </div>
+    @endif
+    @if($errors->any())
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 border-0 shadow-sm" role="alert">
+            <ul class="mb-0 ps-3">
+                @foreach($errors->all() as $err)
+                    <li>{{ $err }}</li>
+                @endforeach
+            </ul>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+        </div>
+    @endif
+
+    @if($activeEntity && !$hasBankAccount && $items->isNotEmpty())
+        <div class="alert alert-warning border-0 rounded-4 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="small text-dark">
+                <i class="ri-bank-card-line me-1 fw-bold"></i>
+                <strong>Cuenta bancaria pendiente de configurar:</strong> añade los datos bancarios de tu entidad para que Partilot pueda transferirte las <strong>donaciones recibidas</strong> y el <strong>dinero sobrante no cobrado</strong> al finalizar el plazo de 3 meses.
+            </div>
+            <button type="button" class="btn btn-sm pl-btn-orange px-3" data-bs-toggle="modal" data-bs-target="#entityBankAccountModal">
+                Configurar cuenta ahora
+            </button>
+        </div>
+    @endif
+
+    <div class="pl-page-card p-3 p-md-4">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Sorteo</th>
+                        <th>Caducidad cobro (3m)</th>
+                        <th class="text-end">Ingresado</th>
+                        <th class="text-end">Pagado</th>
+                        <th class="text-end">Donado a la entidad</th>
+                        <th class="text-end">Sobrante</th>
+                        <th class="text-end">Total a recuperar</th>
+                        <th class="text-end">Informe</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($items as $row)
+                        <tr>
+                            <td>
+                                <strong>{{ $row['lottery_name'] }}</strong><br>
+                                <small class="text-muted">{{ $row['entity_name'] }} · {{ $row['mode_label'] }}</small>
+                            </td>
+                            <td class="pl-tabular">
+                                {{ $row['expiry_date_label'] }}
+                                @if($row['is_expired_for_settlement'])
+                                    <br><span class="badge bg-success">Plazo finalizado</span>
+                                @else
+                                    <br><span class="badge bg-info text-dark">En plazo de cobro</span>
+                                @endif
+                            </td>
+                            <td class="text-end fw-semibold pl-tabular">{{ number_format($row['initial_deposited_amount'], 2, ',', '.') }} €</td>
+                            <td class="text-end pl-tabular">{{ number_format($row['total_paid_out'], 2, ',', '.') }} €</td>
+                            <td class="text-end text-primary fw-semibold pl-tabular">{{ number_format($row['donations_amount'], 2, ',', '.') }} €</td>
+                            <td class="text-end pl-tabular">{{ number_format($row['remaining_unclaimed'], 2, ',', '.') }} €</td>
+                            <td class="text-end fw-bold text-success pl-tabular">{{ number_format($row['total_to_return_to_entity'], 2, ',', '.') }} €</td>
+                            <td class="text-end">
+                                <a href="{{ route('entity-prize-funds.pdf', $row['setting_id']) }}" class="btn btn-sm btn-outline-dark rounded-pill px-3">
+                                    <i class="ri-file-pdf-line me-1"></i> Imprimir PDF
+                                </a>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="8" class="text-center text-muted py-4">Aún no hay liquidaciones de fondos de premios disponibles para tu entidad.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+{{-- Modal: Cuenta bancaria de ingreso de la entidad --}}
+@if($activeEntity)
+<div class="modal fade" id="entityBankAccountModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow" style="border-radius: 16px;">
+            <div class="modal-header border-bottom pb-3">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0">
+                        <i class="ri-bank-line text-warning me-1"></i>
+                        Cuenta bancaria de ingreso · {{ $activeEntity->name }}
+                    </h5>
+                    <small class="text-muted">Datos bancarios necesarios para recibir las transferencias de liquidación de Partilot.</small>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+
+            <form method="POST" action="{{ route('entity-prize-funds.save-bank-account') }}">
+                @csrf
+                <input type="hidden" name="entity_id" value="{{ $activeEntity->id }}">
+
+                <div class="modal-body">
+                    <div class="pl-soft-box p-3 mb-3 small text-dark" style="line-height: 1.55;">
+                        <strong class="d-block mb-1"><i class="ri-information-line text-warning me-1"></i> ¿Para qué necesitamos esta cuenta bancaria?</strong>
+                        Esta cuenta bancaria se utilizará para que Partilot pueda realizar las transferencias a favor de tu entidad correspondientes a:
+                        <ul class="mb-1 mt-1 ps-3">
+                            <li>Las <strong>donaciones recibidas</strong> de los usuarios premiados.</li>
+                            <li>El <strong>retorno del dinero sobrante no cobrado</strong> una vez transcurrido el plazo oficial de <strong>3 meses</strong> tras el sorteo.</li>
+                        </ul>
+                        Por seguridad, cualquier modificación enviará un aviso automático por correo a la entidad, al gestor principal y a los observadores.
+                    </div>
+
+                    @if($activeEntity->billing_iban_confirmed_at)
+                        <div class="alert alert-success border-0 rounded-3 py-2 px-3 small mb-3">
+                            <i class="ri-shield-check-line me-1"></i>
+                            Última confirmación de datos bancarios: <strong>{{ \Carbon\Carbon::parse($activeEntity->billing_iban_confirmed_at)->format('d/m/Y H:i') }}</strong>
+                        </div>
+                    @endif
+
+                    @if(!$canEditBankAccount)
+                        <div class="alert alert-info border-0 rounded-3 py-2 px-3 small mb-3">
+                            <i class="ri-lock-line me-1"></i>
+                            Solo el <strong>Gestor Principal</strong> de la entidad puede configurar o modificar la cuenta bancaria de ingreso.
+                        </div>
+                    @endif
+
+                    <div class="row g-3">
+                        <div class="col-md-7">
+                            <label class="form-label small fw-semibold">Beneficiario / Titular de la cuenta *</label>
+                            <input type="text"
+                                   name="billing_account_holder"
+                                   class="form-control form-control-sm"
+                                   value="{{ old('billing_account_holder', $activeEntity->billing_account_holder ?: $activeEntity->name) }}"
+                                   @disabled(!$canEditBankAccount)
+                                   required>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold">NIF / CIF del beneficiario *</label>
+                            <input type="text"
+                                   name="billing_account_nif"
+                                   class="form-control form-control-sm pl-tabular"
+                                   value="{{ old('billing_account_nif', $activeEntity->billing_account_nif ?: $activeEntity->nif_cif) }}"
+                                   @disabled(!$canEditBankAccount)
+                                   required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Número de cuenta (IBAN español) *</label>
+                            <input type="text"
+                                   name="billing_iban"
+                                   class="form-control form-control-sm pl-tabular"
+                                   placeholder="ES00 0000 0000 0000 0000 0000"
+                                   value="{{ old('billing_iban', $canEditBankAccount ? $formattedIban : ($maskedIban ?: 'Sin configurar')) }}"
+                                   @disabled(!$canEditBankAccount)
+                                   required>
+                            <small class="text-muted">Introduce los 24 caracteres de la cuenta española (empezando por ES).</small>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Email de contacto de la entidad</label>
+                            <input type="text" class="form-control form-control-sm bg-light" value="{{ $activeEntity->email ?: '—' }}" readonly>
+                        </div>
+
+                        @if($canEditBankAccount)
+                            <div class="col-12">
+                                <div class="pl-soft-box p-3">
+                                    <div class="form-check m-0">
+                                        <input class="form-check-input" type="checkbox" name="confirm_bank_data" id="confirm-bank-data" value="1" required>
+                                        <label class="form-check-label small fw-semibold text-dark" for="confirm-bank-data">
+                                            Confirmo que el beneficiario, NIF/CIF y número de cuenta IBAN indicados son correctos y corresponden a una cuenta titularidad de la entidad para recibir las transferencias de donaciones y liquidación de premios.
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        @endif
+                    </div>
+                </div>
+
+                <div class="modal-footer border-top-0">
+                    <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Cerrar</button>
+                    @if($canEditBankAccount)
+                        <button type="submit" class="btn pl-btn-orange px-4">
+                            <i class="ri-check-line me-1"></i> Guardar y confirmar cuenta
+                        </button>
+                    @endif
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endif
+
+@if($errors->has('billing_iban') || $errors->has('billing_account_holder') || $errors->has('billing_account_nif') || $errors->has('confirm_bank_data'))
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const el = document.getElementById('entityBankAccountModal');
+    if (el) bootstrap.Modal.getOrCreateInstance(el).show();
+});
+</script>
+@endif
+@endsection

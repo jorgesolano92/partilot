@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -482,22 +483,27 @@ class ParticipationController extends Controller
         }
 
         try {
+            $totalEnRango = $request->hasta - $request->desde + 1;
+            $paymentMethod = $request->payment_method;
+
+            DB::beginTransaction();
             $participations = Participation::where('set_id', $request->set_id)
                 ->whereBetween('participation_number', [$request->desde, $request->hasta])
                 ->where('seller_id', $seller->id)
                 ->where('status', 'asignada')
+                ->lockForUpdate()
                 ->get();
 
             if ($participations->isEmpty()) {
+                DB::rollBack();
                 return response()->json([
                     'success' => false,
                     'message' => 'No hay participaciones asignadas a ti en ese rango o ya están vendidas.'
                 ], 422);
             }
 
-            // Verificar que todas las participaciones del rango estén asignadas al vendedor
-            $totalEnRango = $request->hasta - $request->desde + 1;
             if ($participations->count() < $totalEnRango) {
+                DB::rollBack();
                 $noAsignadas = $totalEnRango - $participations->count();
                 return response()->json([
                     'success' => false,
@@ -507,15 +513,9 @@ class ParticipationController extends Controller
 
             $set = $participations->first()->set()->with('reserve')->first();
             $pricePerParticipation = $set->pricePerParticipation();
-            $saleAmount = $participations->count() * $pricePerParticipation;
 
-            $paymentMethod = $request->payment_method;
-            DB::beginTransaction();
             foreach ($participations as $participation) {
                 $participation->markAsSold($seller->id, $pricePerParticipation, [], $paymentMethod);
-            }
-            if ($this->shouldCreateSettlement($paymentMethod)) {
-                $this->createSellerSettlementFromSale($seller, $participations, $set, $saleAmount, $paymentMethod, $user->id);
             }
             DB::commit();
 
@@ -524,33 +524,6 @@ class ParticipationController extends Controller
                 'set_id' => (int) $request->set_id,
                 'seller_id' => $seller->id,
             ]);
-
-            // Confirmación compra digital al email del comprador indicado por el vendedor
-            try {
-                $items = $participations->map(function ($p) {
-                    return [
-                        'code' => $p->display_participation_code,
-                        'entity' => $p->set?->entity?->name ?? '',
-                    ];
-                })->values()->all();
-
-                app(CommunicationEmailService::class)->sendAndLog(
-                    recipientEmail: (string) $buyer->email,
-                    recipientRole: 'usuario',
-                    recipientUser: $buyer,
-                    messageType: 'digital_purchase_confirmation',
-                    templateKey: null,
-                    mailClass: DigitalPurchaseConfirmationMail::class,
-                    mailPayload: [
-                        'buyer_id' => $buyer->id,
-                        'items' => $items,
-                        'total_amount' => (float) $saleAmount,
-                    ],
-                    context: ['source' => 'api', 'seller_id' => $seller->id],
-                );
-            } catch (\Throwable $e) {
-                \Log::warning('Fallo enviando confirmación de compra digital: '.$e->getMessage());
-            }
 
             return response()->json([
                 'success' => true,
@@ -685,9 +658,6 @@ class ParticipationController extends Controller
                     'user_id' => $buyer->id,
                     'email' => $buyer->email,
                 ], $paymentMethod);
-            }
-            if ($this->shouldCreateSettlement($paymentMethod)) {
-                $this->createSellerSettlementFromSale($seller, $participations, $set, $saleAmount, $paymentMethod, $user->id);
             }
             DB::commit();
 
@@ -936,43 +906,72 @@ class ParticipationController extends Controller
             ], 404);
         }
 
-        // Si se proporciona rango desde/hasta, marcar el rango
+        // Si se proporciona rango desde/hasta, vender las libres y avisar si alguna ya estaba vendida/no disponible
         if ($request->filled('desde') && $request->filled('hasta')) {
             if ($request->desde > $request->hasta) {
                 return response()->json(['success' => false, 'message' => 'El rango desde no puede ser mayor que hasta.'], 422);
             }
 
-            $participations = Participation::where('set_id', $set->id)
-                ->whereBetween('participation_number', [$request->desde, $request->hasta])
-                ->where('seller_id', $seller->id)
-                ->where('status', 'asignada')
-                ->get();
-
-            if ($participations->isEmpty()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'No hay participaciones asignadas a ti en ese rango.'
-                ], 422);
-            }
-
             try {
-                $set = $participations->first()->set()->with('reserve')->first();
-                $pricePerParticipation = $set->pricePerParticipation();
-                $saleAmount = $participations->count() * $pricePerParticipation;
                 $paymentMethod = $request->payment_method;
-
                 DB::beginTransaction();
-                foreach ($participations as $participation) {
+
+                $rangeParticipations = Participation::where('set_id', $set->id)
+                    ->whereBetween('participation_number', [$request->desde, $request->hasta])
+                    ->orderBy('participation_number')
+                    ->lockForUpdate()
+                    ->get();
+
+                $sellable = $rangeParticipations->filter(
+                    fn ($p) => (int) $p->seller_id === (int) $seller->id && $p->status === 'asignada'
+                )->values();
+
+                $skippedCodes = $rangeParticipations
+                    ->reject(fn ($p) => (int) $p->seller_id === (int) $seller->id && $p->status === 'asignada')
+                    ->map(fn ($p) => $p->display_participation_code ?: (string) $p->participation_number)
+                    ->values()
+                    ->all();
+
+                if ($sellable->isEmpty()) {
+                    DB::rollBack();
+                    $detail = $skippedCodes !== []
+                        ? ' Participaciones no disponibles o ya vendidas: '.implode(', ', $skippedCodes).'.'
+                        : '';
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'No hay participaciones disponibles asignadas a ti en ese rango.'.$detail,
+                        'skipped_codes' => $skippedCodes,
+                    ], 422);
+                }
+
+                $set = $sellable->first()->set()->with('reserve')->first();
+                $pricePerParticipation = $set->pricePerParticipation();
+
+                foreach ($sellable as $participation) {
                     $participation->markAsSold($seller->id, $pricePerParticipation, [], $paymentMethod);
                 }
-                if ($this->shouldCreateSettlement($paymentMethod)) {
-                    $this->createSellerSettlementFromSale($seller, $participations, $set, $saleAmount, $paymentMethod, $user->id);
-                }
                 DB::commit();
+
+                $this->recordSaleConsentIfRequested($request, $user, [
+                    'channel' => 'qr_range',
+                    'set_id' => (int) $set->id,
+                    'seller_id' => $seller->id,
+                    'referencia' => $request->referencia,
+                ]);
+
+                $soldNumbers = $sellable->pluck('participation_number')->map(fn ($n) => (int) $n)->all();
+                $warningMessage = null;
+                if ($skippedCodes !== []) {
+                    $warningMessage = 'Aviso: las participaciones '.implode(', ', $skippedCodes).' ya estaban vendidas o no disponibles. Se han vendido solo las '.$sellable->count().' restantes libres para que puedas añadir otra si lo deseas.';
+                }
+
                 return response()->json([
                     'success' => true,
-                    'message' => "Se marcaron {$participations->count()} participaciones como vendidas.",
-                    'count' => $participations->count()
+                    'message' => $warningMessage ?? "Se marcaron {$sellable->count()} participaciones como vendidas.",
+                    'warning_message' => $warningMessage,
+                    'count' => $sellable->count(),
+                    'sold_numbers' => $soldNumbers,
+                    'skipped_codes' => $skippedCodes,
                 ]);
             } catch (\Exception $e) {
                 DB::rollBack();
@@ -987,30 +986,28 @@ class ParticipationController extends Controller
             return response()->json(['success' => false, 'message' => 'Referencia no encontrada en el set.'], 404);
         }
 
-        $participation = Participation::where('set_id', $set->id)
-            ->where('participation_number', $participationNumber)
-            ->where('seller_id', $seller->id)
-            ->where('status', 'asignada')
-            ->first();
-
-        if (!$participation) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Esta participación no está asignada a ti o ya está vendida.'
-            ], 422);
-        }
-
         try {
+            $paymentMethod = $request->payment_method;
+            DB::beginTransaction();
+            $participation = Participation::where('set_id', $set->id)
+                ->where('participation_number', $participationNumber)
+                ->where('seller_id', $seller->id)
+                ->where('status', 'asignada')
+                ->lockForUpdate()
+                ->first();
+
+            if (!$participation) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Esta participación no está asignada a ti o ya está vendida.'
+                ], 422);
+            }
+
             $set = $participation->set()->with('reserve')->first();
             $pricePerParticipation = $set->pricePerParticipation();
-            $saleAmount = $pricePerParticipation;
-            $paymentMethod = $request->payment_method;
 
-            DB::beginTransaction();
             $participation->markAsSold($seller->id, $pricePerParticipation, [], $paymentMethod);
-            if ($this->shouldCreateSettlement($paymentMethod)) {
-                $this->createSellerSettlementFromSale($seller, collect([$participation]), $set, $saleAmount, $paymentMethod, $user->id);
-            }
             DB::commit();
 
             $this->recordSaleConsentIfRequested($request, $user, [
@@ -1228,22 +1225,10 @@ class ParticipationController extends Controller
                 }
             }
 
-            // Método de pago: por participación (Tarea 3 QR); fallback a settlement para datos antiguos
-            $formaPago = $p->payment_method ?? null;
-            if ($formaPago === null || $formaPago === '') {
-                $formaPago = 'efectivo';
-                $lotteryId = $lottery ? $lottery->id : null;
-                if ($lotteryId) {
-                    $settlement = \App\Models\SellerSettlement::where('seller_id', $seller->id)
-                        ->where('lottery_id', $lotteryId)
-                        ->whereDate('settlement_date', $p->sale_date ?? now())
-                        ->with('payments')
-                        ->first();
-                    if ($settlement && $settlement->payments->isNotEmpty()) {
-                        $formaPago = $settlement->payments->first()->payment_method ?? 'efectivo';
-                    }
-                }
-            }
+            // Método de pago: solo el registrado en la participación (sin asumir 'efectivo' ni copiar liquidaciones)
+            $formaPago = is_string($p->payment_method) && trim($p->payment_method) !== ''
+                ? trim($p->payment_method)
+                : null;
 
             $isDigitalSet = $this->setIsDigitalOnly($set);
             $setLabel = $this->setHistorialLabel($set);
@@ -1742,7 +1727,7 @@ class ParticipationController extends Controller
             'entidad' => $entity ? $entity->name : '—',
             'entity_id' => $entity ? (int) $entity->id : null,
             'administration_id' => $administration ? (int) $administration->id : null,
-            'can_generate_recharge_code' => $prepagoService->canGenerateCodes($administration),
+            'can_generate_recharge_code' => $prepagoService->canGenerateCodes($administration) || $prepagoService->hasOrphanFallbackAvailable(),
             'can_donate' => (bool) ($entity?->is_non_profit ?? false),
             'can_issue_donation_certificate' => (bool) ($entity?->is_non_profit ?? false),
             'can_gift' => app(ParticipationGiftService::class)->isGiftableBeforeDraw($participation)
@@ -1802,6 +1787,12 @@ class ParticipationController extends Controller
             ->orderBy('updated_at', 'desc')
             ->get();
 
+        $donationItemsByParticipationId = ParticipationDonationItem::query()
+            ->whereIn('participation_id', $participations->pluck('id'))
+            ->with('donation')
+            ->get()
+            ->keyBy('participation_id');
+
         $acceptedReceivedByParticipationId = ParticipationGift::query()
             ->where('to_user_id', $user->id)
             ->where('status', ParticipationGift::STATUS_ACCEPTED)
@@ -1820,6 +1811,16 @@ class ParticipationController extends Controller
                 $item['estado'] = 'cobrada';
             } elseif ($p->donated_at) {
                 $item['estado'] = 'donada';
+                $donation = $donationItemsByParticipationId->get($p->id)?->donation;
+                $donAmt = (float) ($donation?->importe_donacion ?? 0);
+                $codAmt = (float) ($donation?->importe_codigo ?? 0);
+                if ($donAmt > 0 && $codAmt > 0) {
+                    $item['donation_modality'] = 'mixto';
+                } elseif ($codAmt > 0 && $donAmt <= 0) {
+                    $item['donation_modality'] = 'codigo';
+                } else {
+                    $item['donation_modality'] = 'donada';
+                }
             } elseif ($acceptedReceived = $acceptedReceivedByParticipationId->get($p->id)) {
                 $item['estado'] = 'regalada';
                 $item = array_merge($item, $giftService->walletGiftFields($acceptedReceived, 'recipient'));
@@ -1866,6 +1867,16 @@ class ParticipationController extends Controller
                 $item['estado'] = 'cobrada';
             } elseif ($p->donated_at) {
                 $item['estado'] = 'donada';
+                $donation = $donationItemsByParticipationId->get($p->id)?->donation;
+                $donAmt = (float) ($donation?->importe_donacion ?? 0);
+                $codAmt = (float) ($donation?->importe_codigo ?? 0);
+                if ($donAmt > 0 && $codAmt > 0) {
+                    $item['donation_modality'] = 'mixto';
+                } elseif ($codAmt > 0 && $donAmt <= 0) {
+                    $item['donation_modality'] = 'codigo';
+                } else {
+                    $item['donation_modality'] = 'donada';
+                }
             } else {
                 $item['estado'] = 'pendiente_regalo';
             }
@@ -1888,8 +1899,44 @@ class ParticipationController extends Controller
             return ($b['id'] ?? 0) <=> ($a['id'] ?? 0);
         });
 
+        $activeIds = array_values(array_map(static fn ($it) => $it['id'] ?? null, $items));
+        $incremental = false;
+
+        if ($request->filled('since') && ! $pagination['enabled']) {
+            try {
+                $since = \Carbon\Carbon::parse((string) $request->query('since'));
+                $latestResultAt = \App\Models\LotteryResult::max('updated_at');
+                $resultsChangedAfterSince = $latestResultAt
+                    ? \Carbon\Carbon::parse((string) $latestResultAt)->gt($since)
+                    : false;
+
+                // Si ningún resultado de lotería cambió después de since, enviamos solo participaciones nuevas/actualizadas.
+                if (! $resultsChangedAfterSince) {
+                    $items = array_values(array_filter($items, static function ($it) use ($since) {
+                        if (empty($it['fecha'])) {
+                            return true;
+                        }
+                        try {
+                            return \Carbon\Carbon::parse((string) $it['fecha'])->gt($since);
+                        } catch (\Throwable $e) {
+                            return true;
+                        }
+                    }));
+                    $incremental = true;
+                }
+            } catch (\Throwable $e) {
+                // Fallback a respuesta completa si since es inválido
+            }
+        }
+
         $listed = ParticipationListPagination::apply($items, $pagination, 'fecha');
-        $payload = ['success' => true, 'participations' => $listed['data']];
+        $payload = [
+            'success' => true,
+            'participations' => $listed['data'],
+            'active_ids' => $activeIds,
+            'incremental' => $incremental,
+            'server_time' => now()->toIso8601String(),
+        ];
         if ($listed['meta'] !== null) {
             $payload['meta'] = $listed['meta'];
         }
@@ -2121,32 +2168,56 @@ class ParticipationController extends Controller
         $token = ParticipationCollection::generateConfirmationToken();
         $expiresAt = now()->addHours(ParticipationCollection::verificationExpiryHours());
 
-        // Crear solicitud pendiente de verificación (doble opt-in por email)
-        $collection = ParticipationCollection::create([
-            'user_id' => $user->id,
-            'nombre' => $request->nombre,
-            'apellidos' => $request->apellidos,
-            'nif' => $request->nif,
-            'iban' => $request->iban,
-            'importe_total' => $importeTotal,
-            'status' => ParticipationCollection::STATUS_PENDING_VERIFICATION,
-            'confirmation_token' => $token,
-            'confirmation_sent_at' => now(),
-            'expires_at' => $expiresAt,
-            'collected_at' => null,
-        ]);
+        try {
+            // Transacción con bloqueo pesimista para evitar doble solicitud por doble clic concurrente
+            $collection = DB::transaction(function () use ($participationIds, $participations, $user, $request, $importeTotal, $token, $expiresAt, $apiController) {
+                $locked = Participation::query()
+                    ->whereIn('id', $participationIds)
+                    ->lockForUpdate()
+                    ->get(['id', 'status', 'collected_at']);
 
-        // Reservar participaciones (sin marcar collected_at hasta confirmar email)
-        foreach ($participations as $p) {
-            $ref = $this->getReferenceFromParticipation($p);
-            $prizeInfo = $apiController->getPrizeInfoForReference($ref);
-            $itemData = [
-                'collection_id' => $collection->id,
-                'participation_id' => $p->id,
-                'entity_id' => $p->set?->entity_id ?? $p->entity_id,
-                'amount' => (float) ($prizeInfo['prize_amount'] ?? 0),
-            ];
-            ParticipationCollectionItem::create($itemData);
+                foreach ($locked as $lp) {
+                    if ($lp->collected_at !== null || $lp->status === 'pagada') {
+                        throw new \RuntimeException('Una o más participaciones ya han sido cobradas.');
+                    }
+                }
+
+                $alreadyReserved = ParticipationCollection::reservedParticipationIds();
+                if (array_intersect($participationIds, $alreadyReserved) !== []) {
+                    throw new \RuntimeException('Ya existe una solicitud de cobro pendiente de confirmación para alguna de estas participaciones.');
+                }
+
+                // Crear solicitud pendiente de verificación (doble opt-in por email)
+                $col = ParticipationCollection::create([
+                    'user_id' => $user->id,
+                    'nombre' => $request->nombre,
+                    'apellidos' => $request->apellidos,
+                    'nif' => $request->nif,
+                    'iban' => $request->iban,
+                    'importe_total' => $importeTotal,
+                    'status' => ParticipationCollection::STATUS_PENDING_VERIFICATION,
+                    'confirmation_token' => $token,
+                    'confirmation_sent_at' => now(),
+                    'expires_at' => $expiresAt,
+                    'collected_at' => null,
+                ]);
+
+                // Reservar participaciones (sin marcar collected_at hasta confirmar email)
+                foreach ($participations as $p) {
+                    $ref = $this->getReferenceFromParticipation($p);
+                    $prizeInfo = $apiController->getPrizeInfoForReference($ref);
+                    ParticipationCollectionItem::create([
+                        'collection_id' => $col->id,
+                        'participation_id' => $p->id,
+                        'entity_id' => $p->set?->entity_id ?? $p->entity_id,
+                        'amount' => (float) ($prizeInfo['prize_amount'] ?? 0),
+                    ]);
+                }
+
+                return $col;
+            });
+        } catch (\RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
         // Email con enlace de confirmación / cancelación
@@ -2321,10 +2392,10 @@ class ParticipationController extends Controller
         $administration = $entity?->administration;
         $prepagoService = app(\App\Services\PrepagoCodigosService::class);
 
-        if ($importeCodigo > 0 && ! $prepagoService->canGenerateCodes($administration)) {
+        if ($importeCodigo > 0 && ! $prepagoService->canGenerateCodes($administration) && ! $prepagoService->hasOrphanFallbackAvailable()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Esta administración no tiene configurada la generación de códigos de recarga. Dona el importe total sin generar código.',
+                'message' => 'No hay ninguna administración disponible para generar códigos de recarga en este momento. Dona el importe total sin generar código.',
             ], 422);
         }
 
@@ -2346,73 +2417,179 @@ class ParticipationController extends Controller
             ? 'DONACION_CODIGO'
             : ($importeDonacion > 0 ? 'DONACION' : 'CODIGO_RECARGA');
 
-        // Generar código de recarga si hay importe para código (API de la administración o PARTILOT por defecto)
-        $codigoRecarga = null;
-        if ($importeCodigo > 0) {
-            $codigoRecarga = $prepagoService->generateCode($administration, $importeCodigo);
-            if ($codigoRecarga === null) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'No se pudo generar el código de recarga. Compruebe la configuración del servicio de códigos prepago o intente de nuevo más tarde.',
-                ], 502);
-            }
+        // Generar código de recarga y persistir donación bajo lock por usuario + transacción atómica (anti doble clic / doble código)
+        $userLock = Cache::lock('wallet_donate_user_' . $userId, 20);
+        if (! $userLock->get()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Ya hay una operación en curso para tu usuario. Espera unos segundos.',
+            ], 429);
         }
 
-        app(\App\Services\LegalAcceptanceService::class)->recordPrizeCollectionConfirmation(
-            $user,
-            $request,
-            [
-                'modalidad' => $modalidad,
-                'importe' => $importeTotal,
-                'participation_ids' => $participationIds,
-                'entity_id' => $entity?->id,
-                'administration_id' => $administration?->id,
-            ]
-        );
-
-        if ($importeDonacion > 0) {
-            app(\App\Services\LegalAcceptanceService::class)->recordPrizeDonationConfirmation(
-                $user,
+        try {
+            $txResult = DB::transaction(function () use (
                 $request,
-                [
-                    'modalidad' => 'DONACION',
-                    'importe_donado' => $importeDonacion,
-                    'participation_ids' => $participationIds,
-                    'certificado_fiscal' => $certificadoFiscal,
+                $user,
+                $entity,
+                $administration,
+                $prepagoService,
+                $participationIds,
+                $modalidad,
+                $importeTotal,
+                $importeDonacion,
+                $importeCodigo,
+                $certificadoFiscal
+            ) {
+                $lockedCount = Participation::whereIn('id', $participationIds)
+                    ->whereNull('collected_at')
+                    ->whereNull('donated_at')
+                    ->lockForUpdate()
+                    ->count();
+
+                if ($lockedCount !== count($participationIds)) {
+                    return [
+                        'error' => response()->json([
+                            'success' => false,
+                            'message' => 'Alguna de las participaciones ya ha sido cobrada o donada.',
+                        ], 422),
+                    ];
+                }
+
+                $codigoRecarga = null;
+                $targetAdministration = $administration;
+                $isOrphanCode = false;
+                $orphanStatus = null;
+                $orphanAssignedAt = null;
+
+                if ($importeCodigo > 0) {
+                    if ($prepagoService->canGenerateCodes($administration)) {
+                        $codigoRecarga = $prepagoService->generateCode($administration, $importeCodigo);
+                        if ($codigoRecarga === null) {
+                            return [
+                                'error' => response()->json([
+                                    'success' => false,
+                                    'message' => 'No se pudo generar el código de recarga. Compruebe la configuración del servicio de códigos prepago o intente de nuevo más tarde.',
+                                ], 502),
+                            ];
+                        }
+                    } else {
+                        $isOrphanCode = true;
+                        $settings = \App\Models\PartilotBillingSetting::current();
+                        $mode = $settings->orphan_code_routing_mode ?: \App\Models\PartilotBillingSetting::ORPHAN_MODE_BUHO_LOTERO;
+
+                        if ($mode === \App\Models\PartilotBillingSetting::ORPHAN_MODE_MANUAL) {
+                            $targetAdministration = null;
+                            $orphanStatus = 'pending';
+                        } elseif ($mode === \App\Models\PartilotBillingSetting::ORPHAN_MODE_AUTO_DISCRIMINATIVE) {
+                            $targetAdministration = $prepagoService->pickDiscriminativeAdministration()
+                                ?? $prepagoService->resolveBuhoLoteroAdministration($settings);
+                            $codigoRecarga = $prepagoService->generateCode($targetAdministration, $importeCodigo);
+                            if ($codigoRecarga === null) {
+                                return [
+                                    'error' => response()->json([
+                                        'success' => false,
+                                        'message' => 'No se pudo generar el código de recarga en la administración asignada. Intente de nuevo más tarde.',
+                                    ], 502),
+                                ];
+                            }
+                            $orphanStatus = 'assigned';
+                            $orphanAssignedAt = now();
+                        } else {
+                            $targetAdministration = $prepagoService->resolveBuhoLoteroAdministration($settings);
+                            $codigoRecarga = $prepagoService->generateCode($targetAdministration, $importeCodigo);
+                            if ($codigoRecarga === null) {
+                                return [
+                                    'error' => response()->json([
+                                        'success' => false,
+                                        'message' => 'No se pudo generar el código de recarga en la administración por defecto. Intente de nuevo más tarde.',
+                                    ], 502),
+                                ];
+                            }
+                            $orphanStatus = 'assigned';
+                            $orphanAssignedAt = now();
+                        }
+                    }
+                }
+
+                app(\App\Services\LegalAcceptanceService::class)->recordPrizeCollectionConfirmation(
+                    $user,
+                    $request,
+                    [
+                        'modalidad' => $modalidad,
+                        'importe' => $importeTotal,
+                        'participation_ids' => $participationIds,
+                        'entity_id' => $entity?->id,
+                        'administration_id' => $administration?->id,
+                    ]
+                );
+
+                if ($importeDonacion > 0) {
+                    app(\App\Services\LegalAcceptanceService::class)->recordPrizeDonationConfirmation(
+                        $user,
+                        $request,
+                        [
+                            'modalidad' => 'DONACION',
+                            'importe_donado' => $importeDonacion,
+                            'participation_ids' => $participationIds,
+                            'certificado_fiscal' => $certificadoFiscal,
+                            'entity_id' => $entity?->id,
+                            'administration_id' => $administration?->id,
+                            'entity_name' => $entity?->name,
+                        ]
+                    );
+                }
+
+                // Determinar si es anónima (sin datos personales)
+                $anonima = empty($request->nombre) || empty($request->apellidos) || empty($request->nif);
+
+                // Crear registro de donación
+                $donation = ParticipationDonation::create([
+                    'user_id' => $user->id,
                     'entity_id' => $entity?->id,
-                    'administration_id' => $administration?->id,
-                    'entity_name' => $entity?->name,
-                ]
-            );
+                    'target_administration_id' => $targetAdministration?->id,
+                    'nombre' => $request->nombre,
+                    'apellidos' => $request->apellidos,
+                    'nif' => $request->nif,
+                    'importe_donacion' => $importeDonacion,
+                    'importe_codigo' => $importeCodigo,
+                    'codigo_recarga' => $codigoRecarga,
+                    'is_orphan_code' => $isOrphanCode,
+                    'orphan_status' => $orphanStatus,
+                    'orphan_assigned_at' => $orphanAssignedAt,
+                    'anonima' => $anonima,
+                    'certificado_fiscal' => $certificadoFiscal,
+                ]);
+
+                // Marcar participaciones como donadas en la tabla participations
+                Participation::whereIn('id', $participationIds)->update(['donated_at' => now()]);
+
+                // Asociar cada participación al registro de donación
+                foreach ($participationIds as $pid) {
+                    ParticipationDonationItem::create([
+                        'donation_id' => $donation->id,
+                        'participation_id' => $pid,
+                    ]);
+                }
+
+                return [
+                    'donation' => $donation,
+                    'codigoRecarga' => $codigoRecarga,
+                    'targetAdministration' => $targetAdministration,
+                    'orphanStatus' => $orphanStatus,
+                ];
+            });
+        } finally {
+            optional($userLock)->release();
         }
 
-        // Determinar si es anónima (sin datos personales)
-        $anonima = empty($request->nombre) || empty($request->apellidos) || empty($request->nif);
-
-        // Crear registro de donación
-        $donation = ParticipationDonation::create([
-            'user_id' => $user->id,
-            'entity_id' => $entity?->id,
-            'nombre' => $request->nombre,
-            'apellidos' => $request->apellidos,
-            'nif' => $request->nif,
-            'importe_donacion' => $importeDonacion,
-            'importe_codigo' => $importeCodigo,
-            'codigo_recarga' => $codigoRecarga,
-            'anonima' => $anonima,
-            'certificado_fiscal' => $certificadoFiscal,
-        ]);
-
-        // Marcar participaciones como donadas en la tabla participations
-        Participation::whereIn('id', $participationIds)->update(['donated_at' => now()]);
-
-        // Asociar cada participación al registro de donación
-        foreach ($participationIds as $pid) {
-            ParticipationDonationItem::create([
-                'donation_id' => $donation->id,
-                'participation_id' => $pid,
-            ]);
+        if (isset($txResult['error'])) {
+            return $txResult['error'];
         }
+
+        $donation = $txResult['donation'];
+        $codigoRecarga = $txResult['codigoRecarga'];
+        $targetAdministration = $txResult['targetAdministration'];
+        $orphanStatus = $txResult['orphanStatus'];
 
         // Donación/código recarga: email de confirmación
         try {
@@ -2449,10 +2626,14 @@ class ParticipationController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Donación registrada correctamente.',
+            'message' => $orphanStatus === 'pending'
+                ? 'Solicitud registrada. Tu código de recarga está pendiente de asignación por el administrador.'
+                : 'Donación registrada correctamente.',
             'donation_id' => $donation->id,
             'codigo_recarga' => $codigoRecarga,
-            'administracion_nombre' => $entity?->administration?->name,
+            'codigo_pendiente' => $orphanStatus === 'pending',
+            'administracion_nombre' => $targetAdministration?->name ?? ($orphanStatus === 'pending' ? 'Pendiente de asignación' : $entity?->administration?->name),
+            'administracion_web' => $targetAdministration?->web,
             'importe_donacion' => $importeDonacion,
             'importe_codigo' => $importeCodigo,
         ]);
@@ -2475,7 +2656,7 @@ class ParticipationController extends Controller
 
         // 1. Participaciones vinculadas a la cartera (buyer_name = user): digitalizaciones o ventas digitales recibidas
         $participations = Participation::where('buyer_name', $userId)
-            ->with(['set.reserve.lottery', 'set.entity', 'set.designFormats'])
+            ->with(['set.reserve.lottery', 'set.entity', 'set.designFormats', 'pendingDigitalSales'])
             ->orderBy('updated_at', 'desc')
             ->get();
 
@@ -2496,9 +2677,30 @@ class ParticipationController extends Controller
             ];
         }
 
-        // Ventas digitales recibidas: agrupar por set_id + sale_date y una entrada por lote
-        foreach ($digitales->groupBy(fn ($p) => ($p->set_id ?? 0) . '-' . ($p->sale_date?->format('Y-m-d') ?? $p->updated_at->format('Y-m-d'))) as $grupo) {
+        // Ventas digitales recibidas: agrupar por canje/lote y usar la fecha en que el usuario canjeó el código (completed_at)
+        $resolveDigitalClaimAt = function ($part) use ($user) {
+            $completed = $part->pendingDigitalSales
+                ->where('status', \App\Models\PendingDigitalSale::STATUS_COMPLETED)
+                ->filter(fn ($s) => (int) $s->completed_user_id === (int) $user->id && $s->completed_at !== null)
+                ->sortByDesc('completed_at')
+                ->first();
+
+            return $completed?->completed_at ?? $part->sale_date ?? $part->updated_at;
+        };
+
+        foreach ($digitales->groupBy(function ($part) use ($user, $resolveDigitalClaimAt) {
+            $completed = $part->pendingDigitalSales
+                ->where('status', \App\Models\PendingDigitalSale::STATUS_COMPLETED)
+                ->filter(fn ($s) => (int) $s->completed_user_id === (int) $user->id && $s->completed_at !== null)
+                ->sortByDesc('completed_at')
+                ->first();
+            if ($completed) {
+                return 'pds-' . $completed->id;
+            }
+            return ($part->set_id ?? 0) . '-' . $resolveDigitalClaimAt($part)->format('Y-m-d');
+        }) as $grupo) {
             $p = $grupo->first();
+            $claimAt = $resolveDigitalClaimAt($p);
             $participaciones = [];
             foreach ($grupo as $part) {
                 $ref = $this->getReferenceFromParticipation($part);
@@ -2509,7 +2711,7 @@ class ParticipationController extends Controller
             $historial[] = [
                 'id' => 'vd-' . $p->id . '-' . $grupo->count(),
                 'tipo' => 'venta_digital_recibida',
-                'fecha' => $p->updated_at->toIso8601String(),
+                'fecha' => $claimAt->toIso8601String(),
                 'participacion' => $participaciones[0],
                 'participaciones' => $participaciones,
                 'descripcion' => 'Has recibido ' . $count . ' participación(es) digital(es) - ' . $entidad,
@@ -2608,44 +2810,70 @@ class ParticipationController extends Controller
 
         // 4. Donaciones: participaciones donadas por el usuario
         $donations = ParticipationDonation::where('user_id', $user->id)
-            ->with(['items.participation.set.reserve.lottery', 'items.participation.set.entity', 'items.participation.set.designFormats'])
+            ->with(['entity.administration', 'targetAdministration', 'items.participation.set.reserve.lottery', 'items.participation.set.entity', 'items.participation.set.designFormats'])
             ->orderByRaw('COALESCE(donated_at, created_at) DESC')
             ->get();
 
         foreach ($donations as $donation) {
             $participaciones = [];
+            $adminWeb = $donation->entity?->administration?->web;
             if ($donation->items && $donation->items->count() > 0) {
                 foreach ($donation->items as $item) {
                     if ($item->participation) {
                         $p = $item->participation;
                         $ref = $this->getReferenceFromParticipation($p);
                         $participaciones[] = $this->formatParticipationForWallet($p, $ref);
+                        if (! $adminWeb && $p->set?->entity?->administration?->web) {
+                            $adminWeb = $p->set->entity->administration->web;
+                        }
                     }
                 }
             }
-            
-            // Añadir entrada de donación siempre (incluso si no tiene participaciones asociadas)
+
             $fechaDonacion = $donation->donated_at ? $donation->donated_at->toIso8601String() : ($donation->created_at ? $donation->created_at->toIso8601String() : now()->toIso8601String());
-            
-            $historial[] = [
-                'id' => 'don-' . $donation->id,
-                'tipo' => 'donacion',
-                'fecha' => $fechaDonacion,
-                'participaciones' => $participaciones,
-                'importeDonacion' => (float) $donation->importe_donacion,
-                'importeCodigo' => (float) $donation->importe_codigo,
-                'codigoRecarga' => $donation->codigo_recarga ?? null,
-                'datosPersonales' => $donation->anonima ? null : [
-                    'nombre' => $donation->nombre,
-                    'apellidos' => $donation->apellidos,
-                    'nif' => $donation->nif,
-                ],
-                'anonima' => $donation->anonima,
-                'descripcion' => 'Donación' . 
-                    (count($participaciones) > 0 ? ' de ' . count($participaciones) . ' participación(es)' : '') .
-                    ($donation->importe_donacion > 0 ? ' - €' . number_format($donation->importe_donacion, 2, ',', '.') : '') .
-                    ($donation->codigo_recarga ? ' - Código: ' . $donation->codigo_recarga : ''),
-            ];
+            $importeDonacion = (float) ($donation->importe_donacion ?? 0);
+            $importeCodigo = (float) ($donation->importe_codigo ?? 0);
+
+            if ($importeDonacion > 0 || $importeCodigo <= 0) {
+                $historial[] = [
+                    'id' => 'don-' . $donation->id,
+                    'tipo' => 'donacion',
+                    'fecha' => $fechaDonacion,
+                    'participacion' => $participaciones[0] ?? null,
+                    'participaciones' => $participaciones,
+                    'importeDonacion' => $importeDonacion,
+                    'importeTotal' => $importeDonacion,
+                    'datosPersonales' => $donation->anonima ? null : [
+                        'nombre' => $donation->nombre,
+                        'apellidos' => $donation->apellidos,
+                        'nif' => $donation->nif,
+                    ],
+                    'anonima' => (bool) $donation->anonima,
+                    'descripcion' => 'Donación' .
+                        (count($participaciones) > 0 ? ' de ' . count($participaciones) . ' participación(es)' : '') .
+                        ($importeDonacion > 0 ? ' - €' . number_format($importeDonacion, 2, ',', '.') : ''),
+                ];
+            }
+
+            if ($importeCodigo > 0) {
+                $effectiveWeb = $donation->targetAdministration?->web ?? $adminWeb;
+                $isPendingOrphan = $donation->orphan_status === 'pending' && empty($donation->codigo_recarga);
+                $historial[] = [
+                    'id' => 'cod-' . $donation->id,
+                    'tipo' => 'codigo-recarga',
+                    'fecha' => $fechaDonacion,
+                    'participacion' => $participaciones[0] ?? null,
+                    'participaciones' => $participaciones,
+                    'importeCodigo' => $importeCodigo,
+                    'importeTotal' => $importeCodigo,
+                    'codigoRecarga' => $isPendingOrphan ? 'Pendiente de asignación' : ($donation->codigo_recarga ?? null),
+                    'codigoPendiente' => $isPendingOrphan,
+                    'urlWeb' => $isPendingOrphan ? null : $effectiveWeb,
+                    'descripcion' => 'Código de Recarga' .
+                        (count($participaciones) > 0 ? ' de ' . count($participaciones) . ' participación(es)' : '') .
+                        ' - €' . number_format($importeCodigo, 2, ',', '.'),
+                ];
+            }
         }
 
         // Ordenar por fecha descendente
@@ -2655,8 +2883,33 @@ class ParticipationController extends Controller
             return strcmp($fechaB, $fechaA);
         });
 
+        $incremental = false;
+        if ($request->filled('since') && ! $pagination['enabled']) {
+            try {
+                $since = \Carbon\Carbon::parse((string) $request->query('since'));
+                $historial = array_values(array_filter($historial, static function ($it) use ($since) {
+                    if (empty($it['fecha'])) {
+                        return true;
+                    }
+                    try {
+                        return \Carbon\Carbon::parse((string) $it['fecha'])->gt($since);
+                    } catch (\Throwable $e) {
+                        return true;
+                    }
+                }));
+                $incremental = true;
+            } catch (\Throwable $e) {
+                // Fallback a lista completa
+            }
+        }
+
         $listed = ParticipationListPagination::apply($historial, $pagination, 'fecha');
-        $payload = ['success' => true, 'historial' => $listed['data']];
+        $payload = [
+            'success' => true,
+            'historial' => $listed['data'],
+            'incremental' => $incremental,
+            'server_time' => now()->toIso8601String(),
+        ];
         if ($listed['meta'] !== null) {
             $payload['meta'] = $listed['meta'];
         }
@@ -2677,6 +2930,12 @@ class ParticipationController extends Controller
             ->orderBy('updated_at', 'desc')
             ->get();
 
+        $donationItemsByParticipationId = ParticipationDonationItem::query()
+            ->whereIn('participation_id', $participations->pluck('id'))
+            ->with('donation')
+            ->get()
+            ->keyBy('participation_id');
+
         foreach ($participations as $p) {
             $ref = $this->getReferenceFromParticipation($p);
             $item = $this->formatParticipationForWallet($p, $ref);
@@ -2686,6 +2945,16 @@ class ParticipationController extends Controller
                 $item['estado'] = 'cobrada';
             } elseif ($p->donated_at) {
                 $item['estado'] = 'donada';
+                $donation = $donationItemsByParticipationId->get($p->id)?->donation;
+                $donAmt = (float) ($donation?->importe_donacion ?? 0);
+                $codAmt = (float) ($donation?->importe_codigo ?? 0);
+                if ($donAmt > 0 && $codAmt > 0) {
+                    $item['donation_modality'] = 'mixto';
+                } elseif ($codAmt > 0 && $donAmt <= 0) {
+                    $item['donation_modality'] = 'codigo';
+                } else {
+                    $item['donation_modality'] = 'donada';
+                }
             } elseif ($p->relationLoaded('gift') && $p->gift) {
                 $item['estado'] = 'regalada';
                 $item['gifted_to_email'] = $p->gift->toUser->email ?? null;
@@ -2813,29 +3082,64 @@ class ParticipationController extends Controller
         }
 
         $donations = ParticipationDonation::where('user_id', $user->id)
-            ->with(['items.participation.set.reserve.lottery', 'items.participation.set.entity', 'items.participation.set.designFormats'])
+            ->with(['targetAdministration', 'items.participation.set.reserve.lottery', 'items.participation.set.entity.administration', 'items.participation.set.designFormats'])
             ->orderByRaw('COALESCE(donated_at, created_at) DESC')
             ->get();
 
         foreach ($donations as $donation) {
             $participaciones = [];
+            $adminWeb = null;
             if ($donation->items && $donation->items->count() > 0) {
                 foreach ($donation->items as $item) {
                     if ($item->participation) {
                         $ref = $this->getReferenceFromParticipation($item->participation);
                         $participaciones[] = $this->formatParticipationForWallet($item->participation, $ref);
+                        if ($adminWeb === null) {
+                            $adminWeb = $item->participation->set?->entity?->administration?->web ?? null;
+                        }
                     }
                 }
             }
             $fechaDonacion = $donation->donated_at ? $donation->donated_at->toIso8601String() : ($donation->created_at ? $donation->created_at->toIso8601String() : now()->toIso8601String());
-            $historial[] = [
-                'id' => 'don-' . $donation->id,
-                'tipo' => 'donacion',
-                'fecha' => $fechaDonacion,
-                'participaciones' => $participaciones,
-                'importeDonacion' => (float) $donation->importe_donacion,
-                'descripcion' => 'Donación' . (count($participaciones) > 0 ? ' de ' . count($participaciones) . ' participación(es)' : '') . ($donation->importe_donacion > 0 ? ' - €' . number_format($donation->importe_donacion, 2, ',', '.') : ''),
-            ];
+            $importeDonacion = (float) ($donation->importe_donacion ?? 0);
+            $importeCodigo = (float) ($donation->importe_codigo ?? 0);
+
+            if ($importeDonacion > 0 || $importeCodigo <= 0) {
+                $historial[] = [
+                    'id' => 'don-' . $donation->id,
+                    'tipo' => 'donacion',
+                    'fecha' => $fechaDonacion,
+                    'participacion' => $participaciones[0] ?? null,
+                    'participaciones' => $participaciones,
+                    'importeDonacion' => $importeDonacion,
+                    'importeTotal' => $importeDonacion,
+                    'anonima' => (bool) ($donation->anonima ?? false),
+                    'datosPersonales' => [
+                        'nombre' => $donation->nombre,
+                        'apellidos' => $donation->apellidos,
+                        'nif' => $donation->nif,
+                    ],
+                    'descripcion' => 'Donación' . (count($participaciones) > 0 ? ' de ' . count($participaciones) . ' participación(es)' : '') . ($importeDonacion > 0 ? ' - €' . number_format($importeDonacion, 2, ',', '.') : ''),
+                ];
+            }
+
+            if ($importeCodigo > 0) {
+                $effectiveWeb = $donation->targetAdministration?->web ?? $adminWeb;
+                $isPendingOrphan = $donation->orphan_status === 'pending' && empty($donation->codigo_recarga);
+                $historial[] = [
+                    'id' => 'cod-' . $donation->id,
+                    'tipo' => 'codigo-recarga',
+                    'fecha' => $fechaDonacion,
+                    'participacion' => $participaciones[0] ?? null,
+                    'participaciones' => $participaciones,
+                    'importeCodigo' => $importeCodigo,
+                    'importeTotal' => $importeCodigo,
+                    'codigoRecarga' => $isPendingOrphan ? 'Pendiente de asignación' : ($donation->codigo_recarga ?? null),
+                    'codigoPendiente' => $isPendingOrphan,
+                    'urlWeb' => $isPendingOrphan ? null : $effectiveWeb,
+                    'descripcion' => 'Código de Recarga' . (count($participaciones) > 0 ? ' de ' . count($participaciones) . ' participación(es)' : '') . ' - €' . number_format($importeCodigo, 2, ',', '.'),
+                ];
+            }
         }
 
         usort($historial, function ($a, $b) {
@@ -2972,10 +3276,12 @@ class ParticipationController extends Controller
                 ]);
             }
             return response()->json([
-                'success' => false,
+                'success' => true,
                 'status' => 'already_other',
-                'message' => 'La participación no se puede vincular porque ya se encuentra leída por otro usuario.',
-            ], 422);
+                'message' => 'Ya está digitalizada por otro usuario. Solo puedes consultar si tiene premio; no puedes guardarla en tu cartera.',
+                'participation' => $formatted,
+                'wallet_options' => $walletOptions,
+            ]);
         }
 
         $canAct = $walletOptions['can_digitalize']

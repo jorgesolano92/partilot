@@ -6,6 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class PartilotBillingSetting extends Model
 {
+    public const ORPHAN_MODE_BUHO_LOTERO = 'buho_lotero';
+    public const ORPHAN_MODE_MANUAL = 'manual';
+    public const ORPHAN_MODE_AUTO_DISCRIMINATIVE = 'automatico_discriminativo';
+
     protected $fillable = [
         'company_name',
         'nif_cif',
@@ -25,6 +29,9 @@ class PartilotBillingSetting extends Model
         'stripe_publishable_key',
         'stripe_secret_key',
         'stripe_webhook_secret',
+        'orphan_code_routing_mode',
+        'orphan_code_buho_lotero_administration_id',
+        'orphan_code_pool_administration_ids',
     ];
 
     protected $hidden = [
@@ -38,6 +45,8 @@ class PartilotBillingSetting extends Model
         'fee_per_participation_10000' => 'decimal:4',
         'fee_administration_per_participation' => 'decimal:4',
         'payment_management_commission' => 'decimal:4',
+        'orphan_code_buho_lotero_administration_id' => 'integer',
+        'orphan_code_pool_administration_ids' => 'array',
     ];
 
     public static function current(): self

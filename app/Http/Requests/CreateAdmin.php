@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Support\ContactEmailRegistry;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Validator;
 
 class CreateAdmin extends FormRequest
 {
@@ -25,7 +26,7 @@ class CreateAdmin extends FormRequest
         return [
             //
             "web"=>"nullable|string|max:255",
-            ...\App\Support\SecureImageUpload::rules('image'),
+            ...\App\Support\SecureImageUpload::logoRules('image'),
             "name"=>"required|string|max:255",
             "receiving"=>["required", "string", "regex:/^[0-9]{5}$/"],
             "admin_number"=>["nullable", "string", "regex:/^[0-9]{9}$/"],
@@ -60,7 +61,7 @@ class CreateAdmin extends FormRequest
                     }
                     // Validar IBAN real (checksum MOD-97-10): rechaza números inválidos como 1111111111111111111111
                     $iban = 'ES' . $digits;
-                    $validator = \Validator::make(['iban' => $iban], [
+                    $validator = Validator::make(['iban' => $iban], [
                         'iban' => [new \App\Rules\SpanishIban],
                     ]);
                     if ($validator->fails()) {

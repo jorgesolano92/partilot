@@ -59,7 +59,8 @@ class EntityLotteryPrizePaymentService
         int $lotteryId,
         string $mode,
         int $userId,
-        ?string $onlinePayer = null
+        ?string $onlinePayer = null,
+        ?array $presencialContact = null
     ): EntityLotteryPrizeSetting {
         if (! in_array($mode, [EntityLotteryPrizeSetting::MODE_PRESENCIAL, EntityLotteryPrizeSetting::MODE_ONLINE], true)) {
             throw new \InvalidArgumentException('Modalidad de pago de premios no válida.');
@@ -92,6 +93,43 @@ class EntityLotteryPrizePaymentService
         }
 
         $defaults = $this->defaultContactFromEntity($entity);
+        if ($mode === EntityLotteryPrizeSetting::MODE_PRESENCIAL && is_array($presencialContact)) {
+            $startDate = trim((string) ($presencialContact['start_date'] ?? ''));
+            $schedule = trim((string) ($presencialContact['schedule'] ?? ''));
+            $mapsUrl = trim((string) ($presencialContact['maps_url'] ?? ''));
+            $notes = trim((string) ($presencialContact['notes'] ?? ''));
+
+            $scheduleParts = [];
+            if ($startDate !== '') {
+                $formattedStart = $startDate;
+                try {
+                    $formattedStart = \Carbon\Carbon::parse($startDate)->format('d/m/Y');
+                } catch (\Throwable) {
+                }
+                $scheduleParts[] = 'Inicio de pagos: a partir del '.$formattedStart;
+            }
+            if ($schedule !== '') {
+                $scheduleParts[] = $schedule;
+            }
+
+            $notesParts = [];
+            if ($notes !== '') {
+                $notesParts[] = $notes;
+            }
+            if ($mapsUrl !== '') {
+                $notesParts[] = 'Ubicación Google Maps: '.$mapsUrl;
+            }
+
+            $defaults = array_merge($defaults, [
+                'presencial_contact_address' => trim((string) ($presencialContact['address'] ?? '')) ?: $defaults['presencial_contact_address'],
+                'presencial_contact_city' => trim((string) ($presencialContact['city'] ?? '')) ?: $defaults['presencial_contact_city'],
+                'presencial_contact_province' => trim((string) ($presencialContact['province'] ?? '')) ?: $defaults['presencial_contact_province'],
+                'presencial_contact_schedule' => $scheduleParts !== [] ? implode(' | ', $scheduleParts) : null,
+                'presencial_contact_phone' => trim((string) ($presencialContact['phone'] ?? '')) ?: null,
+                'presencial_contact_email' => trim((string) ($presencialContact['email'] ?? '')) ?: null,
+                'presencial_contact_notes' => $notesParts !== [] ? implode("\n", $notesParts) : null,
+            ]);
+        }
 
         $setting = EntityLotteryPrizeSetting::query()->updateOrCreate(
             [
@@ -225,6 +263,12 @@ class EntityLotteryPrizePaymentService
             return $this->blocked('no_settings', null, $prizeAmount);
         }
 
+        if ($setting->is_unilaterally_blocked) {
+            $blockMsg = $setting->unilateral_block_user_message ?: EntityLotteryPrizeSetting::DEFAULT_UNILATERAL_BLOCK_MESSAGE;
+
+            return $this->blocked('unilateral_block', $blockMsg, $prizeAmount);
+        }
+
         if (! $setting->isModeOnline()) {
             if ($this->canCollectDigitalUnderPresencialMode($participation, $setting)) {
                 return $this->evaluateDigitalOnlineUnderPresencialMode($setting, $prizeAmount);
@@ -297,6 +341,17 @@ class EntityLotteryPrizePaymentService
         $setting = $this->getSettings($entityId, $lotteryId);
         if (! $setting) {
             return ['allowed' => false, 'reason' => 'no_settings', 'message' => 'El cobro de premios aún no está configurado para esta entidad.'];
+        }
+
+        if ($setting->is_unilaterally_blocked) {
+            return [
+                'allowed' => false,
+                'reason' => 'unilateral_block',
+                'message' => $this->formatUserMessage(
+                    $setting->unilateral_block_user_message ?: EntityLotteryPrizeSetting::DEFAULT_UNILATERAL_BLOCK_MESSAGE,
+                    $prizeAmount
+                ),
+            ];
         }
 
         $highDecimoPrize = $this->exceedsOnlineDecimoThreshold($participation);
@@ -832,19 +887,113 @@ class EntityLotteryPrizePaymentService
         EntityLotteryPrizeSetting $setting,
         int $userId,
         ?string $blockedMessage,
-        ?string $unlockedMessage
+        ?string $unlockedMessage,
+        ?string $unilateralBlockMessage = null,
+        ?array $presencialFields = null
     ): EntityLotteryPrizeSetting {
-        $setting->update(array_filter([
+        $updates = array_filter([
             'blocked_user_message' => $blockedMessage,
             'unlocked_user_message' => $unlockedMessage,
-        ], fn ($v) => $v !== null));
+            'unilateral_block_user_message' => $unilateralBlockMessage,
+        ], fn ($v) => $v !== null);
 
-        $this->log($setting, 'messages_updated', [
-            'blocked_user_message' => $blockedMessage,
-            'unlocked_user_message' => $unlockedMessage,
-        ], $userId);
+        if (is_array($presencialFields)) {
+            foreach ([
+                'presencial_contact_address',
+                'presencial_contact_city',
+                'presencial_contact_province',
+                'presencial_contact_schedule',
+                'presencial_contact_phone',
+                'presencial_contact_email',
+                'presencial_contact_notes',
+            ] as $field) {
+                if (array_key_exists($field, $presencialFields)) {
+                    $val = trim((string) ($presencialFields[$field] ?? ''));
+                    $updates[$field] = $val !== '' ? $val : null;
+                }
+            }
+        }
+
+        if ($updates !== []) {
+            $setting->update($updates);
+        }
+
+        $this->log($setting, 'messages_updated', $updates, $userId);
 
         return $setting->fresh();
+    }
+
+    /**
+     * Desglose línea a línea del cálculo del importe requerido en Partilot desde el escrutinio guardado.
+     *
+     * @return array{scrutiny_saved_at: ?string, days_pending_since_scrutiny: ?int, total_scrutiny_prize: float, total_partilot_required: float, lines: list<array<string, mixed>>}
+     */
+    public function buildFundsCalculationBreakdown(EntityLotteryPrizeSetting $setting): array
+    {
+        $setting->loadMissing(['entity', 'lottery']);
+        $adminId = $setting->entity?->administration_id;
+        $scrutiny = $adminId
+            ? AdministrationLotteryScrutiny::query()
+                ->where('lottery_id', $setting->lottery_id)
+                ->where('administration_id', $adminId)
+                ->where('is_saved', true)
+                ->first()
+            : null;
+
+        $daysPending = null;
+        if ($scrutiny?->saved_at && $setting->funds_status === EntityLotteryPrizeSetting::FUNDS_PENDING) {
+            $daysPending = (int) $scrutiny->saved_at->copy()->startOfDay()->diffInDays(now()->startOfDay());
+        }
+
+        if (! $scrutiny) {
+            return [
+                'scrutiny_saved_at' => null,
+                'days_pending_since_scrutiny' => null,
+                'total_scrutiny_prize' => 0.0,
+                'total_partilot_required' => round((float) $setting->funds_required_amount, 2),
+                'lines' => [],
+            ];
+        }
+
+        $rows = ScrutinyDetailedResult::query()
+            ->where('scrutiny_id', $scrutiny->id)
+            ->where('entity_id', $setting->entity_id)
+            ->where('total_participations', '>', 0)
+            ->with('set')
+            ->get();
+
+        $lines = [];
+        $totalScrutiny = 0.0;
+        $isPresencial = $setting->isModePresencial();
+
+        foreach ($rows as $row) {
+            $set = $row->set;
+            $isDigitalOnly = $set && ((int) ($set->digital_participations ?? 0) > 0) && ((int) ($set->physical_participations ?? 0) <= 0);
+            $isPhysicalOnly = $set && ((int) ($set->physical_participations ?? 0) > 0) && ((int) ($set->digital_participations ?? 0) <= 0);
+            $typeLabel = $isDigitalOnly ? 'Digital' : ($isPhysicalOnly ? 'Físico' : 'Mixto');
+
+            $subtotal = round((float) $row->premio_total, 2);
+            $totalScrutiny += $subtotal;
+            $includedInPartilot = ! $isPresencial || $isDigitalOnly;
+
+            $lines[] = [
+                'set_name' => $set?->set_name ?? ('Set #'.$row->set_id),
+                'type_label' => $typeLabel,
+                'winning_number' => $row->winning_number,
+                'participations' => (int) $row->total_participations,
+                'premio_por_participacion' => round((float) $row->premio_por_participacion, 2),
+                'subtotal' => $subtotal,
+                'included_in_partilot' => $includedInPartilot,
+            ];
+        }
+
+        return [
+            'scrutiny_saved_at' => $scrutiny->saved_at?->format('d/m/Y H:i'),
+            'days_pending_since_scrutiny' => $daysPending,
+            'total_scrutiny_prize' => round($totalScrutiny, 2),
+            'total_partilot_required' => round((float) $setting->funds_required_amount, 2),
+            'lines' => $lines,
+        ];
     }
 
     public function sendContractInvitation(EntityLotteryPrizeSetting $setting, int $userId): EntityLotteryPrizeSetting
@@ -963,14 +1112,67 @@ class EntityLotteryPrizePaymentService
         return $setting->fresh();
     }
 
-    public function blockPaymentsBySuperAdmin(EntityLotteryPrizeSetting $setting, int $userId): EntityLotteryPrizeSetting
-    {
-        $setting->update([
+    public function blockPaymentsBySuperAdmin(
+        EntityLotteryPrizeSetting $setting,
+        int $userId,
+        ?string $customBlockMessage = null
+    ): EntityLotteryPrizeSetting {
+        $updates = [
             'online_payments_enabled' => false,
             'presencial_payments_enabled' => false,
+            'is_unilaterally_blocked' => true,
+            'unilaterally_blocked_at' => now(),
+            'unilaterally_blocked_by_user_id' => $userId,
+        ];
+        if ($customBlockMessage !== null && trim($customBlockMessage) !== '') {
+            $updates['unilateral_block_user_message'] = trim($customBlockMessage);
+        }
+
+        $setting->update($updates);
+        $this->log($setting, 'unilateral_block_enabled', [], $userId);
+
+        // Notificar por push + in-app a todos los usuarios premiados de la entidad
+        $setting->loadMissing(['entity', 'lottery']);
+        $msgTemplate = $setting->unilateral_block_user_message ?: EntityLotteryPrizeSetting::DEFAULT_UNILATERAL_BLOCK_MESSAGE;
+        $plainMsg = str_replace(' de {amount}€', '', str_replace('{amount}€', 'tu premio', $msgTemplate));
+        $userIds = $this->winningWalletUserIdsForEntityLottery((int) $setting->entity_id, (int) $setting->lottery_id);
+
+        if ($userIds !== []) {
+            $inbox = app(AppInboxNotificationService::class);
+            foreach ($userIds as $recipientId) {
+                try {
+                    $inbox->notifyUser(
+                        recipientUserId: (int) $recipientId,
+                        entityId: (int) $setting->entity_id,
+                        administrationId: $setting->entity?->administration_id ? (int) $setting->entity->administration_id : null,
+                        senderId: $userId,
+                        kind: 'cobro_premios_bloqueado_entidad',
+                        title: 'Aviso importante sobre el cobro de tu premio',
+                        message: $plainMsg,
+                        meta: [
+                            'entity_id' => (int) $setting->entity_id,
+                            'lottery_id' => (int) $setting->lottery_id,
+                        ],
+                        sendPush: true,
+                    );
+                } catch (\Throwable $e) {
+                    \Log::warning("Push bloqueo unilateral user #{$recipientId}: ".$e->getMessage());
+                }
+            }
+        }
+
+        return $setting->fresh();
+    }
+
+    public function unblockPaymentsBySuperAdmin(EntityLotteryPrizeSetting $setting, int $userId): EntityLotteryPrizeSetting
+    {
+        $setting->update([
+            'is_unilaterally_blocked' => false,
+            'unilaterally_blocked_at' => null,
+            'unilaterally_blocked_by_user_id' => null,
         ]);
 
-        $this->log($setting, 'online_blocked', [], $userId);
+        $this->log($setting, 'unilateral_block_removed', [], $userId);
 
         return $setting->fresh();
     }
@@ -1093,7 +1295,13 @@ class EntityLotteryPrizePaymentService
             ->whereHas('set.reserve', fn ($q) => $q->where('lottery_id', $lotteryId))
             ->where(function ($query) {
                 $query->whereRaw("participation_code LIKE '1D/%'")
-                    ->orWhere('wallet_mode', Participation::WALLET_MODE_DIGITAL);
+                    ->orWhereHas('set', function ($sq) {
+                        $sq->where('digital_participations', '>', 0)
+                            ->where(function ($pq) {
+                                $pq->whereNull('physical_participations')
+                                    ->orWhere('physical_participations', '<=', 0);
+                            });
+                    });
             })
             ->exists();
     }
@@ -1121,20 +1329,21 @@ class EntityLotteryPrizePaymentService
 
     protected function syncSettingAfterScrutiny(EntityLotteryPrizeSetting $setting, AdministrationLotteryScrutiny $scrutiny): void
     {
-        $fundsRequired = $this->calculateFundsRequiredAmount($setting, $scrutiny);
         $wasOnlineEnabled = $setting->online_payments_enabled;
 
-        $updates = [
-            'funds_required_amount' => $fundsRequired,
-        ];
-
+        // Recalcular primero si existen digitales nativas vendidas antes de evaluar fondos requeridos
         $hasSoldOnlineCollectible = $this->entityHasSoldDigitalParticipations(
             (int) $setting->entity_id,
             (int) $setting->lottery_id
         );
+        $updates = [];
         if ($hasSoldOnlineCollectible !== (bool) $setting->has_sold_digital_participations) {
             $updates['has_sold_digital_participations'] = $hasSoldOnlineCollectible;
+            $setting->has_sold_digital_participations = $hasSoldOnlineCollectible;
         }
+
+        $fundsRequired = $this->calculateFundsRequiredAmount($setting, $scrutiny);
+        $updates['funds_required_amount'] = $fundsRequired;
 
         if ($setting->funds_status === EntityLotteryPrizeSetting::FUNDS_CONFIRMED) {
             $stillOwed = $fundsRequired - $this->consumedVerifiedCollectionAmount(

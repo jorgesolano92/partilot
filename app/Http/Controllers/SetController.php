@@ -13,6 +13,7 @@ use App\Services\CommunicationEmailService;
 use App\Services\ReserveEconomicStatusService;
 use App\Support\SafeXml;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SetController extends Controller
 {
@@ -507,6 +508,11 @@ class SetController extends Controller
             return $response;
         }
 
+        if ((int) $reserve->status !== 1) {
+            return redirect()->route('sets.create')
+                ->with('error', 'La reserva seleccionada no está confirmada o ha sido cancelada.');
+        }
+
         $request->session()->put('selected_entity', $entity);
         $request->session()->put('selected_reserve', $reserve);
 
@@ -514,7 +520,7 @@ class SetController extends Controller
 
         $validated = $request->validate([
             'set_name' => 'required|string|max:255',
-            'played_amount' => 'nullable|numeric|min:0',
+            'played_amount' => 'required|numeric|gt:0',
             'donation_amount' => 'nullable|numeric|min:0',
             'total_participation_amount' => 'nullable|numeric|min:0',
             'total_participations' => 'required|integer|min:1',
@@ -522,6 +528,8 @@ class SetController extends Controller
             'physical_participations' => 'nullable|integer|min:0',
             'digital_participations' => 'nullable|integer|min:0',
             'deadline_date' => array_merge(ValidCalendarDate::rules(true), [new \App\Rules\DeadlineBeforeLottery($reserve->id)]),
+        ], [
+            'played_amount.gt' => 'El importe jugado debe ser mayor que 0 €.',
         ]);
 
         $maxPlayed = (float) ($reserve->reservation_amount ?? 0);
@@ -546,14 +554,6 @@ class SetController extends Controller
         $validated['physical_participations'] = $physical;
         $validated['digital_participations'] = $digital;
 
-        $totals = $this->reserveTotalAndAvailable($reserve);
-        $reserveTotalAmount = $totals['total'];
-        $availableAmount = $totals['available'];
-        $usedNet = round($reserveTotalAmount - $availableAmount, 2);
-        if ($validated['total_amount'] > $availableAmount) {
-            return back()->withInput()->withErrors(['total_amount' => 'El importe del set supera el disponible para esta reserva (total reserva: '.number_format($reserveTotalAmount, 2).' €, ya usado neto: '.number_format($usedNet, 2).' €, máximo para este set: '.number_format($availableAmount, 2).' €)'])
-                ->with(['availableAmount' => $availableAmount, 'entity' => $entity, 'reserve' => $reserve]);
-        }
         $createdAt = now();
         $tickets = \App\Models\Set::generateTickets($entity->id, $reserve->id, $createdAt, $validated['total_participations']);
         $setData = array_merge($validated, [
@@ -564,7 +564,36 @@ class SetController extends Controller
             'tickets' => $tickets,
         ]);
 
-        $set = Set::create($setData);
+        $balanceError = null;
+        $set = DB::transaction(function () use ($reserve, $validated, $setData, &$balanceError) {
+            $lockedReserve = Reserve::where('id', $reserve->id)->lockForUpdate()->first();
+            if (! $lockedReserve || (int) $lockedReserve->status !== 1) {
+                $balanceError = ['error_msg' => 'La reserva seleccionada ya no está confirmada.'];
+                return null;
+            }
+
+            $totals = $this->reserveTotalAndAvailable($lockedReserve);
+            $reserveTotalAmount = $totals['total'];
+            $availableAmount = $totals['available'];
+            $usedNet = round($reserveTotalAmount - $availableAmount, 2);
+            if ($validated['total_amount'] > $availableAmount) {
+                $balanceError = [
+                    'availableAmount' => $availableAmount,
+                    'message' => 'El importe del set supera el disponible para esta reserva (total reserva: '.number_format($reserveTotalAmount, 2).' €, ya usado neto: '.number_format($usedNet, 2).' €, máximo para este set: '.number_format($availableAmount, 2).' €)',
+                ];
+                return null;
+            }
+
+            return Set::create($setData);
+        });
+
+        if ($balanceError !== null) {
+            if (isset($balanceError['error_msg'])) {
+                return redirect()->route('sets.create')->with('error', $balanceError['error_msg']);
+            }
+            return back()->withInput()->withErrors(['total_amount' => $balanceError['message']])
+                ->with(['availableAmount' => $balanceError['availableAmount'], 'entity' => $entity, 'reserve' => $reserve]);
+        }
 
         // Comunicación pendiente (según especificación): email al gestor principal de la entidad
         // con detalles del set al crearlo.
@@ -637,7 +666,10 @@ class SetController extends Controller
         $entities = Entity::forUser(auth()->user())->get();
         $reserves = Reserve::forUser(auth()->user())->get();
         $availableAmount = $this->reserveTotalAndAvailable($set->reserve, (int) $set->id)['available'];
-        $canEditConfig = ! $set->hasRealDesignWork();
+        $hasCommittedParticipations = Participation::where('set_id', $set->id)
+            ->where('status', '!=', 'disponible')
+            ->exists();
+        $canEditConfig = ! $set->hasRealDesignWork() && ! $hasCommittedParticipations;
 
         return view('sets.edit', compact('set', 'entities', 'reserves', 'availableAmount', 'canEditConfig'));
     }
@@ -657,7 +689,10 @@ class SetController extends Controller
             return $response;
         }
 
-        $canEditConfig = ! $set->hasRealDesignWork();
+        $hasCommittedParticipations = Participation::where('set_id', $set->id)
+            ->where('status', '!=', 'disponible')
+            ->exists();
+        $canEditConfig = ! $set->hasRealDesignWork() && ! $hasCommittedParticipations;
 
         if (! $canEditConfig) {
             $validated = $request->validate([
@@ -674,7 +709,7 @@ class SetController extends Controller
 
         $validated = $request->validate([
             'set_name' => 'required|string|max:255',
-            'played_amount' => 'nullable|numeric|min:0',
+            'played_amount' => 'required|numeric|gt:0',
             'donation_amount' => 'nullable|numeric|min:0',
             'total_participation_amount' => 'nullable|numeric|min:0',
             'total_participations' => 'required|integer|min:1',
@@ -682,16 +717,23 @@ class SetController extends Controller
             'physical_participations' => 'nullable|integer|min:0',
             'digital_participations' => 'nullable|integer|min:0',
             'deadline_date' => array_merge(ValidCalendarDate::rules(true), [new \App\Rules\DeadlineBeforeLottery($set->reserve_id)]),
+        ], [
+            'played_amount.gt' => 'El importe jugado debe ser mayor que 0 €.',
         ]);
 
         $reserve = $set->reserve;
-        $validated = $this->recalculateSetAmounts($reserve, $validated);
-        $availableAmount = $this->reserveTotalAndAvailable($reserve, (int) $set->id)['available'];
-        if ((float) $validated['total_amount'] > $availableAmount + 0.001) {
-            return back()->withInput()->withErrors([
-                'total_amount' => 'El importe del set supera el disponible para esta reserva (máximo: '.number_format($availableAmount, 2).' €).',
-            ]);
+        if (! $reserve || (int) $reserve->status !== 1) {
+            return back()->withInput()->with('error', 'La reserva asociada no está confirmada.');
         }
+
+        $countBlocking = Participation::where('set_id', $set->id)
+            ->where('status', '!=', 'disponible')
+            ->count();
+        if ($countBlocking > 0) {
+            return back()->withInput()->with('error', 'No se puede reconfigurar el set porque ya tiene participaciones asignadas, vendidas, pagadas o devueltas.');
+        }
+
+        $validated = $this->recalculateSetAmounts($reserve, $validated);
 
         $physical = (int) ($validated['physical_participations'] ?? 0);
         $digital = (int) ($validated['digital_participations'] ?? 0);
@@ -706,29 +748,43 @@ class SetController extends Controller
             }
         }
 
-        // Quitar placeholders vacíos antes de regenerar tickets/participaciones.
-        $set->purgeEmptyDesignFormats();
-        Participation::where('set_id', $set->id)->delete();
+        $balanceError = null;
+        DB::transaction(function () use ($set, $reserve, $validated, $physical, $digital, &$balanceError) {
+            $lockedReserve = Reserve::where('id', $reserve->id)->lockForUpdate()->first();
+            $availableAmount = $this->reserveTotalAndAvailable($lockedReserve, (int) $set->id)['available'];
+            if ((float) $validated['total_amount'] > $availableAmount + 0.001) {
+                $balanceError = 'El importe del set supera el disponible para esta reserva (máximo: '.number_format($availableAmount, 2).' €).';
+                return;
+            }
 
-        $tickets = Set::generateTickets(
-            $set->entity_id,
-            $set->reserve_id,
-            $set->created_at ?? now(),
-            (int) $validated['total_participations']
-        );
+            // Quitar placeholders vacíos antes de regenerar tickets/participaciones.
+            $set->purgeEmptyDesignFormats();
+            Participation::where('set_id', $set->id)->delete();
 
-        $set->update([
-            'set_name' => $validated['set_name'],
-            'played_amount' => $validated['played_amount'] ?? 0,
-            'donation_amount' => $validated['donation_amount'] ?? 0,
-            'total_participation_amount' => $validated['total_participation_amount'] ?? null,
-            'total_participations' => (int) $validated['total_participations'],
-            'total_amount' => $validated['total_amount'],
-            'physical_participations' => $physical,
-            'digital_participations' => $digital,
-            'deadline_date' => $validated['deadline_date'],
-            'tickets' => $tickets,
-        ]);
+            $tickets = Set::generateTickets(
+                $set->entity_id,
+                $set->reserve_id,
+                $set->created_at ?? now(),
+                (int) $validated['total_participations']
+            );
+
+            $set->update([
+                'set_name' => $validated['set_name'],
+                'played_amount' => $validated['played_amount'],
+                'donation_amount' => $validated['donation_amount'] ?? 0,
+                'total_participation_amount' => $validated['total_participation_amount'] ?? null,
+                'total_participations' => (int) $validated['total_participations'],
+                'total_amount' => $validated['total_amount'],
+                'physical_participations' => $physical,
+                'digital_participations' => $digital,
+                'deadline_date' => $validated['deadline_date'],
+                'tickets' => $tickets,
+            ]);
+        });
+
+        if ($balanceError !== null) {
+            return back()->withInput()->withErrors(['total_amount' => $balanceError]);
+        }
 
         return redirect()->route('sets.show', $set->id)
             ->with('success', 'Set actualizado correctamente.');
@@ -749,21 +805,37 @@ class SetController extends Controller
         }
 
         $countBlocking = Participation::where('set_id', $set->id)
-            ->whereIn('status', ['asignada', 'vendida', 'pagada'])
+            ->where('status', '!=', 'disponible')
             ->count();
+        $hasDesignWork = $set->hasRealDesignWork();
+        $isSuperAdminForce = auth()->user()?->isSuperAdmin()
+            && trim((string) $request->input('force_delete_confirm', '')) === 'ELIMINAR';
 
-        if ($countBlocking > 0) {
-            return redirect()->back()
-                ->with('error', 'No se puede eliminar el set: hay participaciones asignadas o vendidas. Debe realizar la devolución de todas ellas antes de poder eliminar el set.');
+        if (($countBlocking > 0 || $hasDesignWork) && ! $isSuperAdminForce) {
+            $msg = $countBlocking > 0
+                ? 'No se puede eliminar el set: hay participaciones asignadas, vendidas, pagadas o devueltas definitivamente.'
+                : 'El set no se puede borrar porque tiene un diseño en curso o ya trabajado.';
+            return redirect()->back()->with('error', $msg);
         }
 
-        if ($set->hasRealDesignWork()) {
-            return redirect()->back()
-                ->with('error', 'El set no se puede borrar porque tiene un diseño en curso o ya trabajado.');
+        if ($isSuperAdminForce && ($countBlocking > 0 || $hasDesignWork)) {
+            \Log::warning('SuperAdmin forzó eliminación de Set bloqueado desde SetController::destroy', [
+                'set_id' => $set->id,
+                'user_id' => auth()->id(),
+                'blocking_participations' => $countBlocking,
+                'has_design_work' => $hasDesignWork,
+                'reason' => $request->input('deletion_reason'),
+            ]);
+            DB::transaction(function () use ($set) {
+                Participation::where('set_id', $set->id)->delete();
+                \App\Models\DesignFormat::withoutEvents(function () use ($set) {
+                    \App\Models\DesignFormat::where('set_id', $set->id)->delete();
+                });
+            });
+        } else {
+            $set->purgeEmptyDesignFormats();
+            Participation::where('set_id', $set->id)->delete();
         }
-
-        $set->purgeEmptyDesignFormats();
-        Participation::where('set_id', $set->id)->delete();
 
         try {
             app(CommunicationEmailService::class)->sendSetDeletedToEntityManager(

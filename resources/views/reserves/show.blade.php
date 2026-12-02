@@ -66,10 +66,12 @@
                             <div class="form-card bs" style="min-height: 658px;">
                                 <h4 class="mb-0 mt-1 d-flex align-items-center justify-content-between">
                                     <span>Datos del Sorteo</span>
+                                    @if(auth()->user()?->isSuperAdmin() || auth()->user()?->isAdministration())
                                     <a href="{{ url('reserves/edit/' . $reserve->id) }}" class="btn btn-light float-end" style="border: 1px solid silver; border-radius: 30px;">
                                         <img src="{{url('assets/form-groups/edit.svg')}}" alt="">
                                         Editar
                                     </a>
+                                    @endif
                                 </h4>
                                 <small><i>Información del sorteo asociado</i></small>
                                 <br>

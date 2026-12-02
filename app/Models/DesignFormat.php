@@ -357,6 +357,19 @@ class DesignFormat extends Model
     public function deleteParticipations()
     {
         try {
+            $hasCommitted = Participation::where('design_format_id', $this->id)
+                ->where(function ($q) {
+                    $q->whereNotNull('seller_id')
+                        ->orWhere('status', '!=', 'disponible');
+                })
+                ->exists();
+
+            if ($hasCommitted) {
+                throw new \RuntimeException(
+                    'No se pueden eliminar ni regenerar las participaciones: este diseño ya tiene participaciones asignadas, vendidas, pagadas o devueltas.'
+                );
+            }
+
             // Eliminar participaciones del design format actual
             $deleted = Participation::where('design_format_id', $this->id)->delete();
             \Log::info('Eliminadas ' . $deleted . ' participaciones existentes para DesignFormat ID: ' . $this->id);

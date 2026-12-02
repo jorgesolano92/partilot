@@ -109,6 +109,11 @@ class UserObserver
                     Manager::query()->where('entity_id', $pending->entity_id)->update(['is_primary' => false]);
                 }
 
+                $entity = Entity::query()->find($pending->entity_id);
+                $awaitingContractSignature = $entity
+                    && ($pending->is_primary)
+                    && $entity->contract_status === Entity::CONTRACT_PENDING;
+
                 $manager = Manager::create([
                     'user_id' => $user->id,
                     'entity_id' => $pending->entity_id,
@@ -119,7 +124,7 @@ class UserObserver
                     'permission_statistics' => $pending->permission_statistics,
                     'permission_payments' => $pending->permission_payments,
                     'confirmation_token' => Str::random(64),
-                    'confirmation_sent_at' => now(),
+                    'confirmation_sent_at' => $awaitingContractSignature ? null : now(),
                     'requires_password_setup' => false,
                     'status' => null,
                 ]);
@@ -130,18 +135,25 @@ class UserObserver
                     $user->update(['role' => User::ROLE_ENTITY]);
                 }
 
-                $entity = Entity::query()->find($manager->entity_id);
-                if ($entity && filled($user->email)) {
-                    app(CommunicationEmailService::class)->sendAndLog(
-                        recipientEmail: (string) $user->email,
-                        recipientRole: 'gestor_entidad',
-                        recipientUser: $user,
-                        messageType: 'entity_manager_invitation',
-                        templateKey: null,
-                        mailClass: EntityManagerInvitationMail::class,
-                        mailPayload: ['entity_id' => $entity->id, 'user_id' => $user->id, 'manager_id' => $manager->id],
-                        context: ['entity_id' => $entity->id],
-                    );
+                if ($entity && ! $awaitingContractSignature) {
+                    if (filled($user->email)) {
+                        app(CommunicationEmailService::class)->sendAndLog(
+                            recipientEmail: (string) $user->email,
+                            recipientRole: 'gestor_entidad',
+                            recipientUser: $user,
+                            messageType: 'entity_manager_invitation',
+                            templateKey: null,
+                            mailClass: EntityManagerInvitationMail::class,
+                            mailPayload: ['entity_id' => $entity->id, 'user_id' => $user->id, 'manager_id' => $manager->id],
+                            context: ['entity_id' => $entity->id],
+                        );
+                    }
+
+                    try {
+                        app(AppInboxNotificationService::class)->notifyManagerInvitation($manager, $entity);
+                    } catch (\Throwable $notifyEx) {
+                        Log::warning('Inbox invitación gestor tras registro: '.$notifyEx->getMessage());
+                    }
                 }
 
                 Log::info("Invitación pendiente de gestor vinculada al usuario {$user->id}, manager {$manager->id}");

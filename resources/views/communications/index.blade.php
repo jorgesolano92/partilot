@@ -5,7 +5,7 @@
 @section('content')
 
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-list-page">
     
     <div class="row">
         <div class="col-12">
@@ -20,85 +20,107 @@
         </div>
     </div>
 
-    <div class="row">
+    <div class="row pl-list-row">
         <div class="col-12">
-            <div class="card">
+            <div class="card pl-list-card">
                 <div class="card-body">
 
-                    <div class="{{ count($logs) ? '' : 'd-none' }}">
-                        <h4 class="header-title">
-
-                            <div class="float-start d-flex align-items-start">
-                                <input type="text" class="form-control" style="margin-right: 8px;" placeholder="Tipo">
-                                <input type="text" class="form-control" style="margin-right: 8px;" placeholder="Email">
-                                <input type="text" class="form-control" placeholder="Status">
+                    <div class="pl-list-body {{ count($logs) ? '' : 'd-none' }}">
+                        <div class="pl-list-toolbar">
+                            <div class="pl-list-filters">
+                                <select class="form-select pl-filter-select" data-pl-filter-col="2" data-placeholder="Tipo" aria-label="Filtrar por tipo">
+                                    <option value="">Tipo</option>
+                                </select>
+                                <select class="form-select pl-filter-select" data-pl-filter-col="5" data-placeholder="Rol" aria-label="Filtrar por rol">
+                                    <option value="">Rol</option>
+                                </select>
+                                <select class="form-select pl-filter-select" data-pl-filter-col="6" data-placeholder="Status" aria-label="Filtrar por status">
+                                    <option value="">Status</option>
+                                </select>
+                                <div class="pl-list-search-wrap">
+                                    <i class="ri-search-line"></i>
+                                    <input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar comunicaciones">
+                                </div>
                             </div>
+                        </div>
 
-                        </h4>
-
-                        <div style="clear: both;"></div>
-
-                        <br>
-
-                        <table id="example2" class="table table-striped nowrap w-100">
-                            <thead class="filters">
-                                <tr>
-                                    <th>Id</th>
-                                    <th>Tipo</th>
-                                    <th>Enviado por</th>
-                                    <th>Email</th>
-                                    <th>Rol</th>
-                                    <th>Status</th>
-                                    <th>Fecha</th>
-                                    <th class="no-filter"></th>
-                                </tr>
-                            </thead>
-
-                            <tbody>
-                                @foreach($logs as $log)
-                                    @php
-                                        $effectiveDate = $log->displayEffectiveDate();
-                                        $dateText = $effectiveDate ? $effectiveDate->format('d/m/Y H:i') : 'N/A';
-                                    @endphp
-                                    <tr id="email-log-{{ $log->id }}">
-                                        <td><a href="#" class="view-email-log" data-log-id="{{ $log->id }}">#NO{{ str_pad($log->id, 5, '0', STR_PAD_LEFT) }}</a></td>
-                                        <td>
-                                            <span @if($log->messageTypeKey()) title="Key: {{ $log->messageTypeKey() }}" @endif>{{ $log->displayMessageType() }}</span>
-                                            @if($log->messageTypeKey())
-                                                <span class="visually-hidden">{{ $log->messageTypeKey() }}</span>
-                                            @endif
-                                        </td>
-                                        <td>{{ $log->senderTypeLabel() }}</td>
-                                        <td>
-                                            @if($log->mail_class)
-                                                <a href="#" class="view-email-log text-dark text-decoration-underline" data-log-id="{{ $log->id }}">{{ $log->recipient_email }}</a>
-                                            @else
-                                                {{ $log->recipient_email }}
-                                            @endif
-                                        </td>
-                                        <td>{{ $log->recipientRoleLabel() }}</td>
-                                        <td><span class="badge {{ $log->displayStatusBadgeClass() }}">{{ $log->displayStatus() }}</span></td>
-                                        <td>{{ $dateText }}</td>
-                                        <td class="no-click" style="cursor: default; white-space: nowrap;">
-                                            @if($log->mail_class)
-                                                <button type="button" class="btn btn-sm btn-light view-email-log" data-log-id="{{ $log->id }}" title="Ver contenido">
-                                                    <img src="{{ url('assets/form-groups/eye.svg') }}" alt="" width="12">
-                                                </button>
-                                            @endif
-                                            <form method="POST" action="{{ route('communications.resend', $log->id) }}" class="d-inline resend-email-form" data-recipient="{{ $log->recipient_email }}" data-type="{{ $log->displayMessageType() }}">
-                                                @csrf
-                                                <button type="button" class="btn btn-sm btn-dark resend-email-log" {{ empty($log->mail_class) ? 'disabled' : '' }} title="Reenviar email">
-                                                    <i class="ri-refresh-line"></i>
-                                                </button>
-                                            </form>
-                                            <button type="button" class="btn btn-sm btn-danger ms-1" onclick="deleteEmailLog({{ $log->id }})">
-                                                <i class="ri-delete-bin-6-line"></i>
-                                            </button>
-                                        </td>
+                        <div class="pl-table-wrap">
+                            <table id="example2" class="table pl-table nowrap w-100">
+                                <thead>
+                                    <tr>
+                                        <th class="pl-col-check no-sort"><input type="checkbox" class="form-check-input pl-check-all" aria-label="Seleccionar todas"></th>
+                                        <th>Id</th>
+                                        <th>Tipo</th>
+                                        <th>Enviado por</th>
+                                        <th>Email</th>
+                                        <th>Rol</th>
+                                        <th>Status</th>
+                                        <th>Fecha</th>
+                                        <th class="no-sort text-end"></th>
                                     </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
+                                </thead>
+
+                                <tbody>
+                                    @foreach($logs as $log)
+                                        @php
+                                            $effectiveDate = $log->displayEffectiveDate();
+                                            $dateText = $effectiveDate ? $effectiveDate->format('d/m/Y H:i') : 'N/A';
+                                        @endphp
+                                        <tr id="email-log-{{ $log->id }}">
+                                            <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $log->id }}" aria-label="Seleccionar comunicación"></td>
+                                            <td><a href="#" class="view-email-log pl-id-link" data-log-id="{{ $log->id }}">#NO{{ str_pad($log->id, 5, '0', STR_PAD_LEFT) }}</a></td>
+                                            <td>
+                                                <span @if($log->messageTypeKey()) title="Key: {{ $log->messageTypeKey() }}" @endif>{{ $log->displayMessageType() }}</span>
+                                                @if($log->messageTypeKey())
+                                                    <span class="visually-hidden">{{ $log->messageTypeKey() }}</span>
+                                                @endif
+                                            </td>
+                                            <td>{{ $log->senderTypeLabel() }}</td>
+                                            <td>
+                                                @if($log->mail_class)
+                                                    <a href="#" class="view-email-log text-dark text-decoration-underline" data-log-id="{{ $log->id }}">{{ $log->recipient_email }}</a>
+                                                @else
+                                                    {{ $log->recipient_email }}
+                                                @endif
+                                            </td>
+                                            <td>{{ $log->recipientRoleLabel() }}</td>
+                                            <td><span class="badge {{ $log->displayStatusBadgeClass() }}">{{ $log->displayStatus() }}</span></td>
+                                            <td>{{ $dateText }}</td>
+                                            <td class="no-click text-end" style="cursor: default; white-space: nowrap;">
+                                                <div class="pl-row-actions">
+                                                    @if($log->mail_class)
+                                                        <button type="button" class="pl-row-action-btn view-email-log" data-log-id="{{ $log->id }}" title="Ver contenido">
+                                                            <img src="{{ url('assets/form-groups/eye.svg') }}" alt="">
+                                                        </button>
+                                                    @endif
+                                                    <form method="POST" action="{{ route('communications.resend', $log->id) }}" class="d-inline resend-email-form" data-recipient="{{ $log->recipient_email }}" data-type="{{ $log->displayMessageType() }}">
+                                                        @csrf
+                                                        <button type="button" class="pl-row-action-btn resend-email-log" {{ empty($log->mail_class) ? 'disabled' : '' }} title="Reenviar email">
+                                                            <i class="ri-refresh-line"></i>
+                                                        </button>
+                                                    </form>
+                                                    <button type="button" class="pl-row-delete-btn" onclick="deleteEmailLog({{ $log->id }})" title="Eliminar">
+                                                        <i class="ri-delete-bin-6-line"></i>
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="pl-table-footer">
+                            <span>Page</span>
+                            <div class="pl-page-nav"></div>
+                            <select class="pl-page-size" aria-label="Registros por página">
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="30" selected>30</option>
+                                <option value="50">50</option>
+                                <option value="100">100</option>
+                            </select>
+                        </div>
 
                     </div>
 
@@ -174,85 +196,10 @@
 
 <script>
 
-  function initDatatable() 
-  {
-    $("#example2").DataTable({
-
-      "ordering": false,
-      "sorting": false,
-
-      "scrollX": true, "scrollCollapse": true,
-        orderCellsTop: true,
-        fixedHeader: true,
-        initComplete: function () {
-            var api = this.api();
- 
-            api
-                .columns()
-                .eq(0)
-                .each(function (colIdx) {
-                    var cell = $('.filters th').eq(
-                        $(api.column(colIdx).header()).index()
-                    );
-                    var title = $(cell).text();
-                    if ($(cell).hasClass('no-filter')) {
-                      $(cell).addClass('sorting_disabled').html(title);
-                    }else{
-                      $(cell).addClass('sorting_disabled').html('<input type="text" class="inline-fields" placeholder="' + title + '" />');
-                    }
- 
-                    $(
-                        'input',
-                        $('.filters th').eq($(api.column(colIdx).header()).index())
-                    )
-                        .off('keyup change')
-                        .on('keyup change', function (e) {
-                            e.stopPropagation();
- 
-                            $(this).attr('title', $(this).val());
-                            var regexr = '({search})';
- 
-                            var cursorPosition = this.selectionStart;
-                            let wSelect = false;
-                            $.each(api.column(colIdx).data(), function(index, val) {
-                               if (val.indexOf('<select') == -1) {
-                                wSelect = false;
-                               }else{
-                                wSelect = true;
-                               }
-                            });
-
-                            api
-                                .column(colIdx)
-                                .search(
-
-                                  (wSelect ?
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((selected' + this.value + ')))')
-                                        : '')
-                                    :
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((' + this.value + ')))')
-                                        : '')),
-
-                                    this.value != '',
-                                    this.value == ''
-                                ).draw()
- 
-                            $(this)
-                                .focus()[0]
-                                .setSelectionRange(cursorPosition, cursorPosition);
-                        });
-                });
-        }
-    });
-  }
-
-  initDatatable();
-
-  setTimeout(()=>{
-    $('.filters .inline-fields:first').trigger('keyup');
-  },100);
+  initPartilotTable({
+    table: '#example2',
+    pageLength: 30
+  });
 
   function deleteEmailLog(id) {
     var run = function () {

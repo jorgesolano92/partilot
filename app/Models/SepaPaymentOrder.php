@@ -11,8 +11,12 @@ class SepaPaymentOrder extends Model
 {
     use HasFactory;
 
+    public const TYPE_PAYOUTS = 'payouts';
+    public const TYPE_ENTITY_SETTLEMENT = 'entity_settlement';
+
     protected $fillable = [
         'administration_id',
+        'order_type',
         'message_id',
         'creation_date',
         'execution_date',
@@ -26,6 +30,9 @@ class SepaPaymentOrder extends Model
         'debtor_iban',
         'debtor_address',
         'xml_filename',
+        'exported_at',
+        'modified_after_export_at',
+        'last_edited_at',
         'status',
         'notes',
     ];
@@ -33,6 +40,9 @@ class SepaPaymentOrder extends Model
     protected $casts = [
         'creation_date' => 'datetime',
         'execution_date' => 'date',
+        'exported_at' => 'datetime',
+        'modified_after_export_at' => 'datetime',
+        'last_edited_at' => 'datetime',
         'number_of_transactions' => 'integer',
         'control_sum' => 'decimal:2',
         'batch_booking' => 'boolean',

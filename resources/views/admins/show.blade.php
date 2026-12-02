@@ -54,9 +54,9 @@
 
                     <br>
 
-                    <div class="row">
+                    <div class="row pl-detail-row">
                     	
-                    	<div class="col-md-3" style="position: relative;">
+                    	<div class="col-md-3 pl-detail-sidebar">
 
                     		<ul class="form-card bs mb-3 nav">
 
@@ -132,43 +132,41 @@
                     			</div>
                     		</div>
 
-                    		<div class="form-card bs">
+                    		<div class="form-card bs mb-3">
                     			<h4 class="mb-0 mt-1">
                     				Estado Administración
                     			</h4>
                     			<small><i>Bloquea o desbloquea la administración</i></small>
 
-                    			<div class="form-group mt-2">
-	                    			<label class="">Estado Actual</label> 
-	                    			@php
-	                    				$statusValue = $administration->status;
-	                    				if ($statusValue === null || $statusValue === -1) {
-	                    					$statusText = 'Pendiente';
-	                    					$statusClass = 'bg-secondary';
-	                    				} elseif ((int) $statusValue === 1) {
-	                    					$statusText = 'Activo';
-	                    					$statusClass = 'bg-success';
-	                    				} elseif ((int) $statusValue === 3) {
-	                    					$statusText = 'Bloqueado';
-	                    					$statusClass = 'bg-warning';
-	                    				} else {
-	                    					$statusText = 'Inactivo';
-	                    					$statusClass = 'bg-danger';
-	                    				}
-	                    			@endphp
-	                    			<div class="input-group input-group-merge group-form">
-	                    				<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
-	                    					<img src="{{url('assets/form-groups/admin/13.svg')}}" alt="">
-	                    				</div>
-	                    				<input class="form-control" type="text" value="{{ $statusText }}" id="admin-status-input" style="border-radius: 0 !important; border-bottom: 1px solid #dee2e6;" readonly>
-	                    				<button type="button" class="btn btn-sm btn-outline-secondary" id="admin-toggle-status" title="Cambiar estado" style="border-radius: 0 30px 30px 0; border-left: none;">Cambiar</button>
-	                    			</div>
-	                    			<span class="badge badge-lg {{ $statusClass }} mt-2" id="admin-status-badge" style="display: none;">{{ $statusText }}</span>
-	                    			<div style="clear: both;"></div>
+                    			@php
+                    				$statusValue = $administration->status;
+                    				if ($statusValue === null || $statusValue === -1) {
+                    					$statusText = 'Pendiente';
+                    					$statusPillClass = 'is-pending';
+                    				} elseif ((int) $statusValue === 1) {
+                    					$statusText = 'Activo';
+                    					$statusPillClass = 'is-active';
+                    				} elseif ((int) $statusValue === 3) {
+                    					$statusText = 'Bloqueado';
+                    					$statusPillClass = 'is-blocked';
+                    				} else {
+                    					$statusText = 'Inactivo';
+                    					$statusPillClass = 'is-inactive';
+                    				}
+                    			@endphp
+
+                    			<div class="pl-entity-status-box">
+                    				<div>
+                    					<div class="small text-muted mb-1">Estado actual</div>
+                    					<span class="pl-status-pill {{ $statusPillClass }}" id="admin-status-pill">{{ $statusText }}</span>
+                    				</div>
+                    				<button type="button" class="pl-btn-pill-dark" id="admin-toggle-status" title="Cambiar estado">
+                    					Cambiar
+                    				</button>
                     			</div>
                     		</div>
 
-                    		<a href="{{url('administrations')}}" style="border-radius: 30px; width: 200px; background-color: #333; color: #fff; padding: 8px; font-weight: bolder; position: absolute; bottom: 16px;" class="btn btn-md btn-light mt-2">
+                    		<a href="{{url('administrations')}}" style="border-radius: 30px; width: 200px; background-color: #333; color: #fff; padding: 8px; font-weight: bolder;" class="btn btn-md btn-light pl-detail-back">
                     						<i style="top: 6px; left: 32%; font-size: 18px; position: absolute;" class="ri-arrow-left-circle-line"></i> <span style="display: block; margin-left: 16px;">Atrás</span></a>
                     	</div>
                     	<div class="col-md-9">
@@ -178,7 +176,7 @@
                     			<div class="tab-content p-0">
                     				
                     				<div class="tab-pane fade active show" id="datos_legales">
-                    					<div class="form-card bs" style="min-height: 658px;">
+                    					<div class="form-card bs">
 			                    			<h4 class="mb-0 mt-1">
 			                    				Datos legales de la administración
 
@@ -191,25 +189,19 @@
 
 			                    			<div class="form-group mt-2 mb-3">
 
-			                    				<div class="row">
-			                    					
-				                    				<div class="col-1">
+			                    				<div class="row entity-profile-head align-items-center g-2">
+			                    					<div class="col-auto">
 				                    						@php $adminLogoUrl = $administration->logoPublicUrl(); @endphp
 					                    				<div class="photo-preview-3 logo-round"@if($adminLogoUrl) style="background-image: url('{{ $adminLogoUrl }}'); background-size: cover; background-position: center;"@endif>
 					                    					@unless($adminLogoUrl)
 					                    						<i class="ri-account-circle-fill"></i>
 					                    					@endunless
 					                    				</div>
-					                    				
-					                    				<div style="clear: both;"></div>
 			                    					</div>
 
-			                    					<div class="col-4 text-center">
-
-			                    						<h4 class="mt-3 mb-0">{{$administration->name ?? 'Sin nombre'}}</h4>
-
-			                    						<small>@if($administration->manager?->hasContactData()){{ $administration->manager->resolvedContactFullName() }}@else Sin gestor principal @endif</small> <br>
-			                    						
+			                    					<div class="col min-w-0 text-center text-sm-start mt-2 mt-sm-0">
+			                    						<h4 class="mt-0 mb-0">{{$administration->name ?? 'Sin nombre'}}</h4>
+			                    						<small>@if($administration->manager?->hasContactData()){{ $administration->manager->resolvedContactFullName() }}@else Sin gestor principal @endif</small>
 			                    					</div>
 			                    				</div>
 
@@ -387,63 +379,68 @@
 			                    				</div>
 
 			                    				@if(isset($panelUser) && $panelUser)
-			                    				<div class="row mt-3">
-			                    					<div class="col-12">
-			                    						<h4 class="mb-0 mt-1">Acceso al panel web</h4>
-			                    						<small class="text-muted">Formato: Nº Receptor + 3 últimos del Nº Administración (si no hay nº administración, solo el receptor). Si se completa el Nº Administración después del alta, el usuario se regenera al guardar. El correo con el enlace se envía al email de contacto de la administración.</small>
-			                    					</div>
-			                    					<div class="col-md-4 mt-2">
-			                    						<label class="label-control">Usuario de acceso</label>
-			                    						<div class="input-group input-group-merge group-form">
-			                    							<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
-			                    								<i class="ri-user-line"></i>
-			                    							</div>
-			                    							<input readonly class="form-control" value="{{ $panelUser->panel_login_username ?? '—' }}" style="border-radius: 0 30px 30px 0;">
+			                    				<div class="pl-entity-section">
+			                    					<div class="pl-entity-section-head">
+			                    						<div>
+			                    							<h4 class="mb-0 mt-0">Acceso al panel web</h4>
+			                    							<small class="text-muted">Formato: Nº Receptor + 3 últimos del Nº Administración (si no hay nº administración, solo el receptor). El correo con el enlace se envía al email de contacto de la administración.</small>
 			                    						</div>
 			                    					</div>
-			                    					<div class="col-md-8 mt-2 d-flex align-items-end">
-			                    						@php
-			                    							$panelAccessEmail = trim((string) ($administration->email ?? ''));
-			                    							$panelAccessEmailValid = $panelAccessEmail !== '' && filter_var($panelAccessEmail, FILTER_VALIDATE_EMAIL);
-			                    						@endphp
-			                    						<button type="button"
-			                    							class="btn btn-dark"
-			                    							style="border-radius: 30px;"
-			                    							@if(! $panelAccessEmailValid) disabled title="La administración no tiene un email válido" @endif
-			                    							data-bs-toggle="modal"
-			                    							data-bs-target="#partilot-send-access-modal">
-			                    							<i class="ri-mail-send-line"></i> Enviar correo de acceso al panel
-			                    						</button>
-			                    						@unless($panelAccessEmailValid)
-			                    							<small class="text-danger d-block mt-1">No se puede enviar: el email de la administración está vacío o no es válido.</small>
-			                    						@endunless
-			                    						<form method="post" action="{{ route('administrations.send-panel-access', $administration) }}" class="d-none" id="send-panel-access-form">
-			                    							@csrf
-			                    						</form>
-			                    						<div class="modal fade" id="partilot-send-access-modal" tabindex="-1" aria-hidden="true">
-			                    							<div class="modal-dialog modal-dialog-centered">
-			                    								<div class="modal-content" style="border-radius: 16px;">
-			                    									<div class="modal-header border-0">
-			                    										<h5 class="modal-title">Confirmar envío de acceso</h5>
-			                    										<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-			                    									</div>
-			                    									<div class="modal-body">
-			                    										<p class="mb-2">Se enviará el correo de acceso al panel a:</p>
-			                    										<p class="fw-bold mb-0">{{ $panelAccessEmail ?: '—' }}</p>
-			                    									</div>
-			                    									<div class="modal-footer border-0">
-			                    										<button type="button" class="btn btn-light" data-bs-dismiss="modal" style="border-radius: 30px;">Cancelar</button>
-			                    										<button type="button" class="btn btn-dark" id="btn-confirm-send-panel-access" style="border-radius: 30px;">Confirmar envío</button>
+			                    					<div class="row align-items-end mt-2 g-3">
+			                    						<div class="col-md-4">
+			                    							<label class="label-control">Usuario de acceso</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<i class="ri-user-line"></i>
+			                    								</div>
+			                    								<input readonly class="form-control" value="{{ $panelUser->panel_login_username ?? '—' }}" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
+			                    						<div class="col-md-8">
+			                    							@php
+			                    								$panelAccessEmail = trim((string) ($administration->email ?? ''));
+			                    								$panelAccessEmailValid = $panelAccessEmail !== '' && filter_var($panelAccessEmail, FILTER_VALIDATE_EMAIL);
+			                    							@endphp
+			                    							<div class="pl-entity-actions">
+			                    								<button type="button"
+			                    									class="pl-btn-pill-dark"
+			                    									@if(! $panelAccessEmailValid) disabled title="La administración no tiene un email válido" @endif
+			                    									data-bs-toggle="modal"
+			                    									data-bs-target="#partilot-send-access-modal">
+			                    									<i class="ri-mail-send-line"></i> {{ $administration->hasSignedContract() ? 'Reenviar credenciales de acceso' : 'Enviar correo de acceso al panel' }}
+			                    								</button>
+			                    								<a href="{{ route('administrations.edit', $administration->id) }}" class="pl-btn-pill-outline">Cambiar contraseña del panel</a>
+			                    							</div>
+			                    							@unless($panelAccessEmailValid)
+			                    								<small class="text-danger d-block mt-1">No se puede enviar: el email de la administración está vacío o no es válido.</small>
+			                    							@endunless
+			                    							<form method="post" action="{{ route('administrations.send-panel-access', $administration) }}" class="d-none" id="send-panel-access-form">
+			                    								@csrf
+			                    							</form>
+			                    							<div class="modal fade" id="partilot-send-access-modal" tabindex="-1" aria-hidden="true">
+			                    								<div class="modal-dialog modal-dialog-centered">
+			                    									<div class="modal-content" style="border-radius: 16px;">
+			                    										<div class="modal-header border-0">
+			                    											<h5 class="modal-title">Confirmar envío de acceso</h5>
+			                    											<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+			                    										</div>
+			                    										<div class="modal-body">
+			                    											<p class="mb-2">Se enviará el correo de acceso al panel a:</p>
+			                    											<p class="fw-bold mb-0">{{ $panelAccessEmail ?: '—' }}</p>
+			                    										</div>
+			                    										<div class="modal-footer border-0">
+			                    											<button type="button" class="btn btn-light" data-bs-dismiss="modal" style="border-radius: 30px;">Cancelar</button>
+			                    											<button type="button" class="btn btn-dark" id="btn-confirm-send-panel-access" style="border-radius: 30px;">Confirmar envío</button>
+			                    										</div>
 			                    									</div>
 			                    								</div>
 			                    							</div>
+			                    							<script>
+			                    							document.getElementById('btn-confirm-send-panel-access')?.addEventListener('click', function () {
+			                    								document.getElementById('send-panel-access-form')?.submit();
+			                    							});
+			                    							</script>
 			                    						</div>
-			                    						<script>
-			                    						document.getElementById('btn-confirm-send-panel-access')?.addEventListener('click', function () {
-			                    							document.getElementById('send-panel-access-form')?.submit();
-			                    						});
-			                    						</script>
-			                    						<a href="{{ route('administrations.edit', $administration->id) }}" class="btn btn-light ms-2" style="border: 1px solid silver; border-radius: 30px;">Cambiar contraseña del panel</a>
 			                    					</div>
 			                    				</div>
 			                    				@endif
@@ -526,10 +523,10 @@
                     				</div>
 
                     				<div class="tab-pane fade" id="datos_contacto">
-                    					<div class="form-card bs" style="min-height: 658px;">
+                    					<div class="form-card bs">
 			                    			@php $adminPrimaryManager = $administration->manager; @endphp
 
-			                    			@if(!$adminPrimaryManager || !$adminPrimaryManager->hasContactData())
+			                    			@if(!$adminPrimaryManager || !$adminPrimaryManager?->hasContactData())
 			                    				<div class="alert alert-warning mb-3">No hay gestor principal asignado o el usuario fue eliminado. Use <strong>Editar</strong> arriba para registrar un gestor.</div>
 			                    			@endif
 
@@ -545,44 +542,42 @@
 
 			                    			<div class="form-group mt-2 mb-3 admin-box">
 
-			                    				<div class="row">
-			                    					<div class="col-1">
+			                    				<div class="row align-items-center g-3">
+			                    					<div class="col-auto">
 			                    						
 					                    				<div class="photo-preview-2">
 					                    					
-					                    					@if($adminPrimaryManager->resolvedContactImage())
-					                    						<img src="{{ url('manager/'.$adminPrimaryManager->resolvedContactImage()) }}" alt="Foto" style="width: 100%; height: 100%; object-fit: cover;">
+					                    					@if($adminPrimaryManager?->resolvedContactImage())
+					                    						<img src="{{ url('manager/'.$adminPrimaryManager?->resolvedContactImage()) }}" alt="Foto" style="width: 100%; height: 100%; object-fit: cover;">
 					                    					@else
 					                    						<i class="ri-account-circle-fill"></i>
 					                    					@endif
 
 					                    				</div>
-					                    				
-					                    				<div style="clear: both;"></div>
 			                    					</div>
 
-			                    					<div class="col-4 text-center">
+			                    					<div class="col-md-4">
 
 			                    						<h4 class="mt-0 mb-0">{{$administration->name ?? 'Sin nombre'}}</h4>
 
-			                    						<small>{{ $adminPrimaryManager->resolvedContactFullName() }}</small> <br>
+			                    						<small>{{ $adminPrimaryManager?->resolvedContactFullName() }}</small> <br>
 
 			                    						<i style="position: relative; top: 3px; font-size: 16px; color: #333" class="ri-computer-line"></i> {{$administration->receiving ?? ''}}
 			                    						
 			                    					</div>
 
-			                    					<div class="col-4">
+			                    					<div class="col-md-4">
 
-			                    						<div class="mt-2">
+			                    						<div>
 			                    							Provincia: {{$administration->province ?? ''}} <br>
 			                    							Dirección: {{$administration->address ?? ''}}
 			                    						</div>
 			                    						
 			                    					</div>
 
-			                    					<div class="col-3">
+			                    					<div class="col">
 
-			                    						<div class="mt-2">
+			                    						<div>
 			                    							Ciudad: {{$administration->city ?? ''}} <br>
 			                    							Tel: {{$administration->phone ?? ''}}
 			                    						</div>
@@ -608,7 +603,7 @@
 							                                      	<img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->contactField('name') ?? '' }}" class="form-control" type="text" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->contactField('name') ?? '' }}" class="form-control" type="text" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -622,7 +617,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->contactField('last_name') ?? '' }}" class="form-control" type="text" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->contactField('last_name') ?? '' }}" class="form-control" type="text" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -637,7 +632,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->contactField('last_name2') ?? '' }}" class="form-control" type="text" placeholder="Segundo Apellido" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->contactField('last_name2') ?? '' }}" class="form-control" type="text" placeholder="Segundo Apellido" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -652,7 +647,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->contactField('nif_cif') ?? '' }}" class="form-control" type="text" placeholder="12345678A" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->contactField('nif_cif') ?? '' }}" class="form-control" type="text" placeholder="12345678A" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -667,7 +662,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->resolvedContactBirthdayInput() }}" class="form-control" type="text" placeholder="1985-03-15" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->resolvedContactBirthdayInput() }}" class="form-control" type="text" placeholder="1985-03-15" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -682,7 +677,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/9.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->resolvedContactEmail() }}" class="form-control" type="email" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->resolvedContactEmail() }}" class="form-control" type="email" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -697,7 +692,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/10.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $adminPrimaryManager->contactField('phone') ?? '' }}" class="form-control" type="phone" placeholder="940 200 200" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $adminPrimaryManager?->contactField('phone') ?? '' }}" class="form-control" type="phone" placeholder="940 200 200" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -706,30 +701,22 @@
 			                    				
 			                    			</div>
 
-			                    			<h4 class="mb-0 mt-1">
-			                    				Comentarios
-			                    			</h4>
-			                    			<small><i>Puedes añadir un comentario si necesitas añadir información adicional <br> sobre la entidad. Puedes añadir comentarios mas tarde.</i></small>
+			                    			<div class="pl-entity-section">
+			                    				<h4 class="mb-0 mt-0">
+			                    					Comentarios
+			                    				</h4>
+			                    				<small><i>Puedes añadir un comentario si necesitas añadir información adicional sobre la entidad. Puedes añadir comentarios más tarde.</i></small>
 
-			                    			<div class="row">
-			                    				
-			                    				<div class="col-8">
-			                    					
-			                    					<div class="form-group mt-2">
-						                    			<label class="label-control">Comentario</label>
-
-						                    			<div class="input-group input-group-merge group-form" style="border: none">
-
-						                                    <textarea readonly="" class="form-control" placeholder="Añade tu comentario" name="" id="" rows="6">{{ $adminPrimaryManager->contactField('comment') ?? '' }}</textarea>
-						                                </div>
-					                    			</div>
-
+			                    				<div class="row">
+			                    					<div class="col-12">
+			                    						<div class="form-group mt-2 mb-0">
+						                    				<label class="label-control">Comentario</label>
+						                    				<div class="input-group input-group-merge group-form" style="border: none">
+						                    					<textarea readonly="" class="form-control" placeholder="Añade tu comentario" rows="4">{{ $adminPrimaryManager?->contactField('comment') ?? '' }}</textarea>
+						                    				</div>
+					                    				</div>
+			                    					</div>
 			                    				</div>
-
-			                    				<div class="col-4 text-end">
-			                    					
-			                    				</div>
-
 			                    			</div>
 
 			                    		</div>
@@ -745,7 +732,7 @@
                     						    ? ($hasOwnConfig ? 'administration' : 'partilot')
                     						    : null;
                     					@endphp
-                    					<div class="form-card bs" style="min-height: 658px;">
+                    					<div class="form-card bs">
 			                    			<h4 class="mb-0 mt-1">
 			                    				Datos generales API
 			                    				<a href="{{ route('administrations.edit-api', $administration->id) }}" class="btn btn-light float-end" style="border: 1px solid silver; border-radius: 30px;">
@@ -920,11 +907,15 @@ document.getElementById('admin-toggle-status') && document.getElementById('admin
 	.then(function(r) { return r.json(); })
 	.then(function(data) {
 		if (data.success) {
-			var input = document.getElementById('admin-status-input');
-			var badge = document.getElementById('admin-status-badge');
-			input.value = data.status_text;
-			badge.textContent = data.status_text;
-			badge.className = 'badge badge-lg bg-' + data.status_class + ' mt-2';
+			var pill = document.getElementById('admin-status-pill');
+			if (pill) {
+				pill.textContent = data.status_text;
+				var pillClass = 'is-pending';
+				if (data.status_class === 'success') pillClass = 'is-active';
+				else if (data.status_class === 'warning' || data.status_class === 'danger') pillClass = 'is-blocked';
+				else if (data.status_class === 'secondary') pillClass = 'is-inactive';
+				pill.className = 'pl-status-pill ' + pillClass;
+			}
 		} else {
 			if (typeof window.partilotNotify === 'function') {
 				window.partilotNotify('error', 'No se pudo cambiar el estado', 'Error');

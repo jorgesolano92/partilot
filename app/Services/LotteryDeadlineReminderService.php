@@ -215,6 +215,9 @@ class LotteryDeadlineReminderService
 
         return $this->collectReminderContexts($today, $user->isSuperAdmin() ? null : $accessibleEntityIds)
             ->filter(function (array $context) use ($accessibleEntityIds, $user, $today) {
+                if ($user->isSuperAdmin() && (int) $context['days_before'] !== 0 && ! config('lottery.deadline_reminders.superadmin_modal', false)) {
+                    return false;
+                }
                 if (! in_array((int) $context['entity_id'], $accessibleEntityIds, true)) {
                     return false;
                 }
@@ -374,9 +377,15 @@ class LotteryDeadlineReminderService
             ? ' Nuestro sistema indica: '.implode(' y ', $details).'.'
             : '';
 
+        $escalation = '';
+        if (in_array($daysBefore, [1, 0], true)) {
+            $escalation = ' Recomendamos a la administración de lotería ponerse en contacto con la entidad para asegurar la devolución antes del cierre.';
+        }
+
         return $intro
             .$body
-            .' Importante: todas las participaciones que no se registren como devueltas al finalizar el día de fecha límite, serán automáticamente consideradas "vendidas" y generarán la deuda correspondiente.';
+            .' Importante: todas las participaciones que no se registren como devueltas al finalizar el día de fecha límite, serán automáticamente consideradas "vendidas" y generarán la deuda correspondiente.'
+            .$escalation;
     }
 
     public function alertKey(int $entityId, int $lotteryId, int $daysBefore): string
@@ -391,7 +400,7 @@ class LotteryDeadlineReminderService
         }
 
         if ($user->isSuperAdmin()) {
-            return (bool) config('lottery.deadline_reminders.superadmin_modal', false);
+            return true;
         }
 
         return $user->isAdministration() || $user->isEntity();
@@ -405,6 +414,7 @@ class LotteryDeadlineReminderService
     {
         /** @var Entity $entity */
         $entity = $context['entity'];
+        $daysBefore = (int) ($context['days_before'] ?? -1);
         $recipients = [];
 
         $entityEmail = trim((string) ($entity->email ?? ''));
@@ -420,6 +430,22 @@ class LotteryDeadlineReminderService
         $administrationEmail = trim((string) ($entity->administration?->email ?? ''));
         if ($administrationEmail !== '') {
             $recipients[LotteryDeadlineReminderLog::CHANNEL_EMAIL_ADMINISTRATION] = $administrationEmail;
+        }
+
+        // En el último aviso (0 días antes) escalar también al Super Administrador.
+        if ($daysBefore === 0) {
+            $superAdmins = User::query()
+                ->where('role', User::ROLE_SUPER_ADMIN)
+                ->where('status', 1)
+                ->whereNotNull('email')
+                ->get(['id', 'email']);
+
+            foreach ($superAdmins as $sa) {
+                $saEmail = trim((string) $sa->email);
+                if ($saEmail !== '' && ! in_array($saEmail, $recipients, true)) {
+                    $recipients['email_super_admin_'.$sa->id] = $saEmail;
+                }
+            }
         }
 
         return $recipients;

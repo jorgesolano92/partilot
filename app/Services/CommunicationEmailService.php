@@ -252,6 +252,15 @@ class CommunicationEmailService
             return new \App\Mail\ParticipationAssignmentAcceptedEntityMail($seller, $proposal, $assignedCount);
         }
 
+        if ($mailClass === \App\Mail\ParticipationAssignmentRejectedEntityMail::class) {
+            $proposalId = (int) ($mailPayload['proposal_id'] ?? 0);
+            $sellerId = (int) ($mailPayload['seller_id'] ?? 0);
+            $proposal = \App\Models\ParticipationAssignmentProposal::with(['entity', 'lottery'])->findOrFail($proposalId);
+            $seller = Seller::findOrFail($sellerId);
+
+            return new \App\Mail\ParticipationAssignmentRejectedEntityMail($seller, $proposal);
+        }
+
         if ($mailClass === \App\Mail\ReserveSavedToEntityManagerMail::class) {
             $reserveId = (int) ($mailPayload['reserve_id'] ?? 0);
             $reserve = Reserve::with(['entity.administration', 'entity.manager.user', 'lottery.lotteryType'])->findOrFail($reserveId);
@@ -653,7 +662,7 @@ class CommunicationEmailService
         if ($mailClass === \App\Mail\AppPasswordResetMail::class) {
             $user = User::findOrFail((int) ($mailPayload['user_id'] ?? 0));
             $token = $forPreview ? '********' : \Illuminate\Support\Facades\Password::broker()->createToken($user);
-            $resetUrl = config('partilot.webapp_url').'/restablecer-contrasena?'.http_build_query([
+            $resetUrl = config('partilot.webapp_url').'/recuperar-contrasena?'.http_build_query([
                 'token' => $token,
                 'email' => $user->email,
             ]);

@@ -5,27 +5,11 @@
 @section('content')
 
 <style>
-	
 	.form-wizard-element, .form-wizard-element label {
 		cursor: pointer;
 	}
 	.form-check-input:checked {
 		border-color: #333;
-	}
-	.entity-detail-row {
-		align-items: stretch;
-		min-height: 658px;
-	}
-	.entity-detail-sidebar {
-		display: flex !important;
-		flex-direction: column;
-		min-height: 100%;
-	}
-	.entity-detail-sidebar .entity-detail-back {
-		margin-top: auto !important;
-		margin-bottom: 4px;
-		align-self: flex-start;
-		position: relative !important;
 	}
 </style>
 
@@ -125,73 +109,42 @@
                     			</h4>
                     			<small><i>Bloquea o desbloquea la entidad</i></small>
 
-                    			<div class="form-group mt-2">
-	                    			<label class="">Estado Actual</label> 
-	                    			@php
-	                    				$statusValue = $entity->status;
-	                    				if ($statusValue === null || $statusValue === -1) {
-	                    					$statusText = 'Pendiente';
-	                    					$statusClass = 'bg-secondary';
-	                    				} elseif ($statusValue == 1) {
-	                    					$statusText = 'Activo';
-	                    					$statusClass = 'bg-success';
-	                    				} else {
-	                    					$statusText = 'Inactivo';
-	                    					$statusClass = 'bg-danger';
-	                    				}
-	                    			@endphp
-	                    			<div class="input-group input-group-merge group-form">
-	                    				<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
-	                    					<img src="{{url('assets/form-groups/admin/13.svg')}}" alt="">
-	                    				</div>
-	                    				<input class="form-control" type="text" value="{{ $statusText }}" id="entity-status-input" style="border-radius: 0 !important; border-bottom: 1px solid #dee2e6;" readonly>
-	                    				@if($canToggleEntityStatus ?? false)
-	                    				<button type="button" class="btn btn-sm btn-outline-secondary" id="entity-toggle-status" title="Cambiar estado" style="border-radius: 0 30px 30px 0; border-left: none;">Cambiar</button>
-	                    				@endif
-	                    			</div>
-	                    			<span class="badge badge-lg {{ $statusClass }} mt-2" id="entity-status-badge" style="display: none;">{{ $statusText }}</span>
-	                    			<div style="clear: both;"></div>
-	                    			@php
-	                    				$entityContractSigned = $entity->hasSignedFrameworkContract();
-	                    			@endphp
-	                    			@if(! $entityContractSigned)
-	                    				<p class="small text-warning mb-0 mt-2">
-	                    					<i class="ri-file-warning-line"></i> Contrato marco pendiente de firma del representante autorizado.
-	                    				</p>
-	                    				@if($canEditEntityData ?? false)
-	                    				<form method="POST" action="{{ route('entities.resend-contract', $entity->id) }}" class="mt-2" id="entity-resend-contract-form"
-	                    					data-partilot-confirm="¿Reenviar el email de firma a {{ $entity->signer_email ?: $entity->email }}?"
-	                    					data-partilot-confirm-title="Reenviar contrato"
-	                    					data-partilot-confirm-ok="Reenviar">
-	                    					@csrf
-	                    					<button type="submit" id="entity-resend-contract-submit" class="btn btn-sm btn-outline-warning" style="border-radius: 20px;">Reenviar email de firma</button>
-	                    				</form>
-	                    				<a href="{{ route('entities.edit-signer', $entity->id) }}" class="btn btn-sm btn-outline-secondary mt-1" style="border-radius: 20px;">Editar firmante</a>
-	                    				@endif
-	                    			@else
-	                    				<p class="small text-success mb-0 mt-2">
-	                    					<i class="ri-checkbox-circle-line"></i> Contrato marco firmado
-	                    					@if($entity->contract_signer_name)
-	                    						por {{ $entity->contract_signer_name }}
-	                    					@endif
-	                    				</p>
-	                    			@endif
+                    			@php
+                    				$statusValue = $entity->status;
+                    				if ($statusValue === null || $statusValue === -1) {
+                    					$statusText = 'Pendiente';
+                    					$statusPillClass = 'is-pending';
+                    				} elseif ($statusValue == 1) {
+                    					$statusText = 'Activo';
+                    					$statusPillClass = 'is-active';
+                    				} else {
+                    					$statusText = 'Inactivo';
+                    					$statusPillClass = 'is-blocked';
+                    				}
+                    			@endphp
+
+                    			<div class="pl-entity-status-box">
+                    				<div>
+                    					<div class="small text-muted mb-1">Estado actual</div>
+                    					<span class="pl-status-pill {{ $statusPillClass }}" id="entity-status-pill">{{ $statusText }}</span>
+                    				</div>
+                    				@if($canToggleEntityStatus ?? false)
+                    				<button type="button" class="pl-btn-pill-dark" id="entity-toggle-status" title="Cambiar estado">
+                    					Cambiar
+                    				</button>
+                    				@endif
                     			</div>
                     		</div>
 
-                    		@if($canManageBillingSwitches ?? false)
-                    		@include('entities.partials.billing_switches_card', ['entity' => $entity, 'readonly' => true])
-                    		@endif
-
                     		@if(!empty($entityLotteries) && $entityLotteries->isNotEmpty())
                     		<div class="form-card mb-3 bs">
-                    			<h4 class="mb-1 mt-1">Sorteos</h4>
+                    			<h4 class="mb-0 mt-1">Sorteos</h4>
                     			<small><i>Décimos vinculados a esta entidad</i></small>
-                    			<div class="d-flex flex-wrap gap-3 mt-3">
+                    			<div class="pl-entity-lotteries-list">
                     				@foreach($entityLotteries as $entityLottery)
-                    					<div class="text-center" style="width: 88px;">
-                    						@include('partials.lottery_image', ['lotteryImageModel' => $entityLottery, 'lotteryImageSize' => 72])
-                    						<div class="small mt-1 text-truncate" title="{{ $entityLottery->name }}">{{ $entityLottery->name }}</div>
+                    					<div class="pl-entity-lottery-item">
+                    						@include('partials.lottery_image', ['lotteryImageModel' => $entityLottery, 'lotteryImageSize' => 44])
+                    						<div class="pl-entity-lottery-name" title="{{ $entityLottery->name }}">{{ $entityLottery->name }}</div>
                     					</div>
                     				@endforeach
                     			</div>
@@ -209,7 +162,7 @@
                     				
                     				<div class="tab-pane fade active show" id="datos_legales">
 
-			                    		<div class="form-card show-content bs" style="min-height: 658px;">
+			                    		<div class="form-card show-content bs">
 			                    			<h4 class="mb-0 mt-1">
 			                    				Datos legales de la entidad
 
@@ -291,7 +244,7 @@
 						                    			</div>
 			                    					</div>
 
-			                    					<div class="col-2">
+			                    					<div class="col-md-3">
 			                    						<div class="form-group mt-2 mb-3">
 			                    							<label class="label-control">Código Postal</label>
 
@@ -306,7 +259,7 @@
 						                    			</div>
 			                    					</div>
 
-			                    					<div class="col-4">
+			                    					<div class="col-md-5">
 			                    						<div class="form-group mt-2 mb-3">
 			                    							<label class="label-control">Dirección</label>
 
@@ -321,7 +274,7 @@
 						                    			</div>
 			                    					</div>
 
-			                    					<div class="col-3">
+			                    					<div class="col-md-4">
 			                    						<div class="form-group mt-2 mb-3">
 			                    							<label class="label-control">NIF/CIF</label>
 
@@ -336,7 +289,7 @@
 						                    			</div>
 			                    					</div>
 
-			                    					<div class="col-3">
+			                    					<div class="col-md-4">
 			                    						<div class="form-group mt-2 mb-3">
 			                    							<label class="label-control">Teléfono</label>
 
@@ -351,7 +304,7 @@
 						                    			</div>
 			                    					</div>
 
-			                    					<div class="col-4">
+			                    					<div class="col-md-6">
 			                    						<div class="form-group mt-2 mb-3">
 			                    							<label class="label-control">Email</label>
 
@@ -369,83 +322,138 @@
 			                    				</div>
 			                    			</div>
 
-			                    			<h4 class="mb-0 mt-3">
-			                    				Tipo de cliente y firmante
-			                    				@if(($canEditEntityData ?? false) && ! $entity->hasSignedFrameworkContract())
-			                    				<a href="{{ route('entities.edit-signer', $entity->id) }}" class="btn btn-light float-end" style="border: 1px solid silver; border-radius: 30px;">
-			                    					<img src="{{url('assets/form-groups/edit.svg')}}" alt="">
-			                    					Editar firmante
-			                    				</a>
-			                    				@endif
-			                    			</h4>
-			                    			<small><i>
-			                    				Datos del representante autorizado para el contrato marco (sin cuenta de usuario).
-			                    				@if(($canEditEntityData ?? false) && ! $entity->hasSignedFrameworkContract())
-			                    					Puedes corregirlos y, al guardar, elegir si se reenvía el email de firma.
-			                    				@endif
-			                    			</i></small>
-			                    			<div class="row mt-2">
-			                    				<div class="col-6">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">Tipo de cliente</label>
-			                    						<input class="form-control" readonly value="{{ $entity->clientTypeLabel() }}" type="text" style="border-radius: 30px;">
+			                    			@php
+			                    				$entityContractSigned = $entity->hasSignedFrameworkContract();
+			                    			@endphp
+
+			                    			<div class="pl-entity-section">
+			                    				<div class="pl-entity-section-head">
+			                    					<div class="d-flex flex-wrap align-items-center gap-2">
+			                    						<h4 class="mb-0 mt-0">Contrato marco y firmante</h4>
+			                    						@if($entityContractSigned)
+			                    							<span class="pl-status-pill is-active">
+			                    								Firmado{{ $entity->contract_signer_name ? ' · '.$entity->contract_signer_name : '' }}
+			                    							</span>
+			                    						@else
+			                    							<span class="pl-status-pill is-pending">
+			                    								{{ $entity->contract_status ? $entity->contractStatusLabel() : 'Pendiente de firma' }}
+			                    							</span>
+			                    						@endif
+			                    					</div>
+
+			                    					@if(($canEditEntityData ?? false) && ! $entityContractSigned)
+			                    						<div class="pl-entity-actions">
+			                    							<a href="{{ route('entities.edit-signer', $entity->id) }}" class="pl-btn-pill-outline">
+			                    								<img src="{{url('assets/form-groups/edit.svg')}}" alt="" style="width: 15px; height: 15px;">
+			                    								Editar firmante
+			                    							</a>
+			                    							<form method="POST" action="{{ route('entities.resend-contract', $entity->id) }}" class="m-0" id="entity-resend-contract-form"
+			                    								data-partilot-confirm="¿Reenviar el email de firma a {{ $entity->signer_email ?: $entity->email }}?"
+			                    								data-partilot-confirm-title="Reenviar contrato"
+			                    								data-partilot-confirm-ok="Reenviar">
+			                    								@csrf
+			                    								<button type="submit" id="entity-resend-contract-submit" class="pl-btn-pill-brand">Reenviar email de firma</button>
+			                    							</form>
+			                    						</div>
+			                    					@endif
+			                    				</div>
+			                    				<small><i>
+			                    					Datos del representante autorizado para el contrato marco (sin cuenta de usuario).
+			                    					@if(($canEditEntityData ?? false) && ! $entityContractSigned)
+			                    						Puedes corregirlos y, al guardar, elegir si se reenvía el email de firma.
+			                    					@endif
+			                    				</i></small>
+
+			                    				<div class="row mt-2">
+			                    					<div class="col-md-6">
+			                    						<div class="form-group mt-2 mb-3">
+			                    							<label class="label-control">Tipo de cliente</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<img src="{{url('assets/form-groups/admin/1.svg')}}" alt="">
+			                    								</div>
+			                    								<input class="form-control" readonly value="{{ $entity->clientTypeLabel() }}" type="text" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
+			                    					</div>
+			                    					<div class="col-md-6">
+			                    						<div class="form-group mt-2 mb-3">
+			                    							<label class="label-control">¿Firmante = gestor responsable?</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<img src="{{url('assets/form-groups/admin/13.svg')}}" alt="">
+			                    								</div>
+			                    								<input class="form-control" readonly value="{{ $entity->signer_is_primary_manager ? 'Sí' : 'No' }}" type="text" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
+			                    					</div>
+			                    					<div class="col-md-4">
+			                    						<div class="form-group mt-2 mb-3">
+			                    							<label class="label-control">Nombre firmante</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
+			                    								</div>
+			                    								<input class="form-control" readonly value="{{ $entity->signer_name ?? '' }}" type="text" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
+			                    					</div>
+			                    					<div class="col-md-4">
+			                    						<div class="form-group mt-2 mb-3">
+			                    							<label class="label-control">Apellidos</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<img src="{{url('assets/form-groups/admin/12.svg')}}" alt="">
+			                    								</div>
+			                    								<input class="form-control" readonly value="{{ trim(($entity->signer_last_name ?? '').' '.($entity->signer_last_name2 ?? '')) }}" type="text" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
+			                    					</div>
+			                    					<div class="col-md-4">
+			                    						<div class="form-group mt-2 mb-3">
+			                    							<label class="label-control">DNI/NIE</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
+			                    								</div>
+			                    								<input class="form-control" readonly value="{{ $entity->signer_nif ?? '' }}" type="text" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
+			                    					</div>
+			                    					<div class="col-md-6">
+			                    						<div class="form-group mt-2 mb-3">
+			                    							<label class="label-control">Email firmante</label>
+			                    							<div class="input-group input-group-merge group-form">
+			                    								<div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+			                    									<img src="{{url('assets/form-groups/admin/9.svg')}}" alt="">
+			                    								</div>
+			                    								<input class="form-control" readonly value="{{ $entity->signer_email ?? '' }}" type="email" style="border-radius: 0 30px 30px 0;">
+			                    							</div>
+			                    						</div>
 			                    					</div>
 			                    				</div>
-			                    				<div class="col-6">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">¿Firmante = gestor responsable?</label>
-			                    						<input class="form-control" readonly value="{{ $entity->signer_is_primary_manager ? 'Sí' : 'No' }}" type="text" style="border-radius: 30px;">
-			                    					</div>
-			                    				</div>
-			                    				<div class="col-4">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">Nombre firmante</label>
-			                    						<input class="form-control" readonly value="{{ $entity->signer_name ?? '' }}" type="text" style="border-radius: 30px;">
-			                    					</div>
-			                    				</div>
-			                    				<div class="col-4">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">Apellidos</label>
-			                    						<input class="form-control" readonly value="{{ trim(($entity->signer_last_name ?? '').' '.($entity->signer_last_name2 ?? '')) }}" type="text" style="border-radius: 30px;">
-			                    					</div>
-			                    				</div>
-			                    				<div class="col-4">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">DNI/NIE</label>
-			                    						<input class="form-control" readonly value="{{ $entity->signer_nif ?? '' }}" type="text" style="border-radius: 30px;">
-			                    					</div>
-			                    				</div>
-			                    				<div class="col-4">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">Email firmante</label>
-			                    						<input class="form-control" readonly value="{{ $entity->signer_email ?? '' }}" type="email" style="border-radius: 30px;">
-			                    					</div>
-			                    				</div>
-			                    				@if($entity->contract_status)
-			                    				<div class="col-6">
-			                    					<div class="form-group mt-2 mb-3">
-			                    						<label class="label-control">Estado contrato</label>
-			                    						<input class="form-control" readonly value="{{ $entity->contractStatusLabel() }}" type="text" style="border-radius: 30px;">
-			                    					</div>
-			                    				</div>
-			                    				@endif
 			                    			</div>
 
+			                    			@if($canManageBillingSwitches ?? false)
+			                    				@include('entities.partials.billing_switches_card', ['entity' => $entity, 'readonly' => true, 'embedded' => true])
+			                    			@endif
 
 			                    			@if($canSeeAdminComments ?? false)
-			                    			<h4 class="mb-0 mt-1">
-			                    				Comentarios
-			                    			</h4>
-			                    			<small><i>Observaciones internas de administración (no visibles para la entidad).</i></small>
+			                    			<div class="pl-entity-section">
+			                    				<h4 class="mb-0 mt-0">
+			                    					Comentarios
+			                    				</h4>
+			                    				<small><i>Observaciones internas de administración (no visibles para la entidad).</i></small>
 
-			                    			<div class="row">
-			                    				<div class="col-8">
-			                    					<div class="form-group mt-2">
-						                    			<label class="label-control">Comentario</label>
-						                    			<div class="input-group input-group-merge group-form">
-						                                    <textarea readonly="" class="form-control" placeholder="Añade tu comentario" name="" id="" rows="6">{{ $entity->comments ?? '' }}</textarea>
-						                                </div>
-					                    			</div>
+			                    				<div class="row">
+			                    					<div class="col-12">
+			                    						<div class="form-group mt-2 mb-0">
+						                    				<label class="label-control">Comentario</label>
+						                    				<div class="input-group input-group-merge group-form">
+						                    					<textarea readonly="" class="form-control" placeholder="Añade tu comentario" rows="3">{{ $entity->comments ?? '' }}</textarea>
+						                    				</div>
+					                    				</div>
+			                    					</div>
 			                    				</div>
 			                    			</div>
 			                    			@endif
@@ -1713,11 +1721,14 @@ document.getElementById('entity-toggle-status') && document.getElementById('enti
 	.then(function(r) { return r.json(); })
 	.then(function(data) {
 		if (data.success) {
-			var input = document.getElementById('entity-status-input');
-			var badge = document.getElementById('entity-status-badge');
-			input.value = data.status_text;
-			badge.textContent = data.status_text;
-			badge.className = 'badge badge-lg bg-' + data.status_class + ' mt-2';
+			var pill = document.getElementById('entity-status-pill');
+			if (pill) {
+				pill.textContent = data.status_text;
+				var pillClass = 'is-pending';
+				if (data.status_class === 'success') pillClass = 'is-active';
+				else if (data.status_class === 'danger') pillClass = 'is-blocked';
+				pill.className = 'pl-status-pill ' + pillClass;
+			}
 		} else {
 			alert('Error al cambiar el estado');
 		}

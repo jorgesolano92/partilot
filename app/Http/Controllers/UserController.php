@@ -419,4 +419,122 @@ class UserController extends Controller
         
         Log::info("Vendedores vinculados actualizados para usuario: {$user->id}");
     }
+
+    /**
+     * API: Obtener perfil del usuario autenticado
+     */
+    public function apiGetProfile(Request $request)
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado'], 401);
+        }
+
+        return response()->json([
+            'success' => true,
+            'user' => $user,
+        ]);
+    }
+
+    /**
+     * API: Actualizar datos personales del usuario autenticado
+     */
+    public function apiUpdateProfile(Request $request)
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado'], 401);
+        }
+
+        $validated = $request->validate([
+            'name' => 'nullable|string|max:255',
+            'last_name' => 'nullable|string|max:255',
+            'last_name2' => 'nullable|string|max:255',
+            'email' => 'nullable|email|max:255|unique:users,email,' . $user->id,
+            'phone' => 'nullable|string|max:32',
+            'birthday' => 'nullable|string|max:32',
+            'nif_cif' => empty($user->nif_cif)
+                ? ['nullable', 'string', 'max:20', new \App\Rules\SpanishDocument, new \App\Rules\UserNif($user->id)]
+                : 'nullable|string|max:20',
+            'push_notifications' => 'nullable|boolean',
+            'promo_campaigns' => 'nullable|boolean',
+        ]);
+
+        if (array_key_exists('name', $validated)) {
+            $nameVal = trim((string) ($validated['name'] ?? ''));
+            if ($nameVal !== '') {
+                $user->name = $nameVal;
+            }
+        }
+        if (array_key_exists('last_name', $validated)) {
+            $user->last_name = $validated['last_name'] !== null ? trim($validated['last_name']) : null;
+        }
+        if (array_key_exists('last_name2', $validated)) {
+            $user->last_name2 = $validated['last_name2'] !== null ? trim($validated['last_name2']) : null;
+        }
+        if (array_key_exists('email', $validated)) {
+            $emailVal = trim((string) ($validated['email'] ?? ''));
+            if ($emailVal !== '') {
+                $user->email = $emailVal;
+            }
+        }
+        if (array_key_exists('phone', $validated)) {
+            $user->phone = $validated['phone'] !== null ? trim($validated['phone']) : null;
+        }
+        // La fecha de nacimiento solo se puede establecer si no existía previamente
+        if (array_key_exists('birthday', $validated) && empty($user->birthday)) {
+            $bday = trim((string) ($validated['birthday'] ?? ''));
+            if ($bday !== '') {
+                $user->birthday = $bday;
+            }
+        }
+        // El NIF/NIE/DNI/CIF una vez introducido y validado no se puede modificar
+        if (array_key_exists('nif_cif', $validated) && empty($user->nif_cif)) {
+            $dni = strtoupper(trim((string) ($validated['nif_cif'] ?? '')));
+            if ($dni !== '') {
+                $user->nif_cif = $dni;
+            }
+        }
+        if (array_key_exists('push_notifications', $validated) && $validated['push_notifications'] !== null) {
+            $user->push_notifications = (bool) $validated['push_notifications'];
+        }
+        if (array_key_exists('promo_campaigns', $validated) && $validated['promo_campaigns'] !== null) {
+            $user->promo_campaigns = (bool) $validated['promo_campaigns'];
+        }
+
+        $user->save();
+        $this->updateLinkedSellers($user);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Datos actualizados correctamente',
+            'user' => $user->fresh(),
+        ]);
+    }
+
+    /**
+     * API: Subir avatar del usuario autenticado
+     */
+    public function apiUploadAvatar(Request $request)
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado'], 401);
+        }
+
+        $request->validate([
+            'avatar' => 'required|image|max:5120',
+        ]);
+
+        $path = $request->file('avatar')->store('users', 'public');
+        $user->image = $path;
+        $user->save();
+        $this->updateLinkedSellers($user);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Imagen actualizada correctamente',
+            'user' => $user->fresh(),
+        ]);
+    }
 }

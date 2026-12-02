@@ -119,7 +119,7 @@ class AdministrationContractService
             $pdfBinary
         );
 
-        $administration->update([
+        $updateData = [
             'contract_status' => Administration::CONTRACT_SIGNED,
             'contract_signed_at' => $signedAt,
             'contract_token' => null,
@@ -127,7 +127,14 @@ class AdministrationContractService
             'contract_signer_name' => $signerName,
             'contract_signer_nif' => $signerNif,
             'contract_pdf_path' => $pdfPath,
-        ]);
+        ];
+
+        // Si la administración estaba pendiente tras el alta, activarla automáticamente al firmar el contrato.
+        if ($administration->status === null || (int) $administration->status === -1) {
+            $updateData['status'] = Administration::STATUS_ACTIVE;
+        }
+
+        $administration->update($updateData);
 
         $administration = $administration->fresh(['manager.user']);
         $textHash = $this->textHash($administration);
@@ -158,7 +165,46 @@ class AdministrationContractService
             \Log::warning('Fallo enviando copia contrato SaaS firmado: '.$e->getMessage());
         }
 
+        $this->sendPanelAccessCredentialsAutomatically($administration);
+
         return $administration;
+    }
+
+    /**
+     * Envía automáticamente el correo con usuario fijo y enlace para establecer contraseña
+     * cuando la administración firma el contrato SaaS.
+     */
+    private function sendPanelAccessCredentialsAutomatically(Administration $administration): void
+    {
+        $recipientEmail = trim((string) ($administration->email ?? ''));
+        if ($recipientEmail === '' || ! filter_var($recipientEmail, FILTER_VALIDATE_EMAIL)) {
+            return;
+        }
+
+        /** @var User|null $panelUser */
+        $panelUser = User::query()
+            ->where('panel_account_type', 'administration')
+            ->where('panel_account_id', $administration->id)
+            ->first();
+
+        if (! $panelUser) {
+            return;
+        }
+
+        try {
+            app(CommunicationEmailService::class)->sendAndLog(
+                recipientEmail: $recipientEmail,
+                recipientRole: 'gestor_administracion',
+                recipientUser: $panelUser,
+                messageType: 'administration_welcome',
+                templateKey: null,
+                mailClass: \App\Mail\AdministrationWelcomeMail::class,
+                mailPayload: ['administration_id' => $administration->id, 'user_id' => $panelUser->id],
+                context: ['administration_id' => $administration->id, 'source' => 'contract_signed'],
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('Fallo enviando credenciales automáticas tras firma de contrato: '.$e->getMessage());
+        }
     }
 
     /**

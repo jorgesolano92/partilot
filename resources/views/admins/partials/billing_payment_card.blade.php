@@ -9,53 +9,57 @@
     $pendingTotal = $pendingBillingTotal ?? $pendingCharges->sum('amount');
 @endphp
 
-<div class="form-card bs mt-4">
-    <h4 class="mb-0 mt-1">Modalidad de cobro PARTILOT</h4>
-    <small><i>Solo Super Admin. Define cómo se cobran las cuotas cuando la administración es pagadora.</i></small>
-
-    @if(session('success'))
-        <div class="alert alert-success mt-3 mb-0">{{ session('success') }}</div>
-    @endif
-    @if(session('error'))
-        <div class="alert alert-danger mt-3 mb-0">{{ session('error') }}</div>
-    @endif
+<div class="pl-entity-section">
+    <div class="pl-entity-section-head">
+        <div>
+            <h4 class="mb-0 mt-0">Modalidad de cobro PARTILOT</h4>
+            <small><i>Solo Super Admin. Define cómo se cobran las cuotas cuando la administración es pagadora.</i></small>
+        </div>
+    </div>
 
     <form method="POST" action="{{ route('administrations.update-billing-payment', $administration->id) }}" class="mt-3" id="admin-billing-payment-form">
         @csrf
 
-        <div class="row">
-            <div class="col-md-6">
+        <div class="row g-3 align-items-start">
+            <div class="col-md-7">
                 <label class="label-control d-block mb-2">Forma de pago</label>
-                <div class="form-check mb-2">
-                    <input class="form-check-input" type="radio" name="billing_payment_mode" id="billing_mode_card" value="card" @checked($paymentMode === AdministrationBillingService::MODE_CARD)>
-                    <label class="form-check-label" for="billing_mode_card">
-                        <strong>Tarjeta (Stripe)</strong>
-                        <br><small class="text-muted">Cobro puntual con TPV al confirmar cada cuota.</small>
+                <div class="pl-radio-list">
+                    <label class="pl-radio-card" for="billing_mode_card">
+                        <input class="pl-radio-input" type="radio" name="billing_payment_mode" id="billing_mode_card" value="card" @checked($paymentMode === AdministrationBillingService::MODE_CARD)>
+                        <div>
+                            <div class="pl-radio-card-title">Tarjeta (Stripe)</div>
+                            <span class="pl-radio-card-desc">Cobro puntual con TPV al confirmar cada cuota.</span>
+                        </div>
                     </label>
-                </div>
-                <div class="form-check mb-2">
-                    <input class="form-check-input" type="radio" name="billing_payment_mode" id="billing_mode_remittance" value="remittance" @checked($paymentMode === AdministrationBillingService::MODE_REMITTANCE) @disabled(! $hasIban)>
-                    <label class="form-check-label" for="billing_mode_remittance">
-                        <strong>Remesa periódica</strong>
-                        <br><small class="text-muted">Los cargos se acumulan y se adeudan por domiciliación.</small>
+                    <label class="pl-radio-card" for="billing_mode_remittance">
+                        <input class="pl-radio-input" type="radio" name="billing_payment_mode" id="billing_mode_remittance" value="remittance" @checked($paymentMode === AdministrationBillingService::MODE_REMITTANCE) @disabled(! $hasIban)>
+                        <div>
+                            <div class="pl-radio-card-title">Remesa periódica</div>
+                            <span class="pl-radio-card-desc">Los cargos se acumulan y se adeudan por domiciliación.</span>
+                        </div>
                     </label>
                 </div>
                 @unless($hasIban)
-                    <p class="small text-warning mb-0">Configure un IBAN válido en datos legales para habilitar remesa.</p>
+                    <p class="small text-warning mt-2 mb-0">Configure un IBAN válido en datos legales para habilitar remesa.</p>
                 @endunless
             </div>
 
-            <div class="col-md-6" id="billing-remittance-frequency-wrap" style="{{ $paymentMode === AdministrationBillingService::MODE_REMITTANCE ? '' : 'display:none;' }}">
+            <div class="col-md-5" id="billing-remittance-frequency-wrap" style="{{ $paymentMode === AdministrationBillingService::MODE_REMITTANCE ? '' : 'display:none;' }}">
                 <label class="label-control d-block mb-2" for="billing_remittance_frequency">Periodicidad de remesa</label>
-                <select class="form-select" name="billing_remittance_frequency" id="billing_remittance_frequency">
-                    <option value="{{ AdministrationBillingService::FREQUENCY_MONTHLY }}" @selected($frequency === AdministrationBillingService::FREQUENCY_MONTHLY)>Mensual</option>
-                    <option value="{{ AdministrationBillingService::FREQUENCY_BIWEEKLY }}" @selected($frequency === AdministrationBillingService::FREQUENCY_BIWEEKLY)>Quincenal</option>
-                </select>
+                <div class="input-group input-group-merge group-form">
+                    <div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+                        <i class="ri-calendar-line"></i>
+                    </div>
+                    <select class="form-select" name="billing_remittance_frequency" id="billing_remittance_frequency" style="border-radius: 0 30px 30px 0;">
+                        <option value="{{ AdministrationBillingService::FREQUENCY_MONTHLY }}" @selected($frequency === AdministrationBillingService::FREQUENCY_MONTHLY)>Mensual</option>
+                        <option value="{{ AdministrationBillingService::FREQUENCY_BIWEEKLY }}" @selected($frequency === AdministrationBillingService::FREQUENCY_BIWEEKLY)>Quincenal</option>
+                    </select>
+                </div>
             </div>
         </div>
 
         <div class="text-end mt-3">
-            <button type="submit" class="btn btn-warning text-dark" style="border-radius: 30px;">
+            <button type="submit" class="pl-btn-pill-dark">
                 Guardar modalidad de cobro
             </button>
         </div>

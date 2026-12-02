@@ -5,7 +5,7 @@
 @section('content')
 
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-list-page">
     
     <div class="row">
         <div class="col-12">
@@ -20,9 +20,9 @@
         </div>
     </div>     
 
-    <div class="row">
+    <div class="row pl-list-row">
         <div class="col-12">
-            <div class="card">
+            <div class="card pl-list-card">
                 <div class="card-body">
 
                     @include('partials.administration-list-filter-banner', [
@@ -72,12 +72,11 @@
                         </div>
                     @endif
 
-                    <div class="{{$sets->count() > 0 ? '' : 'd-none'}}">
-                        <h4 class="header-title">
-
-                            <div class="float-start d-flex align-items-start">
+                    <div class="pl-list-body {{$sets->count() > 0 ? '' : 'd-none'}}">
+                        <div class="pl-list-toolbar">
+                            <div class="pl-list-filters">
                                 @if($showEntityFilter)
-                                    <select class="form-control" style="min-width: 200px;"
+                                    <select class="form-select pl-filter-select" style="max-width: 190px;"
                                         onchange="(function(sel) {
                                             var u = new window.URL(window.location.href);
                                             if (sel.value) {
@@ -95,54 +94,66 @@
                                         @endforeach
                                     </select>
                                 @endif
+                                <select class="form-select pl-filter-select" data-pl-filter-col="12" data-placeholder="Provincia" aria-label="Filtrar por provincia">
+                                    <option value="">Provincia</option>
+                                </select>
+                                <select class="form-select pl-filter-select" data-pl-filter-col="10" data-placeholder="Tipo" aria-label="Filtrar por tipo">
+                                    <option value="">Tipo</option>
+                                </select>
+                                <div class="pl-list-search-wrap">
+                                    <i class="ri-search-line"></i>
+                                    <input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar sets">
+                                </div>
                             </div>
 
-                            <a href="{{ route('sets.create', array_filter([
-                                'entity_id' => $entityFilterId ?? null,
-                                'reserve_id' => $reserveFilterId ?? null,
-                            ])) }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark float-end"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                            <div class="pl-list-actions">
+                                <a href="{{ route('sets.create', array_filter([
+                                    'entity_id' => $entityFilterId ?? null,
+                                    'reserve_id' => $reserveFilterId ?? null,
+                                ])) }}" class="btn pl-add-btn"><i class="ri-add-line"></i> Añadir</a>
+                                <button type="button" class="pl-bulk-delete-btn d-none" title="Eliminar seleccionados" aria-label="Eliminar sets seleccionados"><i class="ri-delete-bin-6-line"></i></button>
+                            </div>
+                        </div>
 
-                        </h4>
-
-                        <div style="clear: both;"></div>
-
-                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 mt-2">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                             <div class="form-check mb-0">
                                 <input class="form-check-input" type="checkbox" id="toggle-total-with-donation">
-                                <label class="form-check-label" for="toggle-total-with-donation">
+                                <label class="form-check-label small" for="toggle-total-with-donation">
                                     Mostrar importe total con donativo
                                 </label>
                             </div>
                             <small class="text-muted mb-0" id="importe-total-hint">Por defecto: total descontado de la reserva (sin donativo).</small>
                         </div>
 
-                        <table id="example2" class="table table-striped nowrap w-100">
-                            <thead class="filters">
-                                <tr>
-                                    <th>Order ID</th>
-                                    <th>Nombre Set</th>
-                                    <th>N.Sorteo</th>
-                                    <th class="no-filter">Imagen</th>
-                                    <th>Número/s</th>
-                                    <th>Importe Jugado (por Número)</th>
-                                    <th>Importe Donativo</th>
-                                    <th>Importe Total</th>
-                                    <th>Participaciones TOTAL</th>
-                                    <th>Tipo</th>
-                                    <th>Entidad</th>
-                                    <th>Provincia</th>
-                                    <th class="no-filter"></th>
-                                </tr>
-                            </thead>
-                        
-                        
-                            <tbody>
-                                @foreach($sets as $set)
-                                @php($setConfigLocked = $set->hasRealDesignWork())
-                                @php($setReserveTotal = (float) $set->total_amount)
-                                @php($setCommercialTotal = round((int) $set->total_participations * $set->pricePerParticipation(), 2))
-                                <tr class="row-clickable" data-href="{{url('sets/view', $set->id)}}" style="cursor: pointer;">
-                                    <td><a href="{{url('sets/view', $set->id)}}">#SP{{str_pad($set->id, 4, '0', STR_PAD_LEFT)}}</a></td>
+                        <div class="pl-table-wrap">
+                            <table id="example2" class="table pl-table nowrap w-100">
+                                <thead>
+                                    <tr>
+                                        <th class="pl-col-check no-sort"><input type="checkbox" class="form-check-input pl-check-all" aria-label="Seleccionar todos"></th>
+                                        <th>Order ID</th>
+                                        <th>Nombre Set</th>
+                                        <th>N.Sorteo</th>
+                                        <th class="no-sort">Imagen</th>
+                                        <th>Número/s</th>
+                                        <th>Importe Jugado (por Número)</th>
+                                        <th>Importe Donativo</th>
+                                        <th>Importe Total</th>
+                                        <th>Participaciones TOTAL</th>
+                                        <th>Tipo</th>
+                                        <th>Entidad</th>
+                                        <th>Provincia</th>
+                                        <th class="no-sort text-end"></th>
+                                    </tr>
+                                </thead>
+                            
+                                <tbody>
+                                    @foreach($sets as $set)
+                                    @php($setConfigLocked = $set->hasRealDesignWork())
+                                    @php($setReserveTotal = (float) $set->total_amount)
+                                    @php($setCommercialTotal = round((int) $set->total_participations * $set->pricePerParticipation(), 2))
+                                    <tr class="row-clickable" data-href="{{url('sets/view', $set->id)}}" style="cursor: pointer;">
+                                        <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $set->id }}" aria-label="Seleccionar set"></td>
+                                        <td><a href="{{url('sets/view', $set->id)}}" class="pl-id-link">#SP{{str_pad($set->id, 4, '0', STR_PAD_LEFT)}}</a></td>
                                     <td>
                                         {{$set->set_name}}
                                         @if($setConfigLocked)
@@ -194,8 +205,21 @@
                                     </td>
                                 </tr>
                                 @endforeach
-                            </tbody>
-                        </table>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="pl-table-footer">
+                            <span>Page</span>
+                            <div class="pl-page-nav"></div>
+                            <select class="pl-page-size" aria-label="Registros por página">
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="30" selected>30</option>
+                                <option value="50">50</option>
+                                <option value="100">100</option>
+                            </select>
+                        </div>
 
                     </div>
 
@@ -237,93 +261,11 @@
 
 <script>
     
-  function initDatatable() 
-  {
-    $("#example2").DataTable({
-
-      "ordering": false,
-      "sorting": false,
-
-      "scrollX": true, "scrollCollapse": true,
-        orderCellsTop: true,
-        fixedHeader: true,
-        initComplete: function () {
-            var api = this.api();
- 
-            // For each column
-            api
-                .columns()
-                .eq(0)
-                .each(function (colIdx) {
-                    // Set the header cell to contain the input element
-                    var cell = $('.filters th').eq(
-                        $(api.column(colIdx).header()).index()
-                    );
-                    var title = $(cell).text();
-                    if ($(cell).hasClass('no-filter')) {
-                      $(cell).addClass('sorting_disabled').html(title);
-                    }else{
-                      $(cell).addClass('sorting_disabled').html('<input type="text" class="inline-fields" placeholder="' + title + '" />');
-                    }
- 
-                    // On every keypress in this input
-                    $(
-                        'input',
-                        $('.filters th').eq($(api.column(colIdx).header()).index())
-                    )
-                        .off('keyup change')
-                        .on('keyup change', function (e) {
-                            e.stopPropagation();
- 
-                            // Get the search value
-                            $(this).attr('title', $(this).val());
-                            var regexr = '({search})'; //$(this).parents('th').find('select').val();
- 
-                            var cursorPosition = this.selectionStart;
-                            // Search the column for that value
-
-                            // console.log(val.replace(/<select[\s\S]*?<\/select>/,''));
-                            let wSelect = false;
-                            $.each(api.column(colIdx).data(), function(index, val) {
-                               if (val.indexOf('<select') == -1) {
-                                wSelect = false;
-                               }else{
-                                wSelect = true;
-                               }
-                            });
-
-                            // $.each(api
-                            //     .column(colIdx).data(), function(index, val) {
-                            //         console.log(val)
-                            // });
-
-                            api
-                                .column(colIdx)
-                                .search(
-
-                                  (wSelect ?
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((selected' + this.value + ')))')
-                                        : '')
-                                    :
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((' + this.value + ')))')
-                                        : '')),
-
-                                    this.value != '',
-                                    this.value == ''
-                                ).draw()
- 
-                            $(this)
-                                .focus()[0]
-                                .setSelectionRange(cursorPosition, cursorPosition);
-                        });
-                });
-        }
-    });
-  }
-
-  initDatatable();
+  initPartilotTable({
+    table: '#example2',
+    pageLength: 30,
+    bulkDeleteType: 'set'
+  });
 
   function formatSetTotal(amount) {
     var n = parseFloat(amount);
@@ -385,6 +327,9 @@
     var id = $(this).data('id');
     var name = $(this).data('name');
     $('#delete-reason').val('');
+    $('#force-delete-word').val('');
+    $('#superadmin-force-delete-box').addClass('d-none');
+    $('#confirm-delete').data('force-mode', false).text('Eliminar').prop('disabled', false);
     $('#delete-warning').addClass('d-none');
     $('#delete-modal').modal('show');
     $('#delete-item-name').text(name);
@@ -411,6 +356,12 @@
         <div id="delete-warning" class="alert alert-warning d-none" role="alert">
           <strong>Advertencia:</strong> <span id="delete-message"></span>
         </div>
+        @if(auth()->user()?->isSuperAdmin())
+        <div id="superadmin-force-delete-box" class="alert alert-danger d-none mt-2" role="alert">
+          <strong>Excepción de Super Administrador:</strong> Este set está bloqueado porque tiene diseño o participaciones en curso. Si deseas forzar su eliminación definitiva (acción irreversible), escribe exactamente <code>ELIMINAR</code>:
+          <input type="text" id="force-delete-word" class="form-control mt-2" placeholder="Escribe ELIMINAR para confirmar" autocomplete="off">
+        </div>
+        @endif
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -424,6 +375,14 @@
 $('#confirm-delete').on('click', function() {
   var id = $(this).data('id');
   var type = $(this).data('type');
+  if ($(this).data('force-mode')) {
+    if ($('#force-delete-word').val().trim() !== 'ELIMINAR') {
+      alert('Debes escribir exactamente la palabra ELIMINAR para forzar el borrado.');
+      return;
+    }
+    deleteItem(type, id, 'ELIMINAR');
+    return;
+  }
   // Llamar a la función de verificación y eliminación
   checkAndDelete(type, id);
 });
@@ -440,6 +399,10 @@ function checkAndDelete(type, id) {
         // Mostrar mensaje de advertencia
         $('#delete-message').text(response.message);
         $('#delete-warning').removeClass('d-none');
+        if (response.allow_super_admin_force && $('#superadmin-force-delete-box').length) {
+          $('#superadmin-force-delete-box').removeClass('d-none');
+          $('#confirm-delete').data('force-mode', true).text('Forzar eliminación');
+        }
       }
     },
     error: function() {
@@ -448,13 +411,17 @@ function checkAndDelete(type, id) {
   });
 }
 
-function deleteItem(type, id) {
+function deleteItem(type, id, forceWord) {
+  var payload = {
+    deletion_reason: $('#delete-reason').val()
+  };
+  if (forceWord) {
+    payload.force_delete_confirm = forceWord;
+  }
   $.ajax({
     url: '/api/delete/' + type + '/' + id,
     method: 'DELETE',
-    data: {
-      deletion_reason: $('#delete-reason').val()
-    },
+    data: payload,
     headers: {
       'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
     },

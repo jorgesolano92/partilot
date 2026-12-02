@@ -45,6 +45,14 @@ return [
     ],
 
     /*
+    | Fecha límite de liquidación económica de la lotería vendida (sin donativo):
+    | por defecto 2 días antes de la celebración del sorteo (draw_date - 2 días).
+    */
+    'economic_payment_deadline' => [
+        'days_before_draw' => max(1, (int) env('LOTTERY_ECONOMIC_PAYMENT_DAYS_BEFORE_DRAW', 2)),
+    ],
+
+    /*
     | Tope de décimos por operación de reserva (0 = sin límite).
     | NEW-F3-04 — configurable vía LOTTERY_MAX_RESERVATION_TICKETS.
     */

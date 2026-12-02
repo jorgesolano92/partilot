@@ -34,9 +34,9 @@
 
                     <br>
 
-                    <div class="row">
+                    <div class="row pl-detail-row">
                     	
-                    	<div class="col-md-3" style="position: relative;">
+                    	<div class="col-md-3 pl-detail-sidebar">
                     		<div class="form-card bs mb-3">
 
                     			<div class="form-wizard-element active">
@@ -59,68 +59,82 @@
                     						<i style="top: 6px; left: 32%; font-size: 18px; position: absolute;" class="ri-arrow-left-circle-line"></i> <span style="display: block; margin-left: 16px;">Atrás</span></a> --}}
                     	</div>
                     	<div class="col-md-9">
-                    		<div class="form-card bs" style="min-height: 658px;">
-                    			<h4 class="mb-0 mt-1">
-                    				Entidad donde realizar la búsqueda
-                    			</h4>
-                    			<small><i>Selecciona la entidad</i></small>
+                    		<div class="form-card bs pl-list-card pl-select-entity-card">
+                    			<div class="mb-2">
+                    				<h4 class="mb-0 mt-1">
+                    					Entidad donde realizar la búsqueda
+                    				</h4>
+                    				<small><i>Selecciona la entidad</i></small>
+                    			</div>
 
-                    			<br>
-                    			<br>
-
-                    						<div style="min-height: 656px;">
-
-	                    			<form id="entity-form" action="{{ route('participations.view-entity') }}" method="POST">
-	                    				@csrf
-	                    				<table id="example2" class="table table-striped nowrap w-100">
-			                            <thead class="filters">
-				                            <tr>
-				                                <th>ID</th>
-				                                <th>Nombre Entidad</th>
-				                                <th>Provincia</th>
-				                                <th>Localidad</th>
-				                                <th>Administración</th>
-				                                <th>Estado</th>
-				                                <th class="d-none">Seleccionar</th>
-				                            </tr>
-				                        </thead>
-				                    
-				                    
-				                        <tbody>
-				                            @foreach($entities as $entity)
-				                            @php $isActive = $entity->status == 1; @endphp
-				                            <tr class="selectable-row {{ $isActive ? '' : 'entity-inactive' }}" style="cursor: {{ $isActive ? 'pointer' : 'not-allowed' }};" data-entity-status="{{ $entity->status }}">
-				                                <td>#EN{{str_pad($entity->id, 4, '0', STR_PAD_LEFT)}}</td>
-				                                <td>{{$entity->name}}</td>
-				                                <td>{{$entity->province ?? 'Sin provincia'}}</td>
-				                                <td>{{$entity->city ?? 'Sin localidad'}}</td>
-				                                <td>{{$entity->administration ? $entity->administration->name : 'Sin administración'}}</td>
-				                                <td>
-				                                    <span class="badge bg-{{ $entity->status == 1 ? 'success' : ($entity->status == 0 ? 'danger' : 'secondary') }}">
-				                                        {{ $entity->status_text }}
-				                                    </span>
-				                                </td>
-				                                <td class="d-none">
-				                                    <div class="form-check">
-				                                        <input class="form-check-input" type="radio" name="entity_id" value="{{$entity->id}}" id="entity_{{$entity->id}}" {{ $isActive ? '' : 'disabled' }} {{ $isActive ? 'required' : '' }}>
-				                                        <label class="form-check-label" for="entity_{{$entity->id}}">Seleccionar</label>
-				                                    </div>
-				                                </td>
-				                            </tr>
-				                            @endforeach
-				                        </tbody>
-			                        </table>
-                    			</form>
-
-		                        </div>
-
-			<div class="row">
-
-                    				<div class="col-12 text-end">
-                    					<button type="submit" form="entity-form" style="border-radius: 30px; width: 200px; background-color: #e78307; color: #333; padding: 8px; font-weight: bolder; position: relative;" class="btn btn-md btn-light mt-2">Siguiente
-                    						<i style="top: 6px; margin-left: 6px; font-size: 18px; position: absolute;" class="ri-arrow-right-circle-line"></i></button>
+                    			<form id="entity-form" action="{{ route('participations.view-entity') }}" method="POST" class="pl-select-entity-form">
+                    				@csrf
+                    				<div class="pl-list-toolbar mb-2">
+                    					<div class="pl-list-filters">
+                    						<select class="form-select pl-filter-select" data-pl-filter-col="3" data-placeholder="Provincia" aria-label="Filtrar por provincia">
+                    							<option value="">Provincia</option>
+                    						</select>
+                    						<select class="form-select pl-filter-select" data-pl-filter-col="4" data-placeholder="Localidad" aria-label="Filtrar por localidad">
+                    							<option value="">Localidad</option>
+                    						</select>
+                    						<select class="form-select pl-filter-select" data-pl-filter-col="6" data-placeholder="Estatus" aria-label="Filtrar por estatus">
+                    							<option value="">Estatus</option>
+                    						</select>
+                    						<div class="pl-list-search-wrap">
+                    							<i class="ri-search-line"></i>
+                    							<input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar entidad">
+                    						</div>
+                    					</div>
                     				</div>
 
+                    				<div class="pl-table-wrap">
+                    					<table id="example2" class="table pl-table w-100">
+                    						<thead>
+                    							<tr>
+                    								<th class="pl-col-check no-sort"></th>
+                    								<th>ID</th>
+                    								<th>Nombre Entidad</th>
+                    								<th>Provincia</th>
+                    								<th>Localidad</th>
+                    								<th>Administración</th>
+                    								<th>Estado</th>
+                    							</tr>
+                    						</thead>
+                    						<tbody>
+                    							@foreach($entities as $entity)
+                    							@php
+                    								$isActive = $entity->status == 1;
+                    								$pillClass = $entity->status == 1 ? 'is-active' : ($entity->status == 0 ? 'is-blocked' : 'is-pending');
+                    							@endphp
+                    							<tr class="selectable-row {{ $isActive ? '' : 'entity-inactive' }}" style="cursor: {{ $isActive ? 'pointer' : 'not-allowed' }};" data-entity-status="{{ $entity->status }}">
+                    								<td class="pl-col-check" onclick="event.stopPropagation();">
+                    									<input class="form-check-input" type="radio" name="entity_id" value="{{$entity->id}}" id="entity_{{$entity->id}}" {{ $isActive ? '' : 'disabled' }} {{ $isActive ? 'required' : '' }} aria-label="Seleccionar {{$entity->name}}">
+                    								</td>
+                    								<td><span class="pl-id-link">#EN{{str_pad($entity->id, 4, '0', STR_PAD_LEFT)}}</span></td>
+                    								<td>{{$entity->name}}</td>
+                    								<td>{{$entity->province ?? 'Sin provincia'}}</td>
+                    								<td>{{$entity->city ?? 'Sin localidad'}}</td>
+                    								<td>{{$entity->administration ? $entity->administration->name : 'Sin administración'}}</td>
+                    								<td>
+                    									<span class="pl-status-pill {{ $pillClass }}">
+                    										{{ $entity->status_text }}
+                    									</span>
+                    								</td>
+                    							</tr>
+                    							@endforeach
+                    						</tbody>
+                    					</table>
+                    				</div>
+
+                    				<div class="pl-table-footer mt-2"></div>
+                    			</form>
+
+                    			<div class="row mt-2 pt-2 border-top">
+                    				<div class="col-12 text-end">
+                    					<button type="submit" form="entity-form" class="pl-btn-pill-brand" style="min-width: 170px; height: 40px;">
+                    						Siguiente <i class="ri-arrow-right-circle-line"></i>
+                    					</button>
+                    				</div>
                     			</div>
 
                     		</div>
@@ -231,38 +245,25 @@ function initDatatable()
     });
   }
 
-  initDatatable();
+  initPartilotTable({
+    table: '#example2',
+    pageLength: 25
+  });
 
-  setTimeout(()=>{
-    $('.filters .inline-fields:first').trigger('keyup');
-  },100);
-  
   // Hacer las filas clickeables para seleccionar el radio button (solo entidades activas)
   $(document).on('click', '#example2 tbody tr.selectable-row', function(e) {
     if ($(this).hasClass('entity-inactive')) return;
-    // No activar si se hace clic directamente en el radio button o su label
     if ($(e.target).is('input[type="radio"]') || $(e.target).is('label') || $(e.target).closest('label').length) {
       return;
     }
-    
-    // Seleccionar el radio button de la fila
     $(this).find('input[type="radio"]').prop('checked', true).trigger('change');
   });
-  
-  // Agregar efecto hover visual
-  $(document).on('mouseenter', '#example2 tbody tr.selectable-row', function() {
-    $(this).css('background-color', '#f8f9fa');
-  }).on('mouseleave', '#example2 tbody tr.selectable-row', function() {
-    if (!$(this).find('input[type="radio"]').is(':checked')) {
-      $(this).css('background-color', '');
-    }
-  });
-  
+
   // Mantener el color cuando está seleccionado
   $(document).on('change', '#example2 tbody tr.selectable-row input[type="radio"]', function() {
-    $('#example2 tbody tr.selectable-row').css('background-color', '');
+    $('#example2 tbody tr.selectable-row').removeClass('is-selected-row');
     if ($(this).is(':checked')) {
-      $(this).closest('tr').css('background-color', '#e3f2fd');
+      $(this).closest('tr').addClass('is-selected-row');
     }
   });
 

@@ -28,7 +28,7 @@
 </style>
 
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-list-page">
     
     <div class="row">
         <div class="col-12">
@@ -44,42 +44,48 @@
         </div>
     </div>     
 
-    <div class="row">
+    <div class="row pl-list-row">
         <div class="col-12">
-            <div class="card">
+            <div class="card pl-list-card">
                 <div class="card-body">
 
                     <!-- Tabla de devoluciones -->
-                    <div class="{{ count($devolutions ?? []) > 0 ? '' : 'd-none' }}">
-                        <h4 class="header-title">
-                            <div class="float-start d-flex align-items-start">
-                                <input type="text" class="form-control" style="margin-right: 8px;" placeholder="Entidad">
-                                <input type="text" class="form-control" style="margin-right: 8px;" placeholder="Sorteo">
-                                <input type="text" class="form-control" style="margin-right: 8px;" placeholder="Participaciones">
-                                <input type="text" class="form-control" placeholder="Liquidación">
+                    <div class="pl-list-body {{ count($devolutions ?? []) > 0 ? '' : 'd-none' }}">
+                        <div class="pl-list-toolbar">
+                            <div class="pl-list-filters">
+                                <select class="form-select pl-filter-select" data-pl-filter-col="2" data-placeholder="Entidad" aria-label="Filtrar por entidad">
+                                    <option value="">Entidad</option>
+                                </select>
+                                <select class="form-select pl-filter-select" data-pl-filter-col="3" data-placeholder="Sorteo" aria-label="Filtrar por sorteo">
+                                    <option value="">Sorteo</option>
+                                </select>
+                                <select class="form-select pl-filter-select" data-pl-filter-col="4" data-placeholder="Tipo" aria-label="Filtrar por tipo">
+                                    <option value="">Tipo</option>
+                                </select>
+                                <div class="pl-list-search-wrap">
+                                    <i class="ri-search-line"></i>
+                                    <input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar devoluciones">
+                                </div>
                             </div>
                             @unless(Auth::user()->isEntityPanelReadOnly())
-                            <div class="float-end d-flex gap-2">
+                            <div class="pl-list-actions">
                                 @if(Auth::user()->isSuperAdmin() || Auth::user()->isAdministration())
-                                <a href="{{ route('devolutions.liquidate') }}" style="border-radius: 30px; min-width: 150px;" class="btn btn-md btn-outline-dark">
-                                    <i style="position: relative; top: 2px;" class="ri-money-dollar-circle-line"></i> Liquidar
+                                <a href="{{ route('devolutions.liquidate') }}" class="btn btn-outline-dark rounded-pill px-3" style="height:38px;display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:0.84rem;">
+                                    <i class="ri-money-dollar-circle-line"></i> Liquidar
                                 </a>
                                 @endif
-                                <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark">
-                                    <i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir
+                                <a href="{{ route('devolutions.create') }}" class="btn pl-add-btn">
+                                    <i class="ri-add-line"></i> Añadir
                                 </a>
                             </div>
                             @endunless
-                        </h4>
+                        </div>
 
-                        <div style="clear: both;"></div>
-
-                        <br>
-
-                        <div class="">
-                            <table id="tabla-devoluciones" class="table table-striped nowrap w-100">
-                                <thead class="filters">
+                        <div class="pl-table-wrap">
+                            <table id="tabla-devoluciones" class="table pl-table nowrap w-100">
+                                <thead>
                                     <tr>
+                                        <th class="pl-col-check no-sort"><input type="checkbox" class="form-check-input pl-check-all" aria-label="Seleccionar todas"></th>
                                         <th>ID</th>
                                         <th>Entidad</th>
                                         <th>Sorteo</th>
@@ -91,7 +97,7 @@
                                         <th>Fecha Devolución</th>
                                         <th>Total Liquidación</th>
                                         <th>Total Pagos</th>
-                                        <th class="no-filter">Acciones</th>
+                                        <th class="no-sort text-end"></th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -121,14 +127,15 @@
                                                 $setInfo = $devolution->setOrReserveLabel();
                                             @endphp
                                             <tr>
-                                                <td><a href="{{ route('devolutions.show', $devolution->id) }}">#DEV{{ str_pad($devolution->id, 4, '0', STR_PAD_LEFT) }}</a></td>
+                                                <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $devolution->id }}" aria-label="Seleccionar devolución"></td>
+                                                <td><a href="{{ route('devolutions.show', $devolution->id) }}" class="pl-id-link">#DEV{{ str_pad($devolution->id, 4, '0', STR_PAD_LEFT) }}</a></td>
                                                 <td>{{ $devolution->entity->name ?? 'N/A' }}</td>
                                                 <td>{{ $devolution->lottery->name ?? 'N/A' }}</td>
                                                 <td>
                                                     @if($esAnulacion)
-                                                        <span class="badge bg-warning text-dark">Anulación</span>
+                                                        <span class="pl-status-pill is-pending">Anulación</span>
                                                     @else
-                                                        <span class="badge bg-secondary">{{ $tipoDevolucion }}</span>
+                                                        <span class="pl-status-pill is-inactive">{{ $tipoDevolucion }}</span>
                                                     @endif
                                                 </td>
                                                 <td title="{{ $setInfo }}">{{ $setInfo }}</td>
@@ -150,24 +157,26 @@
                                                         <span style="color: blue; font-weight: bold;">{{ number_format($totalPagos, 2) }}€</span>
                                                     @endif
                                                 </td>
-                                                <td>
-                                                    <a href="{{ route('devolutions.show', $devolution->id) }}" class="btn btn-sm btn-light" title="Ver detalle">
-                                                        <img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12">
-                                                    </a>
-                                                    <a href="{{ route('devolutions.pdf', $devolution->id) }}" class="btn btn-sm btn-light" title="PDF solo de esta devolución">
-                                                        <i class="ri-file-pdf-line text-danger"></i>
-                                                    </a>
-                                                    @if($showCumulativeReservePdf)
-                                                        <a href="{{ route('devolutions.reserve-pdf', $devolution->id) }}" class="btn btn-sm btn-light" title="PDF acumulado de toda la reserva">
-                                                            <i class="ri-file-list-3-line text-primary"></i>
+                                                <td class="no-click text-end">
+                                                    <div class="pl-row-actions">
+                                                        <a href="{{ route('devolutions.show', $devolution->id) }}" class="pl-row-action-btn" title="Ver detalle">
+                                                            <img src="{{url('assets/form-groups/eye.svg')}}" alt="">
                                                         </a>
-                                                    @endif
-                                                    @unless($esAnulacion)
-                                                        <button type="button" class="btn btn-sm btn-danger btn-eliminar-devolucion" 
-                                                                data-id="{{ $devolution->id }}" data-name="Devolución #{{ $devolution->id }}" title="Eliminar">
-                                                            <i class="ri-delete-bin-6-line"></i>
-                                                        </button>
-                                                    @endunless
+                                                        <a href="{{ route('devolutions.pdf', $devolution->id) }}" class="pl-row-action-btn" title="PDF solo de esta devolución">
+                                                            <i class="ri-file-pdf-line text-danger"></i>
+                                                        </a>
+                                                        @if($showCumulativeReservePdf)
+                                                            <a href="{{ route('devolutions.reserve-pdf', $devolution->id) }}" class="pl-row-action-btn" title="PDF acumulado de toda la reserva">
+                                                                <i class="ri-file-list-3-line text-primary"></i>
+                                                            </a>
+                                                        @endif
+                                                        @unless($esAnulacion)
+                                                            <button type="button" class="pl-row-delete-btn btn-eliminar-devolucion" 
+                                                                    data-id="{{ $devolution->id }}" data-name="Devolución #{{ $devolution->id }}" title="Eliminar">
+                                                                <i class="ri-delete-bin-6-line"></i>
+                                                            </button>
+                                                        @endunless
+                                                    </div>
                                                 </td>
                                             </tr>
                                         @endforeach
@@ -176,7 +185,17 @@
                             </table>
                         </div>
 
-                        <br>
+                        <div class="pl-table-footer">
+                            <span>Page</span>
+                            <div class="pl-page-nav"></div>
+                            <select class="pl-page-size" aria-label="Registros por página">
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="30" selected>30</option>
+                                <option value="50">50</option>
+                                <option value="100">100</option>
+                            </select>
+                        </div>
                     </div>
 
                     <div class="{{ count($devolutions ?? []) == 0 ? '' : 'd-none' }}">
@@ -225,52 +244,9 @@ $(document).ready(function() {
     console.log('Inicializando DataTable de devoluciones');
     
     // Inicializar DataTable con datos ya cargados en el HTML
-    let tablaDevoluciones = $('#tabla-devoluciones').DataTable({
-        "ordering": false,
-        "scrollX": true,
-        "scrollCollapse": true,
-        orderCellsTop: true,
-        fixedHeader: true,
-        "language": {
-            url: '//cdn.datatables.net/plug-ins/1.13.7/i18n/es-ES.json'
-        },
-        "pageLength": 20,
-        "lengthMenu": [[20, 50, 100, -1], [20, 50, 100, "Todos"]],
-        "initComplete": function(settings, json) {
-            console.log('DataTable inicializado');
-            
-            // Configurar filtros inline
-            var api = this.api();
-            
-            api.columns().eq(0).each(function (colIdx) {
-                var cell = $('.filters th').eq($(api.column(colIdx).header()).index());
-                var title = $(cell).text();
-                if ($(cell).hasClass('no-filter')) {
-                    $(cell).addClass('sorting_disabled').html(title);
-                } else {
-                    $(cell).addClass('sorting_disabled').html('<input type="text" class="inline-fields" placeholder="' + title + '" />');
-                }
-
-                $('input', $('.filters th').eq($(api.column(colIdx).header()).index()))
-                    .off('keyup change')
-                    .on('keyup change', function (e) {
-                        e.stopPropagation();
-                        $(this).attr('title', $(this).val());
-                        var regexr = '({search})';
-                        var cursorPosition = this.selectionStart;
-                        
-                        api.column(colIdx).search(
-                            (this.value != ''
-                                ? regexr.replace('{search}', '(((' + this.value + ')))')
-                                : ''),
-                            this.value != '',
-                            this.value == ''
-                        ).draw();
-
-                        $(this).focus()[0].setSelectionRange(cursorPosition, cursorPosition);
-                    });
-            });
-        }
+    let tablaDevoluciones = initPartilotTable({
+        table: '#tabla-devoluciones',
+        pageLength: 30
     });
 
     // Event listener para eliminar devolución

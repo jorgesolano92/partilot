@@ -74,21 +74,23 @@ class LotteryController extends Controller
         LotteryPanelAccess::ensureCanManageLotteries();
 
         $validator = Validator::make($request->all(), [
-            'name' => 'required|string|max:255',
+            'name' => 'required|string|max:255|unique:lotteries,name',
             'description' => 'nullable|string',
             'draw_date' => ValidCalendarDate::afterToday(),
             'draw_time' => 'nullable|date_format:H:i',
             'deadline_date' => array_merge(ValidCalendarDate::afterToday(false), ['before:draw_date']),
             'deadline_time' => 'required|date_format:H:i',
-            'ticket_price' => 'required|numeric|min:0',
-            // 'lottery_type_code' => 'required|string|in:J,X,S,N,B,V',
+            'ticket_price' => 'required|numeric|gt:0',
             'is_special' => 'nullable|boolean',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-            'lottery_type_id' => 'required|integer',
-            // 'total_tickets' => 'required|integer|min:1',
-            // 'prize_description' => 'required|string',
-            // 'prize_value' => 'required|numeric|min:0',
+            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
+            'lottery_type_id' => 'required|integer|exists:lottery_types,id',
+            'total_tickets' => 'nullable|integer|min:1',
+            'prize_description' => 'nullable|string|max:255',
+            'prize_value' => 'nullable|numeric|min:0',
         ], [
+            'name.unique' => 'Ya existe un sorteo con ese número/código.',
+            'ticket_price.gt' => 'El precio del décimo debe ser mayor que 0 €.',
+            'lottery_type_id.exists' => 'El tipo de sorteo seleccionado no existe.',
             'deadline_date.before' => 'La fecha límite debe ser como máximo el día anterior al sorteo (23:59).',
         ]);
 
@@ -98,10 +100,13 @@ class LotteryController extends Controller
                 ->withInput();
         }
 
-        $data = $request->all();
+        $data = $validator->validated();
         $data['sold_tickets'] = 0;
         $data['status'] = 1; // 1 = active
-        $data['is_special'] = $request->has('is_special') ? true : false;
+        $data['is_special'] = $request->boolean('is_special');
+        $data['total_tickets'] = $data['total_tickets'] ?? 1000;
+        $data['prize_description'] = $data['prize_description'] ?? 'Premio principal';
+        $data['prize_value'] = $data['prize_value'] ?? 1000.00;
 
         // Manejar la imagen si se subió
         if ($request->hasFile('image')) {
@@ -174,22 +179,24 @@ class LotteryController extends Controller
         LotteryPanelAccess::ensureCanManageLotteries();
 
         $validator = Validator::make($request->all(), [
-            'name' => 'required|string|max:255',
+            'name' => 'required|string|max:255|unique:lotteries,name,'.$lottery->id,
             'description' => 'nullable|string',
             'draw_date' => ValidCalendarDate::rules(true),
             'draw_time' => 'nullable|date_format:H:i',
             'deadline_date' => array_merge(ValidCalendarDate::rules(false), ['before:draw_date']),
             'deadline_time' => 'required|date_format:H:i',
-            'ticket_price' => 'required|numeric|min:0',
-            // 'lottery_type_code' => 'required|string|in:J,X,S,N,B,V',
+            'ticket_price' => 'required|numeric|gt:0',
             'is_special' => 'nullable|boolean',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-            'lottery_type_id' => 'required|integer',
+            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
+            'lottery_type_id' => 'required|integer|exists:lottery_types,id',
             'status' => 'nullable|integer|in:1,2,3,4', // 1=active, 2=inactive, 3=completed, 4=cancelled
-            // 'total_tickets' => 'required|integer|min:1',
-            // 'prize_description' => 'required|string',
-            // 'prize_value' => 'required|numeric|min:0',
+            'total_tickets' => 'nullable|integer|min:1',
+            'prize_description' => 'nullable|string|max:255',
+            'prize_value' => 'nullable|numeric|min:0',
         ], [
+            'name.unique' => 'Ya existe otro sorteo con ese número/código.',
+            'ticket_price.gt' => 'El precio del décimo debe ser mayor que 0 €.',
+            'lottery_type_id.exists' => 'El tipo de sorteo seleccionado no existe.',
             'deadline_date.before' => 'La fecha límite debe ser como máximo el día anterior al sorteo (23:59).',
         ]);
 
@@ -199,8 +206,22 @@ class LotteryController extends Controller
                 ->withInput();
         }
 
-        $data = $request->all();
-        $data['is_special'] = $request->has('is_special') ? true : false;
+        $data = $validator->validated();
+        $data['is_special'] = $request->boolean('is_special');
+
+        if ($lottery->reserves()->exists() || $lottery->sets()->exists()) {
+            $currentDrawDate = $lottery->draw_date ? $lottery->draw_date->toDateString() : null;
+            $newDrawDate = \Carbon\Carbon::parse($data['draw_date'])->toDateString();
+            $changedCore = round((float) $data['ticket_price'], 2) !== round((float) $lottery->ticket_price, 2)
+                || (int) $data['lottery_type_id'] !== (int) $lottery->lottery_type_id
+                || ($currentDrawDate !== null && $newDrawDate !== $currentDrawDate);
+
+            if ($changedCore) {
+                return redirect()->back()
+                    ->withErrors(['ticket_price' => 'No se puede modificar el precio del décimo, el tipo de sorteo ni la fecha del sorteo porque ya existen reservas o sets asociados.'])
+                    ->withInput();
+            }
+        }
 
         // Manejar la imagen si se subió
         if ($request->hasFile('image')) {
@@ -227,6 +248,11 @@ class LotteryController extends Controller
     public function destroy(Lottery $lottery)
     {
         LotteryPanelAccess::ensureCanManageLotteries();
+
+        if ($lottery->reserves()->exists() || $lottery->sets()->exists()) {
+            return redirect()->back()
+                ->with('error', 'No se puede eliminar el sorteo porque tiene reservas o sets asociados.');
+        }
 
         // Eliminar imagen si existe
         if ($lottery->image && File::exists(public_path('uploads/' . $lottery->image))) {
@@ -343,13 +369,17 @@ class LotteryController extends Controller
 
             $createdCount = 0;
             $updatedCount = 0;
+            $skippedCount = 0;
 
             // Procesar cada sorteo del JSON (el JSON es un array directo)
             if (is_array($data) && count($data) > 0) {
                 foreach ($data as $sorteo) {
-                    // Validar que el sorteo tenga los datos mínimos necesarios
-                    if (!isset($sorteo['fecha_sorteo']) || !isset($sorteo['id_sorteo'])) {
-                        continue; // Saltar si no tiene fecha o ID de sorteo
+                    // Validar que el sorteo tenga los datos mínimos necesarios y precio > 0
+                    $precioDecimo = isset($sorteo['precioDecimo']) ? (float) $sorteo['precioDecimo'] : 0;
+                    $numSorteo = trim((string) ($sorteo['num_sorteo'] ?? ''));
+                    if (! isset($sorteo['fecha_sorteo']) || ! isset($sorteo['id_sorteo']) || $numSorteo === '' || $precioDecimo <= 0) {
+                        $skippedCount++;
+                        continue;
                     }
 
                     // Extraer fecha y hora del sorteo y del cierre
@@ -358,16 +388,19 @@ class LotteryController extends Controller
 
                     $fechaSorteo = $drawParts['date'];
                     $horaSorteo = $drawParts['time'];
-                    $fechaCierre = $cierreParts['date'] ?? $fechaSorteo;
+                    if (! $fechaSorteo) {
+                        $skippedCount++;
+                        continue;
+                    }
+                    $fechaCierre = $cierreParts['date']
+                        ?? \Carbon\Carbon::parse($fechaSorteo)->subDay()->toDateString();
                     $horaCierre = $cierreParts['time'] ?? '23:59:00';
 
-                    // Preparar datos del sorteo
-                    // Generar nombre del sorteo: num_sorteo/últimas 2 cifras del año
-                    $numSorteo = $sorteo['num_sorteo'] ?? '';
-                    $anyo = $sorteo['anyo'] ?? date('Y');
-                    $anioCortado = substr($anyo, -2); // Últimas 2 cifras del año
+                    // Generar nombre único del sorteo: num_sorteo/últimas 2 cifras del año
+                    $anyo = $sorteo['anyo'] ?? date('Y', strtotime($fechaSorteo));
+                    $anioCortado = substr((string) $anyo, -2);
                     $nombreSorteo = str_pad($numSorteo, 3, '0', STR_PAD_LEFT) . '/' . $anioCortado;
-                    
+
                     $lotteryData = [
                         'name' => $nombreSorteo,
                         'description' => $sorteo['nombre'] ?? '', // Usar día de la semana como descripción
@@ -375,33 +408,33 @@ class LotteryController extends Controller
                         'deadline_date' => $fechaCierre,
                         'deadline_time' => $horaCierre,
                         'draw_time' => $horaSorteo,
-                        'ticket_price' => $sorteo['precioDecimo'], // Precio del décimo desde JSON
+                        'ticket_price' => $precioDecimo, // Precio del décimo desde JSON (> 0)
                         'lottery_type_code' => $sorteo['tipoSorteo'] ?? 'S', // Código del tipo desde JSON
                         'is_special' => isset($sorteo['premio_especial']) && $sorteo['premio_especial'] > 0, // Es especial si tiene premio especial
-                        'status' => 1,
-                        'sold_tickets' => 0,
                     ];
 
-                    // Buscar si ya existe un sorteo para esta fecha o con el mismo nombre
-                    $existingLottery = Lottery::where('draw_date', $fechaSorteo)
-                        ->orWhere('name', $lotteryData['name'])
-                        ->first();
+                    // Buscar si ya existe un sorteo con el mismo código/nombre (evita fusionar sorteos distintos en misma fecha)
+                    $existingLottery = Lottery::where('name', $lotteryData['name'])->first();
 
                     // Buscar o crear tipo de sorteo específico
                     $typeIdentifier = $lotteryData['ticket_price'] . '_' . $lotteryData['lottery_type_code'];
                     if ($lotteryData['is_special'] && $lotteryData['lottery_type_code'] == 'S' && $lotteryData['ticket_price'] == 15) {
                         $typeIdentifier .= '_ESPECIAL';
                     }
-                    
+
                     $lotteryType = $this->findOrCreateLotteryType($typeIdentifier, $sorteo);
                     $lotteryData['lottery_type_id'] = $lotteryType->id;
 
                     if ($existingLottery) {
-                        // Actualizar sorteo existente
+                        // Nunca resetear sold_tickets ni status al re-importar; y si ya tiene reservas/sets, proteger precio, tipo y fecha
+                        if ($existingLottery->reserves()->exists() || $existingLottery->sets()->exists()) {
+                            unset($lotteryData['ticket_price'], $lotteryData['lottery_type_id'], $lotteryData['draw_date']);
+                        }
                         $existingLottery->update($lotteryData);
                         $updatedCount++;
                     } else {
-                        // Crear nuevo sorteo
+                        $lotteryData['status'] = 1;
+                        $lotteryData['sold_tickets'] = 0;
                         Lottery::create($lotteryData);
                         $createdCount++;
                     }
@@ -411,7 +444,8 @@ class LotteryController extends Controller
                     ->with('warning', 'No se encontraron sorteos en el rango de fechas especificado.');
             }
 
-            $message = "Proceso completado. Sorteos creados: {$createdCount}, Sorteos actualizados: {$updatedCount}";
+            $message = "Proceso completado. Sorteos creados: {$createdCount}, Sorteos actualizados: {$updatedCount}"
+                . ($skippedCount > 0 ? ", Omitidos por datos incompletos o precio <= 0: {$skippedCount}" : '');
             return redirect()->route('lotteries.index')
                 ->with('success', $message);
 
@@ -1157,11 +1191,18 @@ class LotteryController extends Controller
             ];
         }
         
-        // Crear el nuevo tipo de sorteo con identificador simple
+        // Crear el nuevo tipo de sorteo con identificador simple y series válidas para Reservas
+        $precioTipo = (float) ($typeConfig['precio_decimo'] ?? $sorteoData['precioDecimo'] ?? 0);
+        if ($precioTipo <= 0) {
+            $precioTipo = 3.00;
+        }
+
         $newType = LotteryType::create([
             'name' => $typeConfig['nombre'],
             'identificador' => $simpleCode, // Solo el código simple: J, X, S, N, B, V
-            'ticket_price' => 0, // Se establecerá en cada sorteo individual
+            'ticket_price' => $precioTipo,
+            'series' => (int) ($typeConfig['series'] ?? 100),
+            'billetes_serie' => (int) ($typeConfig['billetes_serie'] ?? 100000),
             'prize_categories' => [], // Se calculará dinámicamente
             'is_active' => true
         ]);
@@ -1217,13 +1258,40 @@ class LotteryController extends Controller
     /**
      * API: Obtener todos los sorteos con resultados para la app móvil
      */
-    public function apiGetAllResults()
+    public function apiGetAllResults(Request $request)
     {
-        $lotteries = Lottery::with(['result', 'lotteryType'])
+        $baseUrl = config('services.selae.official_list_base_url')
+            ?: env('SELAE_OFFICIAL_LIST_BASE_URL', 'https://www.loteriasyapuestas.es/f/loterias/documentos/Loter%C3%ADa%20Nacional/listas%20de%20premios/SM_LISTAOFICIAL.A');
+
+        $query = Lottery::with(['result', 'lotteryType'])
             ->whereHas('result')
             ->orderBy('draw_date', 'desc')
-            ->orderBy('id', 'desc')
-            ->get();
+            ->orderBy('id', 'desc');
+
+        if ($request->filled('months') && is_numeric($request->query('months'))) {
+            $months = max(1, min(24, (int) $request->query('months')));
+            $query->where('draw_date', '>=', now()->subMonths($months)->startOfDay());
+        }
+
+        if ($request->filled('since')) {
+            try {
+                $since = \Carbon\Carbon::parse((string) $request->query('since'));
+                $query->where(function ($q) use ($since) {
+                    $q->where('updated_at', '>', $since)
+                        ->orWhereHas('result', function ($r) use ($since) {
+                            $r->where('updated_at', '>', $since);
+                        });
+                });
+            } catch (\Throwable $e) {
+                // Si el formato de since no es válido, devolver listado estándar sin romper.
+            }
+        }
+
+        $lotteries = $query->get()
+            ->map(function ($lottery) use ($baseUrl) {
+                $lottery->official_list_base_url = $baseUrl;
+                return $lottery;
+            });
 
         return response()->json($lotteries);
     }

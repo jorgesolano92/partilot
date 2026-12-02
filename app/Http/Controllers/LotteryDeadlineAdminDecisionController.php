@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\LotteryDeadlineAdminDecision;
+use App\Services\EconomicPaymentDeadlineReminderService;
 use App\Services\LotteryDeadlineClosureService;
 use App\Services\LotteryDeadlineReminderService;
 use Illuminate\Http\JsonResponse;
@@ -15,11 +16,13 @@ class LotteryDeadlineAdminDecisionController extends Controller
     public function assumeDebt(
         Request $request,
         LotteryDeadlineReminderService $reminderService,
+        EconomicPaymentDeadlineReminderService $economicService,
         LotteryDeadlineClosureService $closureService
     ): JsonResponse {
         return $this->storeDecision(
             $request,
             $reminderService,
+            $economicService,
             $closureService,
             LotteryDeadlineAdminDecision::DECISION_ASSUME_DEBT
         );
@@ -28,11 +31,13 @@ class LotteryDeadlineAdminDecisionController extends Controller
     public function annul(
         Request $request,
         LotteryDeadlineReminderService $reminderService,
+        EconomicPaymentDeadlineReminderService $economicService,
         LotteryDeadlineClosureService $closureService
     ): JsonResponse {
         return $this->storeDecision(
             $request,
             $reminderService,
+            $economicService,
             $closureService,
             LotteryDeadlineAdminDecision::DECISION_ANNUL
         );
@@ -41,6 +46,7 @@ class LotteryDeadlineAdminDecisionController extends Controller
     private function storeDecision(
         Request $request,
         LotteryDeadlineReminderService $reminderService,
+        EconomicPaymentDeadlineReminderService $economicService,
         LotteryDeadlineClosureService $closureService,
         string $decision
     ): JsonResponse {
@@ -53,17 +59,22 @@ class LotteryDeadlineAdminDecisionController extends Controller
         $validated = $request->validate([
             'entity_id' => ['required', 'integer', 'exists:entities,id'],
             'lottery_id' => ['required', 'integer', 'exists:lotteries,id'],
+            'context_type' => ['nullable', 'string', 'in:devolution,economic_payment'],
             'confirm' => ['accepted'],
         ]);
 
         $entityId = (int) $validated['entity_id'];
         $lotteryId = (int) $validated['lottery_id'];
+        $contextType = (string) ($validated['context_type'] ?? 'devolution');
 
         if (! $user->canAccessEntity($entityId)) {
             return response()->json(['ok' => false, 'message' => 'Sin acceso a esta entidad.'], 403);
         }
 
-        if (! $reminderService->isAdminDecisionRequired($entityId, $lotteryId)) {
+        $isEconomic = $economicService->isAdminDecisionRequired($entityId, $lotteryId);
+        $isDevolution = $reminderService->isAdminDecisionRequired($entityId, $lotteryId);
+
+        if (! $isEconomic && ! $isDevolution) {
             return response()->json(['ok' => false, 'message' => 'No hay decisión pendiente para este sorteo hoy.'], 422);
         }
 
@@ -71,14 +82,21 @@ class LotteryDeadlineAdminDecisionController extends Controller
             return response()->json(['ok' => false, 'message' => 'Ya existe una decisión registrada.'], 422);
         }
 
+        $useEconomicFlow = $isEconomic && ($contextType === 'economic_payment' || ! $isDevolution);
+
         try {
-            $closureResult = DB::transaction(function () use ($entityId, $lotteryId, $decision, $user, $closureService) {
+            $closureResult = DB::transaction(function () use ($entityId, $lotteryId, $decision, $user, $closureService, $useEconomicFlow) {
                 LotteryDeadlineAdminDecision::create([
                     'entity_id' => $entityId,
                     'lottery_id' => $lotteryId,
                     'decision' => $decision,
                     'user_id' => $user->id,
+                    'notes' => $useEconomicFlow ? 'Decisión en fecha límite de pago económico (2 días antes del sorteo)' : null,
                 ]);
+
+                if ($useEconomicFlow) {
+                    return $closureService->applyEconomicPaymentDecision($entityId, $lotteryId, $decision);
+                }
 
                 return $closureService->applyAdminDecision($entityId, $lotteryId, $decision, true);
             });

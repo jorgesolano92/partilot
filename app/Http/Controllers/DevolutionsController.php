@@ -96,6 +96,7 @@ class DevolutionsController extends Controller
         $fields = [
             'registered_payments' => $registeredPayments,
             'total_to_pay' => max(0, round($remainingValue - $registeredPayments, 2)),
+            'refund_to_seller' => max(0, round($registeredPayments - $remainingValue, 2)),
         ];
 
         if ($overwriteLiquidation) {
@@ -133,14 +134,32 @@ class DevolutionsController extends Controller
         }
         $digitalesAutoDevolver = $digitalesAutoQuery->count();
 
-        $disponiblesFisicas = (clone $baseQuery)
+        $disponiblesFisicasQuery = (clone $baseQuery)
             ->whereIn('status', ['disponible', 'asignada'])
-            ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
-            ->count();
+            ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')");
+        if ($manualIds !== []) {
+            $disponiblesFisicasQuery->whereNotIn('id', $manualIds);
+        }
+        $disponiblesFisicasRestantes = (clone $disponiblesFisicasQuery)->count();
+        $availableParticipationsList = (clone $disponiblesFisicasQuery)
+            ->with('set:id,set_name,set_number')
+            ->orderBy('participation_number')
+            ->limit(250)
+            ->get()
+            ->map(fn ($p) => [
+                'id' => (int) $p->id,
+                'code' => $p->display_participation_code ?: (string) $p->participation_number,
+                'set_name' => $p->set?->set_name ?: ('Set '.($p->set?->set_number ?? '')),
+                'status_text' => $p->status_text,
+                'status_badge' => $p->status_badge,
+            ])
+            ->values()
+            ->all();
 
         return [
             'returned_participations' => $alreadyReturnedInDb + $returnedFisicasManual + $digitalesAutoDevolver,
-            'available_participations' => max(0, $disponiblesFisicas - $returnedFisicasManual),
+            'available_participations' => $disponiblesFisicasRestantes,
+            'available_participations_list' => $availableParticipationsList,
             'returned_digitales_auto' => $digitalesAutoDevolver,
             'returned_fisicas_manual' => $returnedFisicasManual,
         ];
@@ -1055,7 +1074,17 @@ class DevolutionsController extends Controller
                 'liquidacion.special_prize' => 'nullable|array',
                 'liquidacion.special_prize.assignments' => 'nullable|array',
                 'prize_payment_mode' => 'nullable|in:presencial,online',
-                'online_payer' => 'nullable|in:partilot,entity',
+                'online_payer' => 'nullable|in:partilot',
+                'presencial_contact' => 'nullable|array',
+                'presencial_contact.start_date' => 'nullable|date',
+                'presencial_contact.schedule' => 'nullable|string|max:1000',
+                'presencial_contact.address' => 'nullable|string|max:255',
+                'presencial_contact.city' => 'nullable|string|max:120',
+                'presencial_contact.province' => 'nullable|string|max:120',
+                'presencial_contact.maps_url' => 'nullable|string|max:500',
+                'presencial_contact.phone' => 'nullable|string|max:60',
+                'presencial_contact.email' => 'nullable|email|max:150',
+                'presencial_contact.notes' => 'nullable|string|max:1000',
                 'confirmacion_liquidacion_definitiva' => 'nullable|string|max:255',
             ]);
 
@@ -1454,40 +1483,38 @@ class DevolutionsController extends Controller
                     ->count();
             }
 
-            // AUD-041: no se reembolsa dinero al vendedor, así que no puede devolver más de lo que dejaría cubierto lo ya pagado.
-            if ($tipoDevolucion === 'vendedor' && ! empty($data['seller_id']) && ! empty($participationsToReturn)) {
-                $settlementService = app(SellerSettlementRegistrationService::class);
-                $alreadyPaidBySeller = round($settlementService->previousPaid((int) $data['seller_id'], (int) $data['lottery_id']), 2);
-                $remainingValue = (float) $totalLiquidation;
-                if ($alreadyPaidBySeller > $remainingValue + 0.009) {
-                    DB::rollBack();
-
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'El vendedor ya ha pagado '.number_format($alreadyPaidBySeller, 2, ',', '.').' € y tras esta devolución solo le quedarían '
-                            .number_format($remainingValue, 2, ',', '.').' € en participaciones. No se reembolsa dinero: devuelve menos participaciones.',
-                    ], 422);
-                }
+            $refundToSeller = 0.0;
+            if ($tipoDevolucion === 'vendedor' && ! empty($data['seller_id'])) {
+                $alreadyPaidBySeller = round(
+                    app(SellerSettlementRegistrationService::class)->previousPaid((int) $data['seller_id'], (int) $data['lottery_id']),
+                    2
+                );
+                $refundToSeller = max(0.0, round($alreadyPaidBySeller - (float) $totalLiquidation, 2));
             }
 
             if ($soloDevolucion) {
                 $totalLiquidation = 0;
+                $refundToSeller = 0.0;
             }
 
-            // AUD-056: los pagos deben cuadrar con lo pendiente; 0 € (todo devuelto o ya liquidado) se admite sin pago.
+            // AUD-056: los pagos deben cuadrar con lo pendiente (o con el reembolso por fianza si ya pagó de más).
             if (! $soloDevolucion) {
                 $pagosSum = round((float) collect($data['liquidacion']['pagos'] ?? [])->sum(fn ($p) => max(0, (float) ($p['amount'] ?? 0))), 2);
                 $expectedPay = round((float) $totalLiquidation, 2);
                 if ($tipoDevolucion === 'vendedor' && ! empty($data['seller_id'])) {
                     $alreadyPaid = app(SellerSettlementRegistrationService::class)->previousPaid((int) $data['seller_id'], (int) $data['lottery_id']);
-                    $expectedPay = max(0, round($expectedPay - $alreadyPaid, 2));
+                    $expectedPay = $refundToSeller > 0.009
+                        ? $refundToSeller
+                        : max(0, round($expectedPay - $alreadyPaid, 2));
                 }
                 if ($expectedPay > 0.009 && abs($pagosSum - $expectedPay) > 0.009) {
                     DB::rollBack();
 
+                    $label = $refundToSeller > 0.009 ? 'el reembolso a devolver al vendedor' : 'lo pendiente';
+
                     return response()->json([
                         'success' => false,
-                        'message' => 'La suma de los pagos ('.number_format($pagosSum, 2, ',', '.').' €) debe coincidir con lo pendiente ('.number_format($expectedPay, 2, ',', '.').' €).',
+                        'message' => 'La suma de los importes ('.number_format($pagosSum, 2, ',', '.').' €) debe coincidir con '.$label.' ('.number_format($expectedPay, 2, ',', '.').' €).',
                     ], 422);
                 }
                 if ($expectedPay <= 0.009 && $pagosSum > 0.009) {
@@ -1570,7 +1597,9 @@ class DevolutionsController extends Controller
             }
 
             $devolutionNotes = 'Devolución procesada automáticamente';
-            if ($tipoDevolucion === 'vendedor' && $sinMovimientos && $totalLiquidation > 0.009) {
+            if ($tipoDevolucion === 'vendedor' && $refundToSeller > 0.009) {
+                $devolutionNotes = 'Devolución de vendedor con reembolso de fianza/adelanto: '.number_format($refundToSeller, 2, ',', '.').' €.';
+            } elseif ($tipoDevolucion === 'vendedor' && $sinMovimientos && $totalLiquidation > 0.009) {
                 $alreadyPaidNote = ! empty($data['seller_id'])
                     ? round(app(SellerSettlementRegistrationService::class)->previousPaid((int) $data['seller_id'], (int) $data['lottery_id']), 2)
                     : 0.0;
@@ -1744,21 +1773,34 @@ class DevolutionsController extends Controller
             // Crear registros de pago múltiples si se proporcionaron
             if (isset($data['liquidacion']['pagos']) && !empty($data['liquidacion']['pagos'])) {
                 foreach ($data['liquidacion']['pagos'] as $pago) {
+                    $signedAmount = ($tipoDevolucion === 'vendedor' && $refundToSeller > 0.009)
+                        ? -abs((float) $pago['amount'])
+                        : (float) $pago['amount'];
+                    $paymentNote = ($tipoDevolucion === 'vendedor' && $refundToSeller > 0.009)
+                        ? 'Reembolso al vendedor - ' . ucfirst($pago['payment_method'])
+                        : 'Pago de liquidación - ' . ucfirst($pago['payment_method']);
+
                     DevolutionPayment::create([
                         'devolution_id' => $devolution->id,
-                        'amount' => $pago['amount'],
+                        'amount' => $signedAmount,
                         'payment_method' => $pago['payment_method'],
                         'from_number' => null,
-                        'notes' => 'Pago de liquidación - ' . ucfirst($pago['payment_method']),
+                        'notes' => $paymentNote,
                         'payment_date' => $now
                     ]);
                 }
             }
 
-            // La deuda del vendedor solo descuenta los apuntes de seller_settlements: los pagos de su devolución también cuentan.
+            // La deuda del vendedor solo descuenta los apuntes de seller_settlements: los pagos (o reembolsos de fianza) de su devolución también cuentan.
             $sellerSettlementFromDevolution = null;
             $devolutionPaid = round((float) collect($data['liquidacion']['pagos'] ?? [])->sum(fn ($p) => max(0, (float) ($p['amount'] ?? 0))), 2);
             if ($tipoDevolucion === 'vendedor' && $sellerIdForSell && $devolutionPaid > 0) {
+                $isRefund = $refundToSeller > 0.009;
+                $signedSettlementPaid = $isRefund ? -$devolutionPaid : $devolutionPaid;
+                $settlementNote = $isRefund
+                    ? 'Reembolso por devolución #'.$devolution->id
+                    : 'Pago en devolución #'.$devolution->id;
+
                 $settlementService = app(SellerSettlementRegistrationService::class);
                 $sellerParticipations = $settlementService->eligibleParticipations((int) $sellerIdForSell, (int) $data['lottery_id']);
                 $sellerTotal = (float) $sellerParticipations->sum(fn ($p) => SellerSettlementRegistrationService::participationPrice($p));
@@ -1768,23 +1810,24 @@ class DevolutionsController extends Controller
                     'lottery_id' => $data['lottery_id'],
                     'user_id' => $userId,
                     'total_amount' => $sellerTotal,
-                    'paid_amount' => $devolutionPaid,
-                    'pending_amount' => round($sellerTotal - $previousPaid - $devolutionPaid, 2),
+                    'paid_amount' => $signedSettlementPaid,
+                    'pending_amount' => round($sellerTotal - $previousPaid - $signedSettlementPaid, 2),
                     'total_participations' => $sellerParticipations->count(),
                     'calculated_participations' => 0,
                     'settlement_date' => $now->format('Y-m-d'),
                     'settlement_time' => $now->format('H:i:s'),
-                    'notes' => 'Pago en devolución #'.$devolution->id,
+                    'notes' => $settlementNote,
                 ]);
                 foreach ($data['liquidacion']['pagos'] as $pago) {
                     if ((float) ($pago['amount'] ?? 0) <= 0) {
                         continue;
                     }
+                    $signedRowAmount = $isRefund ? -abs((float) $pago['amount']) : (float) $pago['amount'];
                     SellerSettlementPayment::create([
                         'seller_settlement_id' => $sellerSettlementFromDevolution->id,
-                        'amount' => $pago['amount'],
+                        'amount' => $signedRowAmount,
                         'payment_method' => $pago['payment_method'],
-                        'notes' => 'Pago en devolución #'.$devolution->id,
+                        'notes' => $settlementNote,
                         'payment_date' => $now,
                     ]);
                 }
@@ -1792,7 +1835,7 @@ class DevolutionsController extends Controller
 
             if ($requiresPrizePaymentMode && ! empty($data['prize_payment_mode'])) {
                 $onlinePayer = ($data['prize_payment_mode'] ?? '') === 'online'
-                    ? ($data['online_payer'] ?? EntityLotteryPrizeSetting::PAYER_PARTILOT)
+                    ? EntityLotteryPrizeSetting::PAYER_PARTILOT
                     : null;
 
                 app(EntityLotteryPrizePaymentService::class)->lockModeFromDevolution(
@@ -1800,7 +1843,8 @@ class DevolutionsController extends Controller
                     (int) $data['lottery_id'],
                     (string) $data['prize_payment_mode'],
                     (int) $userId,
-                    $onlinePayer
+                    $onlinePayer,
+                    is_array($data['presencial_contact'] ?? null) ? $data['presencial_contact'] : null
                 );
 
                 $entity = Entity::find($data['entity_id']);
@@ -2974,7 +3018,38 @@ class DevolutionsController extends Controller
         $query->where('participations.status', '!=', 'anulada');
 
         // Filtrar por rango
+        $skippedCodes = [];
+        $soldCodes = [];
+        $warningMessage = null;
         if (isset($data['desde']) && isset($data['hasta'])) {
+            $nonReturnableQuery = Participation::forUser(auth()->user())
+                ->join('sets', 'participations.set_id', '=', 'sets.id')
+                ->join('reserves', 'sets.reserve_id', '=', 'reserves.id')
+                ->where('participations.entity_id', $data['entity_id'])
+                ->where('reserves.lottery_id', $data['lottery_id'])
+                ->whereBetween('participations.participation_number', [$data['desde'], $data['hasta']])
+                ->whereNotIn('participations.status', Participation::returnableDevolutionStatuses())
+                ->whereRaw("(participations.participation_code IS NULL OR participations.participation_code NOT LIKE '1D/%')")
+                ->select('participations.participation_number', 'participations.participation_code', 'participations.status');
+
+            if (! empty($data['set_id'])) {
+                $nonReturnableQuery->where('participations.set_id', $data['set_id']);
+            } elseif (! empty($data['reserve_id'])) {
+                $nonReturnableQuery->where('sets.reserve_id', $data['reserve_id']);
+            }
+            if (! empty($data['seller_id'])) {
+                $nonReturnableQuery->where('participations.seller_id', $data['seller_id']);
+            }
+
+            $nonReturnable = $nonReturnableQuery->orderBy('participations.participation_number')->get();
+            foreach ($nonReturnable as $nr) {
+                $code = $nr->participation_code ?: (string) $nr->participation_number;
+                $skippedCodes[] = $code;
+                if (in_array($nr->status, ['vendida', 'pagada', 'reserva_venta_digital'], true)) {
+                    $soldCodes[] = $code;
+                }
+            }
+
             $query->whereBetween('participations.participation_number', [$data['desde'], $data['hasta']]);
         }
 
@@ -2985,9 +3060,18 @@ class DevolutionsController extends Controller
 
         $participations = $query->get();
 
+        if (isset($data['desde']) && isset($data['hasta']) && $skippedCodes !== []) {
+            $soldList = $soldCodes !== [] ? $soldCodes : $skippedCodes;
+            $reason = $soldCodes !== [] ? 'figuran como vendidas' : 'ya no están disponibles para devolución';
+            $warningMessage = 'Aviso: las participaciones '.implode(', ', $soldList)." no se devolverán porque {$reason}. Se añadirán las {$participations->count()} restantes.";
+        }
+
         return response()->json([
             'success' => true,
-            'participations' => $participations
+            'participations' => $participations,
+            'skipped_codes' => $skippedCodes,
+            'sold_codes' => $soldCodes,
+            'warning_message' => $warningMessage,
         ]);
     }
 
@@ -3248,6 +3332,7 @@ class DevolutionsController extends Controller
                     'returned_digitales_auto' => $summaryCounts['returned_digitales_auto'],
                     'returned_fisicas_manual' => $summaryCounts['returned_fisicas_manual'],
                     'available_participations' => $summaryCounts['available_participations'],
+                    'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
                     'total_liquidation' => $totalLiquidationReserve,
                     'sets_info' => [],
                 ], $this->sellerLiquidationPaymentFields(
@@ -3316,6 +3401,7 @@ class DevolutionsController extends Controller
                     'returned_digitales_auto' => $summaryCounts['returned_digitales_auto'],
                     'returned_fisicas_manual' => $summaryCounts['returned_fisicas_manual'],
                     'available_participations' => $summaryCounts['available_participations'],
+                    'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
                     'total_liquidation' => $totalLiquidation,
                     'sets_info' => [[
                         'set_id' => $setId,
@@ -3324,6 +3410,7 @@ class DevolutionsController extends Controller
                         'sold_participations' => $ventasRegistradas,
                         'returned_participations' => $summaryCounts['returned_participations'],
                         'available_participations' => $summaryCounts['available_participations'],
+                    'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
                         'price_per_participation' => $pricePerParticipation,
                         'liquidation' => $totalLiquidation
                     ]]
@@ -3452,6 +3539,7 @@ class DevolutionsController extends Controller
                             'returned_digitales_auto' => $summaryCounts['returned_digitales_auto'],
                             'returned_fisicas_manual' => $summaryCounts['returned_fisicas_manual'],
                             'available_participations' => $summaryCounts['available_participations'],
+                    'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
                             'total_liquidation' => $totalLiquidation,
                             'sets_info' => [],
                         ], $this->sellerLiquidationPaymentFields(

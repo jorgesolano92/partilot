@@ -234,6 +234,10 @@ class SepaPaymentOrderController extends Controller
             $sepaPaymentOrder->refresh();
             $sepaPaymentOrder->load('beneficiaries');
             $filePath = $this->xmlGenerator->generateAndSave($sepaPaymentOrder);
+            $sepaPaymentOrder->update([
+                'exported_at' => now(),
+                'modified_after_export_at' => null,
+            ]);
 
             return response()->download($filePath, $sepaPaymentOrder->xml_filename, [
                 'Content-Type' => 'application/xml',
@@ -262,6 +266,10 @@ class SepaPaymentOrderController extends Controller
             }
 
             $filePath = $this->xmlGenerator->generateAndSave($sepaPaymentOrder);
+            $sepaPaymentOrder->update([
+                'exported_at' => now(),
+                'modified_after_export_at' => null,
+            ]);
 
             return response()->download($filePath, $sepaPaymentOrder->xml_filename, [
                 'Content-Type' => 'application/xml',
@@ -398,6 +406,13 @@ class SepaPaymentOrderController extends Controller
 
     private function updateParticipationsForPaidBeneficiary(SepaPaymentBeneficiary $beneficiary): void
     {
+        if (($beneficiary->beneficiary_type ?? 'user') === 'administration_codes' && is_array($beneficiary->donation_ids) && $beneficiary->donation_ids !== []) {
+            \App\Models\ParticipationDonation::whereIn('id', $beneficiary->donation_ids)
+                ->update(['code_sepa_paid_at' => now()]);
+
+            return;
+        }
+
         $collectionId = $beneficiary->participation_collection_id;
         if (!$collectionId) {
             return;
@@ -426,16 +441,81 @@ class SepaPaymentOrderController extends Controller
         if (!empty($updates)) {
             Participation::whereIn('id', $ids)->update($updates);
         }
+
+        $collection = ParticipationCollection::with('user')->find($collectionId);
+        if ($collection) {
+            $this->notifyCollectionStatus($collection, 'paid');
+        }
     }
 
     private function revertParticipationsForBeneficiary(SepaPaymentBeneficiary $beneficiary): void
     {
+        if (($beneficiary->beneficiary_type ?? 'user') === 'administration_codes' && is_array($beneficiary->donation_ids) && $beneficiary->donation_ids !== []) {
+            \App\Models\ParticipationDonation::whereIn('id', $beneficiary->donation_ids)
+                ->update(['sepa_payment_order_id' => null, 'code_sepa_paid_at' => null]);
+
+            return;
+        }
+
         $collection = $beneficiary->participationCollection;
         if (!$collection) {
             return;
         }
 
         $collection->revertAsCobrable();
+        $collection->loadMissing('user');
+        $this->notifyCollectionStatus($collection, 'reverted');
+    }
+
+    private function notifyCollectionStatus(ParticipationCollection $collection, string $statusType): void
+    {
+        $user = $collection->user;
+        $amount = (float) $collection->importe_total;
+        $amountFormatted = number_format($amount, 2, ',', '.').' €';
+        $ibanClean = preg_replace('/\s+/', '', (string) ($collection->iban ?? ''));
+        $ibanLast4 = $ibanClean !== '' ? substr($ibanClean, -4) : '****';
+
+        if ($user && $user->id) {
+            try {
+                $title = $statusType === 'reverted'
+                    ? 'Incidencia en tu transferencia de premio'
+                    : 'Transferencia de premio pagada';
+                $message = $statusType === 'reverted'
+                    ? "Hubo una incidencia bancaria con tu transferencia de {$amountFormatted}. Tus participaciones vuelven a estar disponibles en tu cartera para revisar el IBAN y solicitar el cobro."
+                    : "Tu transferencia de premio de {$amountFormatted} (IBAN ****{$ibanLast4}) ya ha sido pagada.";
+
+                app(\App\Services\AppInboxNotificationService::class)->notifyUser(
+                    recipientUserId: (int) $user->id,
+                    entityId: null,
+                    administrationId: null,
+                    senderId: (int) (auth()->id() ?? $user->id),
+                    kind: $statusType === 'reverted' ? 'cobro_transferencia_revertida' : 'cobro_transferencia_pagada',
+                    title: $title,
+                    message: $message,
+                    meta: [
+                        'collection_id' => (int) $collection->id,
+                        'amount' => $amount,
+                        'status_type' => $statusType,
+                    ],
+                    sendPush: true,
+                );
+            } catch (\Throwable $e) {
+                \Log::warning("Push estado SEPA ({$statusType}) collection #{$collection->id}: ".$e->getMessage());
+            }
+
+            $email = trim((string) ($user->email ?? ''));
+            if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                try {
+                    \Illuminate\Support\Facades\Mail::to($email)->send(new \App\Mail\TransferCollectionStatusMail([
+                        'user_name' => trim((string) ($collection->nombre ?: $user->name)),
+                        'amount' => $amount,
+                        'iban_last4' => $ibanLast4,
+                    ], $statusType));
+                } catch (\Throwable $e) {
+                    \Log::warning("Email estado SEPA ({$statusType}) collection #{$collection->id}: ".$e->getMessage());
+                }
+            }
+        }
     }
 
     private function beneficiaryParticipationsArePaid(SepaPaymentBeneficiary $beneficiary): bool
@@ -505,6 +585,10 @@ class SepaPaymentOrderController extends Controller
             if (Schema::hasColumn('participation_collections', 'sepa_payment_order_id')) {
                 ParticipationCollection::where('sepa_payment_order_id', $sepaPaymentOrder->id)
                     ->update(['sepa_payment_order_id' => null]);
+            }
+            if (Schema::hasColumn('participation_donations', 'sepa_payment_order_id')) {
+                \App\Models\ParticipationDonation::where('sepa_payment_order_id', $sepaPaymentOrder->id)
+                    ->update(['sepa_payment_order_id' => null, 'code_sepa_paid_at' => null]);
             }
 
             // Eliminar archivo XML si existe

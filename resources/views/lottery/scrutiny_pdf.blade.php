@@ -61,7 +61,12 @@
     </table>
 
     <div class="summary">
-        <span><strong>Premio total escrutinio:</strong> {{ number_format($totals['premio_total'], 2, ',', '.') }} €</span>
+        <span><strong>Premio total bruto:</strong> {{ number_format($totals['premio_total'], 2, ',', '.') }} €</span>
+        @if(($totals['retencion_total'] ?? 0) > 0)
+            <span><strong>Retención Hacienda (20%):</strong> -{{ number_format($totals['retencion_total'], 2, ',', '.') }} €</span>
+            <span><strong>Premio neto:</strong> {{ number_format($totals['premio_neto_total'], 2, ',', '.') }} €</span>
+        @endif
+        <span><strong>Pagadas:</strong> {{ (int) ($totals['pagadas_total'] ?? 0) }}</span>
         <span><strong>Líneas premiadas:</strong> {{ $totals['lineas'] }}</span>
         <span><strong>Entidades:</strong> {{ $totals['entidades'] }}</span>
     </div>
@@ -96,14 +101,14 @@
         <table class="data">
             <thead>
                 <tr>
-                    <th style="width:18%;">Entidad / Set</th>
-                    <th style="width:9%;">Número</th>
-                    <th style="width:8%;">Tipo</th>
-                    <th class="num" style="width:8%;">Décimos</th>
-                    <th class="num" style="width:12%;">Premio / décimo</th>
-                    <th class="num" style="width:10%;">Participaciones</th>
-                    <th class="num" style="width:12%;">Premio total</th>
-                    <th class="num" style="width:13%;">Premio / participación</th>
+                    <th style="width:16%;">Entidad / Set</th>
+                    <th style="width:8%;">Número</th>
+                    <th style="width:7%;">Tipo</th>
+                    <th class="num" style="width:7%;">Décimos</th>
+                    <th class="num" style="width:11%;">Premio / décimo</th>
+                    <th class="num" style="width:14%;">Part. (Pag. / Pend.)</th>
+                    <th class="num" style="width:19%;">Premio total (Bruto / Neto)</th>
+                    <th class="num" style="width:18%;">Premio / part. (Bruto / Neto)</th>
                 </tr>
             </thead>
             <tbody>
@@ -118,9 +123,15 @@
                         <td class="num">
                             E {{ $entityBlock['stats']['emitidas'] }}
                             · V {{ $entityBlock['stats']['vendidas'] }}
+                            · P {{ $entityBlock['stats']['pagadas'] ?? 0 }}
                             · D {{ $entityBlock['stats']['devueltas'] }}
                         </td>
-                        <td class="num">{{ number_format($entityBlock['premio_total'], 2, ',', '.') }} €</td>
+                        <td class="num">
+                            {{ number_format($entityBlock['premio_total'], 2, ',', '.') }} €
+                            @if(($entityBlock['retencion_total'] ?? 0) > 0)
+                                <br><span class="muted">Neto: {{ number_format($entityBlock['premio_neto_total'], 2, ',', '.') }} €</span>
+                            @endif
+                        </td>
                         <td class="center">—</td>
                     </tr>
 
@@ -137,9 +148,22 @@
                             </td>
                             <td class="num">{{ $line['decimos_label'] }}</td>
                             <td class="num">{{ number_format($line['premio_por_decimo'], 2, ',', '.') }} €</td>
-                            <td class="num">{{ $line['participaciones'] }}</td>
-                            <td class="num">{{ number_format($line['premio_total'], 2, ',', '.') }} €</td>
-                            <td class="num">{{ number_format($line['premio_por_participacion'], 2, ',', '.') }} €</td>
+                            <td class="num">
+                                {{ $line['participaciones'] }}
+                                ({{ $line['pagadas'] ?? 0 }} / {{ $line['pendientes_pago'] ?? $line['participaciones'] }})
+                            </td>
+                            <td class="num">
+                                {{ number_format($line['premio_total'], 2, ',', '.') }} €
+                                @if(($line['retencion_hacienda'] ?? 0) > 0)
+                                    <br><span class="muted">IRPF -{{ number_format($line['retencion_hacienda'], 2, ',', '.') }} € · Neto {{ number_format($line['premio_neto'], 2, ',', '.') }} €</span>
+                                @endif
+                            </td>
+                            <td class="num">
+                                {{ number_format($line['premio_por_participacion'], 2, ',', '.') }} €
+                                @if(($line['retencion_por_participacion'] ?? 0) > 0)
+                                    <br><span class="muted">Neto {{ number_format($line['neto_por_participacion'], 2, ',', '.') }} €</span>
+                                @endif
+                            </td>
                         </tr>
                     @empty
                         <tr class="detail-row">

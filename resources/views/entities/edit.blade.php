@@ -295,6 +295,20 @@
 				                    			</div>
 	                    					</div>
 
+	                    					@if(auth()->user()?->isSuperAdmin())
+	                    					<div class="col-4">
+	                    						<div class="form-group mt-2 mb-3">
+	                    							<label class="label-control">IBAN cuenta de ingreso (solo SuperAdmin)</label>
+					                    			<div class="input-group input-group-merge group-form">
+					                                    <div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+					                                        <i class="ri-bank-line"></i>
+					                                    </div>
+					                                    <input class="form-control" name="billing_iban" value="{{ old('billing_iban', $entity->billing_iban) }}" type="text" placeholder="ES00 0000 0000 0000 0000 0000" style="border-radius: 0 30px 30px 0;">
+					                                </div>
+				                    			</div>
+	                    					</div>
+	                    					@endif
+
 								@php
 									$entityHasPanel = \App\Models\User::where('panel_account_type', 'entity')->where('panel_account_id', $entity->id)->exists();
 								@endphp

@@ -109,18 +109,36 @@
     };
 
     /**
+     * Normaliza texto (minúsculas y sin tildes) para filtrado en TomSelect.
+     */
+    function normalizeForSearch(str) {
+        return String(str || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+    }
+
+    /**
      * Opciones TomSelect con filtro «empieza por» (MEJ-002).
      */
     window.partilotTomSelectStartsWithOptions = function (extra) {
         var opts = {
             create: false,
             allowEmptyOption: true,
+            maxOptions: null,
+            openOnFocus: true,
+            selectOnTab: true,
             score: function (search) {
-                var q = String(search || '').toLowerCase();
+                var q = normalizeForSearch(search).trim();
                 return function (item) {
-                    var text = String((item && (item.text || item.value)) || '').toLowerCase();
+                    var text = normalizeForSearch(item && (item.text || item.value));
                     if (!q) return 1;
-                    return text.indexOf(q) === 0 ? 1 : 0;
+                    if (text.indexOf(q) === 0) return 2;
+                    var words = text.split(/[\s,/()-]+/);
+                    for (var i = 0; i < words.length; i++) {
+                        if (words[i] && words[i].indexOf(q) === 0) return 1;
+                    }
+                    return 0;
                 };
             }
         };

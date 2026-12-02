@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\LotteryType;
+use App\Support\LotteryPanelAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -13,6 +14,8 @@ class LotteryTypeController extends Controller
      */
     public function index()
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         $lotteryTypes = LotteryType::orderBy('created_at', 'desc')->paginate(10);
         return view('lottery_types.index', compact('lotteryTypes'));
     }
@@ -22,6 +25,8 @@ class LotteryTypeController extends Controller
      */
     public function create()
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         $lotteryCategories = config('lotteryCategories');
         
         $prizeCategories = collect($lotteryCategories)->map(function($category) {
@@ -34,43 +39,42 @@ class LotteryTypeController extends Controller
         return view('lottery_types.add', compact('prizeCategories'));
     }
 
+    private function validateLotteryTypePayload(Request $request): array
+    {
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:255',
+            'identificador' => 'required|string|max:2',
+            'ticket_price' => 'required|numeric|gt:0',
+            'series' => 'required|integer|min:1',
+            'billetes_serie' => 'required|integer|min:1',
+            'prize_categories' => 'required|string',
+        ], [
+            'ticket_price.gt' => 'El precio del décimo debe ser mayor que 0 €.',
+        ]);
+
+        $validator->after(function ($validator) use ($request) {
+            $decoded = json_decode((string) $request->input('prize_categories'), true);
+            if (json_last_error() !== JSON_ERROR_NONE || ! is_array($decoded) || count($decoded) === 0) {
+                $validator->errors()->add('prize_categories', 'Debe seleccionar al menos una categoría de premio válida.');
+            }
+        });
+
+        $validated = $validator->validate();
+        $validated['prize_categories'] = json_decode((string) $validated['prize_categories'], true);
+
+        return $validated;
+    }
+
     /**
      * Guardar nuevo tipo de lotería
      */
     public function store(Request $request)
     {
-        // return $request->all();
-        $validator = Validator::make($request->all(), [
-            'name' => 'required|string|max:255',
-            'identificador' => 'required|string|max:2',
-            'ticket_price' => 'required|numeric|min:0',
-            'series' => 'required|integer|min:1',
-            'billetes_serie' => 'required|integer|min:1',
-            'prize_categories' => 'required|string',
-        ]);
+        LotteryPanelAccess::ensureCanManageLotteries();
 
-        if ($validator->fails()) {
-            return redirect()->back()
-                ->withErrors($validator)
-                ->withInput();
-        }
+        $lotteryTypeData = $this->validateLotteryTypePayload($request);
+        $lotteryTypeData['is_active'] = true;
 
-        $data = $request->all();
-        $data['is_active'] = true;
-        // Convertir prize_categories de JSON string a array
-        if (isset($data['prize_categories'])) {
-            $data['prize_categories'] = json_decode($data['prize_categories'], true);
-        }
-        // Solo guardar los campos necesarios
-        $lotteryTypeData = [
-            'name' => $data['name'],
-            'identificador' => $data['identificador'],
-            'ticket_price' => $data['ticket_price'],
-            'series' => $data['series'],
-            'billetes_serie' => $data['billetes_serie'],
-            'prize_categories' => $data['prize_categories'],
-            'is_active' => $data['is_active'],
-        ];
         LotteryType::create($lotteryTypeData);
 
         return redirect()->route('lottery-types.index')
@@ -82,6 +86,8 @@ class LotteryTypeController extends Controller
      */
     public function show(LotteryType $lotteryType)
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         return view('lottery_types.show', compact('lotteryType'));
     }
 
@@ -90,6 +96,8 @@ class LotteryTypeController extends Controller
      */
     public function edit(LotteryType $lotteryType)
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         $lotteryCategories = config('lotteryCategories');
         
         $prizeCategories = collect($lotteryCategories)->map(function($category) {
@@ -107,35 +115,22 @@ class LotteryTypeController extends Controller
      */
     public function update(Request $request, LotteryType $lotteryType)
     {
-        $validator = Validator::make($request->all(), [
-            'name' => 'required|string|max:255',
-            'identificador' => 'required|string|max:2',
-            'ticket_price' => 'required|numeric|min:0',
-            'series' => 'required|integer|min:1',
-            'billetes_serie' => 'required|integer|min:1',
-            'prize_categories' => 'required|string',
-        ]);
+        LotteryPanelAccess::ensureCanManageLotteries();
 
-        if ($validator->fails()) {
-            return redirect()->back()
-                ->withErrors($validator)
-                ->withInput();
+        $lotteryTypeData = $this->validateLotteryTypePayload($request);
+
+        if ($lotteryType->lotteries()->whereHas('reserves')->exists()) {
+            $changedCore = (int) $lotteryTypeData['series'] !== (int) $lotteryType->series
+                || (int) $lotteryTypeData['billetes_serie'] !== (int) $lotteryType->billetes_serie
+                || round((float) $lotteryTypeData['ticket_price'], 2) !== round((float) $lotteryType->ticket_price, 2);
+
+            if ($changedCore) {
+                return redirect()->back()
+                    ->withErrors(['series' => 'No se pueden modificar las series, billetes por serie ni el precio del décimo porque ya existen sorteos con reservas asociadas a este tipo.'])
+                    ->withInput();
+            }
         }
 
-        $data = $request->all();
-        // Convertir prize_categories de JSON string a array
-        if (isset($data['prize_categories'])) {
-            $data['prize_categories'] = json_decode($data['prize_categories'], true);
-        }
-        // Solo actualizar los campos necesarios
-        $lotteryTypeData = [
-            'name' => $data['name'],
-            'identificador' => $data['identificador'],
-            'ticket_price' => $data['ticket_price'],
-            'series' => $data['series'],
-            'billetes_serie' => $data['billetes_serie'],
-            'prize_categories' => $data['prize_categories'],
-        ];
         $lotteryType->update($lotteryTypeData);
 
         return redirect()->route('lottery-types.index')
@@ -147,6 +142,8 @@ class LotteryTypeController extends Controller
      */
     public function destroy(LotteryType $lotteryType)
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         // Verificar si hay loterías asociadas
         if ($lotteryType->lotteries()->count() > 0) {
             return redirect()->back()
@@ -164,6 +161,8 @@ class LotteryTypeController extends Controller
      */
     public function getAvailablePrizeCategories()
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         $lotteryCategories = config('lotteryCategories');
         
         $categories = collect($lotteryCategories)->map(function($category) {
@@ -248,6 +247,8 @@ class LotteryTypeController extends Controller
      */
     public function changeStatus(Request $request, LotteryType $lotteryType)
     {
+        LotteryPanelAccess::ensureCanManageLotteries();
+
         $request->validate([
             'is_active' => 'required|boolean'
         ]);

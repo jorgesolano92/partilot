@@ -104,7 +104,7 @@
 	                    			<h4 class="mb-0 mt-1">
 	                    				Datos legales de la administración
 	                    			</h4>
-	                    			<small><i>Todos los campos son obligatorios</i></small>
+	                    			<small><i>Los campos son obligatorios salvo Página web, Logotipo, Nº Administración (opcional para puntos de venta mixtos) y Datos Pago</i></small>
 
 	                    			<div class="form-group mt-2 mb-3">
 
@@ -167,7 +167,12 @@
 	                    					</div>
                     					<div class="col-2">
 	                    						<div class="form-group mt-2 mb-3">
-	                    							<label class="label-control">Nº Administración</label>
+	                    							<div class="d-flex align-items-center">
+	                    								<label class="label-control">Nº Administración</label>
+	                    								<button type="button" class="pl-info-btn" data-bs-toggle="popover" data-bs-trigger="click" data-bs-placement="top" data-bs-title="Nº Administración" data-bs-content="Introduce el número identificativo oficial de nueve dígitos (ejemplo: 260000001). Solo números; se conservan los ceros a la izquierda." aria-label="Información sobre Nº Administración">
+	                    									<img src="{{ asset('assets/icons/info.svg') }}" alt="Info" width="16" height="16">
+	                    								</button>
+	                    							</div>
 
 					                    			<div class="input-group input-group-merge group-form">
 
@@ -177,7 +182,6 @@
 
 					                                    <input class="form-control" type="text" name="admin_number" value="{{ old('admin_number') }}" placeholder="260000001" maxlength="9" pattern="[0-9]{9}" inputmode="numeric" title="Exactamente 9 dígitos numéricos" style="border-radius: 0 30px 30px 0;">
 					                                </div>
-					                                <small class="form-text text-muted d-block mt-1">Introduce el número identificativo oficial de nueve dígitos (ejemplo: 260000001). Solo números; se conservan los ceros a la izquierda.</small>
 					                                @error('admin_number')<div class="text-danger small mt-1">{{ $message }}</div>@enderror
 				                    			</div>
 	                    					</div>
@@ -258,7 +262,12 @@
 					                                        <img src="{{url('assets/form-groups/admin/7.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" type="number" required name="postal_code" placeholder="C.P." value="{{ old('postal_code') }}" style="border-radius: 0 30px 30px 0;">
+					                                    <select class="form-control" required name="postal_code" id="postal-code-select" style="border-radius: 0 30px 30px 0;">
+                                                            <option value="">Seleccionar o escribir C.P.</option>
+                                                            @if(old('postal_code'))
+                                                                <option value="{{ old('postal_code') }}" selected>{{ old('postal_code') }}</option>
+                                                            @endif
+                                                        </select>
 					                                </div>
 				                    			</div>
 	                    					</div>
@@ -323,37 +332,29 @@
 	                    			<div class="row">
 	                    				
 	                    				<div class="col-8">
-	                    					
+	                    					@php
+	                    						$nums = preg_replace('/\D/', '', (string) old('account', ''));
+	                    						$ibanP1 = substr($nums, 0, 2);
+	                    						$ibanP2 = substr($nums, 2, 4);
+	                    						$ibanP3 = substr($nums, 6, 4);
+	                    						$ibanP4 = substr($nums, 10, 2);
+	                    						$ibanP5 = substr($nums, 12, 10);
+	                    						$accountDisplay = trim(implode(' ', array_filter([$ibanP1, $ibanP2, $ibanP3, $ibanP4, $ibanP5], fn($v) => $v !== '')));
+	                    					@endphp
 	                    					<div class="form-group mt-2">
-				                    			<div class="input-group input-group-merge group-form">
-				                                    <div class="input-group-text" style="border-radius: 30px 0 0 30px;">
-				                                        <span style="font-weight: bold;">ES</span>
-				                                    </div>
-				                                    @php
-				                                        $accountDisplay = '';
-				                                        if (old('account')) {
-				                                            $nums = preg_replace('/\D/', '', old('account'));
-				                                            if (strlen($nums) >= 2) {
-				                                                $accountDisplay = substr($nums, 0, 2);
-				                                                if (strlen($nums) > 2) {
-				                                                    $accountDisplay .= ' ' . substr($nums, 2, 4);
-				                                                    if (strlen($nums) > 6) {
-				                                                        $accountDisplay .= ' ' . substr($nums, 6, 4);
-				                                                        if (strlen($nums) > 10) {
-				                                                            $accountDisplay .= ' ' . substr($nums, 10, 2);
-				                                                            if (strlen($nums) > 12) {
-				                                                                $accountDisplay .= ' ' . substr($nums, 12, 10);
-				                                                            }
-				                                                        }
-				                                                    }
-				                                                }
-				                                            } else {
-				                                                $accountDisplay = $nums;
-				                                            }
-				                                        }
-				                                    @endphp
-				                                    <input class="form-control" type="text" id="account-input" name="account" inputmode="numeric" autocomplete="off" placeholder="12 1234 1234 12 1234567890" value="{{ $accountDisplay }}" style="border-radius: 0 30px 30px 0;">
-				                                </div>
+	                    						<input type="hidden" id="account-input" name="account" value="{{ $accountDisplay }}">
+	                    						<div class="pl-iban-boxes" id="pl-iban-boxes">
+	                    							<span class="pl-iban-prefix">ES</span>
+	                    							<input type="text" class="form-control pl-iban-part is-2" data-iban-idx="0" maxlength="2" inputmode="numeric" placeholder="12" value="{{ $ibanP1 }}" aria-label="IBAN dígitos control">
+	                    							<span class="pl-iban-sep">-</span>
+	                    							<input type="text" class="form-control pl-iban-part is-4" data-iban-idx="1" maxlength="4" inputmode="numeric" placeholder="1234" value="{{ $ibanP2 }}" aria-label="IBAN entidad">
+	                    							<span class="pl-iban-sep">-</span>
+	                    							<input type="text" class="form-control pl-iban-part is-4" data-iban-idx="2" maxlength="4" inputmode="numeric" placeholder="1234" value="{{ $ibanP3 }}" aria-label="IBAN oficina">
+	                    							<span class="pl-iban-sep">-</span>
+	                    							<input type="text" class="form-control pl-iban-part is-2" data-iban-idx="3" maxlength="2" inputmode="numeric" placeholder="12" value="{{ $ibanP4 }}" aria-label="IBAN dígito control">
+	                    							<span class="pl-iban-sep">-</span>
+	                    							<input type="text" class="form-control pl-iban-part is-10" data-iban-idx="4" maxlength="10" inputmode="numeric" placeholder="1234567890" value="{{ $ibanP5 }}" aria-label="IBAN cuenta">
+	                    						</div>
 			                    			</div>
 			                    			<small class="text-muted">Ingrese el número de cuenta bancaria. El prefijo ES se añadirá automáticamente.</small>
 			                    			<small class="text-danger" id="account-error" style="display:none;"></small>
@@ -402,7 +403,18 @@
 		color: #6c757d !important;
 	}
 </style>
-<script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js">	document.querySelectorAll('.pl-info-btn[data-bs-toggle="popover"]').forEach(function (el) {
+		new bootstrap.Popover(el);
+	});
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest('.pl-info-btn') && !e.target.closest('.popover')) {
+			document.querySelectorAll('.pl-info-btn[data-bs-toggle="popover"]').forEach(function (el) {
+				var pop = bootstrap.Popover.getInstance(el);
+				if (pop) pop.hide();
+			});
+		}
+	});
+</script>
 <script>
 	// Si hay old() (error de validación), no sobrescribir con localStorage
 	window.hasOldInput = {{ (is_array(old()) && count(old()) > 0) ? 'true' : 'false' }};
@@ -423,8 +435,19 @@
 	        	$('.photo-preview').css('background-image', 'url('+e.target.result+')');
 	        	// Ocultar el icono cuando se carga una imagen
 	        	$('.photo-preview i').hide();
-	        	// Guardar en localStorage para persistencia
-	        	partilotImageUpload.store('image_admin_create', e.target.result);
+	        	// Guardar miniatura optimizada en localStorage para no exceder cuota
+	        	const img = new Image();
+	        	img.onload = function() {
+	        		const maxSide = 400;
+	        		const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+	        		const canvas = document.createElement('canvas');
+	        		canvas.width = Math.max(1, Math.round(img.width * scale));
+	        		canvas.height = Math.max(1, Math.round(img.height * scale));
+	        		const ctx = canvas.getContext('2d');
+	        		ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+	        		partilotImageUpload.store('image_admin_create', canvas.toDataURL('image/png'));
+	        	};
+	        	img.src = e.target.result;
 	        }
 	        lector.readAsDataURL(archivo);
 	    }
@@ -467,7 +490,7 @@
 	        nif_cif: document.querySelector('input[name="nif_cif"]')?.value || '',
 	        province: document.querySelector('select[name="province"]')?.value || '',
 	        city: document.querySelector('select[name="city"]')?.value || '',
-	        postal_code: document.querySelector('input[name="postal_code"]')?.value || '',
+	        postal_code: document.querySelector('select[name="postal_code"], input[name="postal_code"]')?.value || '',
 	        address: document.querySelector('input[name="address"]')?.value || '',
 	        email: document.querySelector('input[name="email"]')?.value || '',
 	        phone: document.querySelector('input[name="phone"]')?.value || '',
@@ -556,13 +579,63 @@
 		});
 	}
 
-    // Provincia -> Localidad dependiente
+    // Provincia -> Localidad -> Código Postal dependiente
     const provinceCityMap = @json($provinceCityMap ?? []);
+    const cityPostalCodeMap = @json($cityPostalCodeMap ?? []);
     const provinceSelect = document.getElementById('province-select');
     const citySelect = document.getElementById('city-select');
+    const postalCodeSelect = document.getElementById('postal-code-select');
     const oldCity = @json(old('city'));
+    const oldPostalCode = @json(old('postal_code'));
     let provinceTs = null;
     let cityTs = null;
+    let postalCodeTs = null;
+
+    function fillPostalCodesByCity(province, city, preselect = '') {
+        if (!postalCodeSelect) return;
+        const key = (province && city) ? `${province}|${city}` : '';
+        const codes = key ? (cityPostalCodeMap[key] || []) : [];
+        const saved = (() => {
+            try {
+                const raw = localStorage.getItem('administration_form_data');
+                return raw && !window.hasOldInput ? (JSON.parse(raw).postal_code || '') : '';
+            } catch (e) { return ''; }
+        })();
+        const targetValue = preselect || oldPostalCode || saved || (codes.length === 1 ? codes[0] : '');
+
+        if (postalCodeTs) {
+            postalCodeTs.clear(true);
+            postalCodeTs.clearOptions();
+            codes.forEach((cp) => postalCodeTs.addOption({ value: cp, text: cp }));
+            if (targetValue && !codes.includes(targetValue)) {
+                postalCodeTs.addOption({ value: targetValue, text: targetValue });
+            }
+            postalCodeTs.refreshOptions(false);
+            if (targetValue) {
+                postalCodeTs.setValue(targetValue, true);
+            } else {
+                postalCodeTs.clear(true);
+            }
+            return;
+        }
+
+        postalCodeSelect.innerHTML = '<option value="">Seleccionar o escribir C.P.</option>';
+        codes.forEach((cp) => {
+            const option = document.createElement('option');
+            option.value = cp;
+            option.textContent = cp;
+            if (targetValue === cp) option.selected = true;
+            postalCodeSelect.appendChild(option);
+        });
+        if (targetValue && !codes.includes(targetValue)) {
+            const option = document.createElement('option');
+            option.value = targetValue;
+            option.textContent = targetValue;
+            option.selected = true;
+            postalCodeSelect.appendChild(option);
+        }
+    }
+
     function fillCitiesByProvince(province, preselect = '') {
         if (!citySelect) return;
         const cities = provinceCityMap[province] || [];
@@ -574,8 +647,10 @@
             const targetValue = preselect || oldCity || '';
             if (cities.includes(targetValue)) {
                 cityTs.setValue(targetValue, true);
+                fillPostalCodesByCity(province, targetValue, '');
             } else {
                 cityTs.clear(true);
+                fillPostalCodesByCity(province, '', '');
             }
             return;
         }
@@ -590,7 +665,9 @@
             }
             citySelect.appendChild(option);
         });
+        fillPostalCodesByCity(province, citySelect.value, '');
     }
+
     if (provinceSelect && citySelect) {
         fillCitiesByProvince(provinceSelect.value, citySelect.value || oldCity || '');
         if (window.TomSelect) {
@@ -604,8 +681,23 @@
                 allowEmptyOption: true,
                 placeholder: 'Seleccionar localidad',
             }));
+            if (postalCodeSelect) {
+                postalCodeTs = new TomSelect(postalCodeSelect, (window.partilotTomSelectStartsWithOptions || function (o) { return o; })({
+                    create: true,
+                    createFilter: /^[0-9]{5}$/,
+                    allowEmptyOption: true,
+                    placeholder: 'Seleccionar o escribir C.P.',
+                }));
+                postalCodeTs.on('change', function() {
+                    saveFormData();
+                });
+            }
             provinceTs.on('change', function(value) {
                 fillCitiesByProvince(value || '', '');
+                saveFormData();
+            });
+            cityTs.on('change', function(value) {
+                fillPostalCodesByCity(provinceSelect.value || '', value || '', '');
                 saveFormData();
             });
             if (!provinceSelect.value) {
@@ -614,9 +706,16 @@
             if (!citySelect.value) {
                 cityTs.clear(true);
             }
+            if (postalCodeTs && !postalCodeSelect?.value) {
+                fillPostalCodesByCity(provinceSelect.value || '', citySelect.value || '', '');
+            }
         } else {
             provinceSelect.addEventListener('change', function() {
                 fillCitiesByProvince(this.value, '');
+                saveFormData();
+            });
+            citySelect.addEventListener('change', function() {
+                fillPostalCodesByCity(provinceSelect.value, this.value, '');
                 saveFormData();
             });
         }
@@ -635,8 +734,74 @@
 	    });
 	});
 
-	// Máscara para número de cuenta (formato: ES 12 1234 1234 12 123456789)
+	// Máscara y sincronización para las 5 cajas IBAN (ES + 2-4-4-2-10)
 	const accountInput = document.getElementById('account-input');
+	const ibanParts = Array.from(document.querySelectorAll('#pl-iban-boxes .pl-iban-part'));
+	if (accountInput && ibanParts.length === 5) {
+		function fillIbanPartsFromDigits(raw) {
+			const digits = String(raw || '').replace(/\D/g, '').slice(0, 22);
+			const slices = [
+				digits.slice(0, 2),
+				digits.slice(2, 6),
+				digits.slice(6, 10),
+				digits.slice(10, 12),
+				digits.slice(12, 22)
+			];
+			ibanParts.forEach((el, idx) => { el.value = slices[idx]; });
+			accountInput.value = slices.filter(Boolean).join(' ');
+		}
+
+		function syncHiddenAccountFromParts() {
+			const parts = ibanParts.map(el => el.value.replace(/\D/g, ''));
+			accountInput.value = parts.join('');
+		}
+
+		if (accountInput.value) {
+			fillIbanPartsFromDigits(accountInput.value);
+		}
+
+		ibanParts.forEach((el, idx) => {
+			el.addEventListener('input', function() {
+				const clean = this.value.replace(/\D/g, '');
+				if (clean.length > this.maxLength && idx === 0) {
+					fillIbanPartsFromDigits(clean);
+					ibanParts[4].focus();
+				} else {
+					this.value = clean.slice(0, this.maxLength);
+					syncHiddenAccountFromParts();
+					if (this.value.length >= this.maxLength && idx < ibanParts.length - 1) {
+						ibanParts[idx + 1].focus();
+					}
+				}
+				const digits = ibanParts.map(i => i.value.replace(/\D/g, '')).join('');
+				showAccountError(digits.length === 22 ? spanishAccountError(digits) : '');
+			});
+
+			el.addEventListener('keydown', function(e) {
+				if (e.key === 'Backspace' && this.value === '' && idx > 0) {
+					ibanParts[idx - 1].focus();
+				}
+			});
+
+			el.addEventListener('paste', function(e) {
+				const pasted = (e.clipboardData || window.clipboardData).getData('text');
+				if (pasted && pasted.replace(/\D/g, '').length > this.maxLength) {
+					e.preventDefault();
+					fillIbanPartsFromDigits(pasted);
+					const digits = ibanParts.map(i => i.value.replace(/\D/g, '')).join('');
+					showAccountError(digits.length === 22 ? spanishAccountError(digits) : '');
+				}
+			});
+
+			el.addEventListener('blur', function() {
+				syncHiddenAccountFromParts();
+				const digits = ibanParts.map(i => i.value.replace(/\D/g, '')).join('');
+				if (digits.length > 0) {
+					showAccountError(spanishAccountError(digits));
+				}
+			});
+		});
+	}
 	if (accountInput) {
 		// Función para formatear el número de cuenta
 		function formatAccountNumber(value) {
@@ -740,6 +905,17 @@
 		}, true);
 	}
 
+	document.querySelectorAll('.pl-info-btn[data-bs-toggle="popover"]').forEach(function (el) {
+		new bootstrap.Popover(el);
+	});
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest('.pl-info-btn') && !e.target.closest('.popover')) {
+			document.querySelectorAll('.pl-info-btn[data-bs-toggle="popover"]').forEach(function (el) {
+				var pop = bootstrap.Popover.getInstance(el);
+				if (pop) pop.hide();
+			});
+		}
+	});
 </script>
 
 @endsection

@@ -401,9 +401,6 @@
                 background: transparent;
                 align-items: center !important;
             }
-            .navbar-custom .topbar .nav-user img {
-                display: none;
-            }
             .navbar-custom .topbar .nav-user .partilot-account-menu-text {
                 display: inline-block;
                 line-height: 1.15;
@@ -538,66 +535,66 @@
                 margin-top: 4px;
             }
 
-            /* Badges de estado: Activo / Inactivo / Bloqueado */
+            /* Badges de estado: Activo / Inactivo / Bloqueado / Pendiente */
             .badge.bg-success:not(.rounded-circle) {
-                background-color: #cfead2 !important;
-                color: #0a9c2d !important;
-                border: 1px solid #95c79b;
-                border-radius: 8px !important;
-                font-weight: 700;
-                padding: 4px 8px !important;
-                font-size: 10px !important;
-                min-width: 80px !important;
+                background-color: #dcfce7 !important;
+                color: #166534 !important;
+                border: 1px solid #4ade80 !important;
+                border-radius: 7px !important;
+                font-weight: 700 !important;
+                padding: 4px 12px !important;
+                font-size: 12.5px !important;
+                min-width: 84px !important;
             }
             .badge.bg-primary:not(.rounded-circle) {
-                background-color: #cfe2ff !important;
-                color: #0a58ca !important;
-                border: 1px solid #9ec5fe;
-                border-radius: 8px !important;
-                font-weight: 700;
-                padding: 4px 8px !important;
-                font-size: 10px !important;
-                min-width: 80px !important;
+                background-color: #dbeafe !important;
+                color: #1e40af !important;
+                border: 1px solid #60a5fa !important;
+                border-radius: 7px !important;
+                font-weight: 700 !important;
+                padding: 4px 12px !important;
+                font-size: 12.5px !important;
+                min-width: 84px !important;
             }
             .badge.bg-secondary:not(.rounded-circle) {
-                background-color: #e5e6e8 !important;
-                color: #4b5056 !important;
-                border: 1px solid #9aa0a6;
-                border-radius: 8px !important;
-                font-weight: 700;
-                padding: 4px 8px !important;
-                font-size: 10px !important;
-                min-width: 80px !important;
+                background-color: #e5e7eb !important;
+                color: #374151 !important;
+                border: 1px solid #9ca3af !important;
+                border-radius: 7px !important;
+                font-weight: 700 !important;
+                padding: 4px 12px !important;
+                font-size: 12.5px !important;
+                min-width: 84px !important;
             }
             .badge.bg-danger:not(.rounded-circle) {
-                background-color: #f8d7da !important;
-                color: #842029 !important;
-                border: 1px solid #f1aeb5;
-                border-radius: 8px !important;
-                font-weight: 700;
-                padding: 4px 8px !important;
-                font-size: 10px !important;
-                min-width: 80px !important;
+                background-color: #fee2e2 !important;
+                color: #991b1b !important;
+                border: 1px solid #f87171 !important;
+                border-radius: 7px !important;
+                font-weight: 700 !important;
+                padding: 4px 12px !important;
+                font-size: 12.5px !important;
+                min-width: 84px !important;
             }
             .badge.bg-info:not(.rounded-circle) {
-                background-color: #d9eef5 !important;
-                color: #0f5f7c !important;
-                border: 1px solid #9dc1cf;
-                border-radius: 8px !important;
-                font-weight: 700;
-                padding: 4px 8px !important;
-                font-size: 10px !important;
-                min-width: 80px !important;
+                background-color: #e0f2fe !important;
+                color: #075985 !important;
+                border: 1px solid #38bdf8 !important;
+                border-radius: 7px !important;
+                font-weight: 700 !important;
+                padding: 4px 12px !important;
+                font-size: 12.5px !important;
+                min-width: 84px !important;
             }
             .badge.bg-warning:not(.rounded-circle) {
-                background-color: #f9efcc !important;
-                color: #8a6700 !important;
-                border: 1px solid #d8bf70;
-                border-radius: 8px !important;
-                font-weight: 700;
-                padding: 4px 8px !important;
-                font-size: 10px !important;
-                min-width: 80px !important;
+                background-color: #fef3c7 !important;
+                color: #92400e !important;
+                border: 1px solid #f59e0b !important;
+                border-radius: 7px !important;
+                font-weight: 700 !important;
+                padding: 4px 12px !important;
+                font-size: 12.5px !important;
+                min-width: 84px !important;
             }
 
             .no-click .btn-sm {
@@ -867,6 +864,8 @@
             }
         </style>
 
+        <link href="{{ url('assets/css/partilot-theme.css') }}?v={{ file_exists(public_path('assets/css/partilot-theme.css')) ? filemtime(public_path('assets/css/partilot-theme.css')) : 1 }}" rel="stylesheet" type="text/css" />
+
         @yield('styles')
 
     </head>
@@ -886,24 +885,19 @@
 
             
             <!-- ========== Menu ========== -->
-            <div class="app-menu menuitem-active">  
+            <div class="app-menu menuitem-active">
+                <button type="button" class="pl-sidebar-edge-toggle button-toggle-menu" title="Contraer / expandir menú" aria-label="Contraer o expandir menú">
+                    <i class="ri-arrow-left-s-line font-18"></i>
+                </button>
 
                 <!-- Brand Logo -->
                 <div class="logo-box">
-                    <!-- Brand Logo Light -->
-                    <a href="{{url('/dashboard')}}" class="logo-light">
-                        {{-- <img src="{{url('default')}}/assets/images/logo-light.png" alt="logo" class="logo-lg"> --}}
-                        <img src="{{url('/')}}/logo_menu.svg" alt="logo" class="logo-lg">
-                        {{-- <img src="{{url('default')}}/assets/images/logo-sm.png" alt="small logo" class="logo-sm"> --}}
-                        <img src="{{url('/')}}/logo.svg" alt="small logo" class="logo-sm">
-                    </a>
-
-                    <!-- Brand Logo Dark -->
-                    <a href="{{url('/dashboard')}}" class="logo-dark">
-                        {{-- <img src="{{url('default')}}/assets/images/logo-dark.png" alt="dark logo" class="logo-lg"> --}}
-                        <img src="{{url('/')}}/logo_menu.svg" alt="dark logo" class="logo-lg">
-                        {{-- <img src="{{url('default')}}/assets/images/logo-sm.png" alt="small logo" class="logo-sm"> --}}
-                        <img src="{{url('/')}}/logo.svg" alt="small logo" class="logo-sm">
+                    <a href="{{url('/dashboard')}}" class="pl-brand-lockup">
+                        <span class="logo-lg pl-brand-stacked">
+                            <img src="{{url('/')}}/logo.svg" alt="Partilot" class="pl-brand-mark">
+                            <span class="pl-brand-wordmark"><span class="pl-brand-parti">PARTI</span><span class="pl-brand-lot">LOT</span></span>
+                        </span>
+                        <img src="{{url('/')}}/logo.svg" alt="Partilot" class="logo-sm">
                     </a>
                 </div>
 
@@ -916,7 +910,7 @@
                             $panelHeaderImg = Auth::user()?->panelAccountHeaderImageUrl();
                             $panelContextLabel = Auth::user()?->panelHeaderContextLabel();
                         @endphp
-                        <img src="{{ $panelHeaderImg ?? url('default').'/assets/images/users/user-1.jpg' }}" alt="" title="{{ Auth::user()->name ?? 'Usuario' }}" class="rounded-circle avatar-md" @if($panelHeaderImg) style="object-fit:cover;width:64px;height:64px;" @endif>
+                        <img src="{{ $panelHeaderImg ?? url('logo.svg') }}" alt="" title="{{ Auth::user()->name ?? 'Usuario' }}" class="rounded-circle avatar-md" style="{{ $panelHeaderImg ? 'object-fit:cover;width:64px;height:64px;' : 'object-fit:contain;width:64px;height:64px;padding:10px;background:#f8f9fb;border:1px solid #e2e8f0;' }}">
                         <h5 class="mb-1 mt-2">{{ Auth::user()->name ? Auth::user()->name.' '.Auth::user()->last_name : 'Usuario' }}</h5>
                         @if($panelContextLabel)
                             <p class="user-box-panel-context mb-1" title="{{ $panelContextLabel }}">{{ $panelContextLabel }}</p>
@@ -975,8 +969,6 @@
                         $canSeePartilotSocialModules = $currentUser && $currentUser->isSuperAdmin();
                     @endphp
                     <ul class="menu">
-
-                        <li class="menu-title">Navigation</li>
 
                         @if($isPrintShopUser)
                             <li class="menu-item @if (Request::is('print-shop') || Request::is('print-shop/*')) menuitem-active @php $selected = 1; @endphp @endif">
@@ -1053,6 +1045,8 @@
 
                         @if($isLotteryAdministrationMenu && ($canSeeEntityModules || $canSeeAdminModules))
                             <li class="menu-title">Sorteos</li>
+                        @elseif($canSeeEntityModules)
+                            <li class="pl-menu-divider" aria-hidden="true"></li>
                         @endif
 
                         @if($canSeeEntityModules)
@@ -1093,6 +1087,8 @@
 
                         @if($isLotteryAdministrationMenu && ($canSeeEntityModules || $canSeeDesignModules))
                             <li class="menu-title">Participaciones</li>
+                        @elseif($canSeeEntityModules)
+                            <li class="pl-menu-divider" aria-hidden="true"></li>
                         @endif
 
                         @if($canSeeEntityModules)
@@ -1235,30 +1231,83 @@
                         
 
                         @if($currentUser && $currentUser->isSuperAdmin())
-                            <li class="menu-item @if (Request::is('prize-payments/*') || Request::is('prize-payments')) menuitem-active @php $selected = 1; @endphp @endif">
-                                <a href="{{ route('prize-payments.index') }}" class="menu-link">
+                            @php
+                                $prizeMenuOpen = Request::is('prize-payments*')
+                                    || Request::is('transfer-requests*')
+                                    || Request::is('sepa-payments*')
+                                    || Request::is('prize-funds*');
+                                $pendingTransferCount = 0;
+                                try {
+                                    $pendingTransferCount = \App\Models\ParticipationCollection::pending()->count()
+                                        + \App\Models\ParticipationDonation::pendingCodeTransfer()->count();
+                                } catch (\Throwable) {
+                                    $pendingTransferCount = 0;
+                                }
+                            @endphp
+                            <li class="pl-menu-divider" aria-hidden="true"></li>
+                            <li class="menu-item @if($prizeMenuOpen) menuitem-active @endif">
+                                <a href="#menuPagosPremios" data-bs-toggle="collapse" class="menu-link pl-menu-parent-link" aria-expanded="{{ $prizeMenuOpen ? 'true' : 'false' }}">
                                     <span class="menu-icon">
-                                        <i class="ri-money-euro-circle-line" style="font-size: 18px; position: relative; top: 3px;"></i>
+                                        <img src="{{ url('icons_') }}/pagos{{ $prizeMenuOpen ? '_selected' : '' }}.svg" alt="" style="width: 20px; height: 20px;">
                                     </span>
-                                    <span class="menu-text"> Cobro de premios </span>
+                                    <span class="menu-text pl-menu-text-flex">
+                                        <span>Pagos premios</span>
+                                        @if($pendingTransferCount > 0)
+                                            <span class="pl-menu-badge">{{ $pendingTransferCount }}</span>
+                                        @endif
+                                    </span>
+                                    <span class="pl-collapse-caret" aria-hidden="true"><i class="ri-arrow-down-s-line"></i></span>
+                                </a>
+                                <div class="collapse @if($prizeMenuOpen) show @endif" id="menuPagosPremios">
+                                    <ul class="sub-menu">
+                                        <li class="menu-item @if(Request::is('prize-payments*')) menuitem-active @endif">
+                                            <a href="{{ route('prize-payments.index') }}" class="menu-link">
+                                                <span class="menu-text">1. Fondos y activación</span>
+                                            </a>
+                                        </li>
+                                        <li class="menu-item @if(Request::is('transfer-requests*')) menuitem-active @endif">
+                                            <a href="{{ route('transfer-requests.index') }}" class="menu-link">
+                                                <span class="menu-text pl-menu-text-flex">
+                                                    <span>2. Solicitudes</span>
+                                                    @if($pendingTransferCount > 0)
+                                                        <span class="pl-menu-badge">{{ $pendingTransferCount }}</span>
+                                                    @endif
+                                                </span>
+                                            </a>
+                                        </li>
+                                        <li class="menu-item @if(Request::is('prize-funds*')) menuitem-active @endif">
+                                            <a href="{{ route('prize-funds.index') }}" class="menu-link">
+                                                <span class="menu-text">3. Liquidación (3m)</span>
+                                            </a>
+                                        </li>
+                                    </ul>
+                                </div>
+                            </li>
+                        @elseif($currentUser && $currentUser->isEntity())
+                            <li class="menu-item @if (Request::is('entity-prize-funds/*') || Request::is('entity-prize-funds')) menuitem-active @php $selected = 1; @endphp @endif">
+                                <a href="{{ route('entity-prize-funds.index') }}" class="menu-link">
+                                    <span class="menu-icon">
+                                        <i class="ri-safe-2-line" style="font-size: 18px; position: relative; top: 3px;"></i>
+                                    </span>
+                                    <span class="menu-text"> Liquidación premios </span>
                                     @php $selected = null; @endphp
                                 </a>
                             </li>
                         @endif
 
-                        <li class="menu-item mt-3 menu-logout-footer">
-                            <form method="POST" action="{{ url('logout') }}" class="menu-logout-link">
-                                @csrf
-                                <button type="submit" class="menu-link w-100 text-start border-0 bg-transparent" style="color:#dc3545;">
-                                    <span class="menu-icon"><i class="fe-log-out"></i></span>
-                                    <span class="menu-text"> Cerrar sesión </span>
-                                </button>
-                            </form>
-                        </li>
-
                     </ul>
                     <!--- End Menu -->
                     <div class="clearfix"></div>
+                </div>
+
+                <div class="pl-sidebar-footer">
+                    <form method="POST" action="{{ url('logout') }}" class="m-0">
+                        @csrf
+                        <button type="submit" class="pl-logout-btn">
+                            <span>Salir</span>
+                            <i class="ri-logout-box-r-line font-18"></i>
+                        </button>
+                    </form>
                 </div>
             </div>
             <!-- ========== Left menu End ========== -->
@@ -1299,14 +1348,51 @@
                                 </a>
                             </div>
 
-                            <!-- Sidebar Menu Toggle Button -->
-                            <button class="button-toggle-menu">
+                            <!-- Sidebar Menu Toggle Button (solo móvil/tablet) -->
+                            <button class="button-toggle-menu d-lg-none me-2">
                                 <i class="mdi mdi-menu"></i>
                             </button>
+
+                            @php
+                                $plTopbarMeta = match (true) {
+                                    Request::is('administrations*') => ['title' => 'Administraciones', 'crumb' => 'Administraciones', 'icon' => 'icons_/administraciones.svg'],
+                                    Request::is('entities*') => ['title' => 'Entidades', 'crumb' => 'Entidades', 'icon' => 'icons_/entidades.svg'],
+                                    Request::is('sellers*') => ['title' => 'Vendedores/Asignación', 'crumb' => 'Vendedores/Asignación', 'icon' => 'icons_/vendedores.svg'],
+                                    Request::is('users*') => ['title' => 'Usuarios', 'crumb' => 'Usuarios', 'icon' => 'icons_/usuarios.svg'],
+                                    Request::is('lottery*') || Request::is('lottery_types*') => ['title' => 'Sorteos', 'crumb' => 'Sorteos', 'icon' => 'icons_/sorteos.svg'],
+                                    Request::is('reserves*') => ['title' => 'Reservas', 'crumb' => 'Reservas', 'icon' => 'icons_/reservas.svg'],
+                                    Request::is('scrutiny*') => ['title' => 'Escrutinio', 'crumb' => 'Escrutinio', 'icon' => 'icons_/sorteos.svg'],
+                                    Request::is('sets*') => ['title' => 'Set particip.', 'crumb' => 'Set particip.', 'icon' => 'icons_/sets.svg'],
+                                    Request::is('design*') || Request::is('print-shop*') => ['title' => 'Diseño e Impresión', 'crumb' => 'Diseño e Impresión', 'icon' => 'icons_/diseno.svg'],
+                                    Request::is('participations*') => ['title' => 'Participaciones', 'crumb' => 'Participaciones', 'icon' => 'icons_/participaciones.svg'],
+                                    Request::is('devolutions*') => ['title' => 'Devolución', 'crumb' => 'Devolución', 'icon' => 'icons_/devolucion.svg'],
+                                    Request::is('social*') => ['title' => 'Web Social', 'crumb' => 'Web Social', 'icon' => 'icons_/websocial.svg'],
+                                    Request::is('requests*') => ['title' => 'Solicitudes', 'crumb' => 'Solicitudes', 'icon' => 'icons_/solicitudes.svg'],
+                                    Request::is('notifications*') => ['title' => 'Notificaciones', 'crumb' => 'Notificaciones', 'icon' => 'icons_/notificaciones.svg'],
+                                    Request::is('communications*') => ['title' => 'Comunicaciones', 'crumb' => 'Comunicaciones', 'icon' => 'icons_/comunicados.svg'],
+                                    Request::is('prize-payments*') => ['title' => 'Fondos y activación', 'crumb' => 'Pagos premios', 'icon' => 'icons_/pagos.svg'],
+                                    Request::is('transfer-requests*') => ['title' => 'Solicitudes y remesas', 'crumb' => 'Pagos premios', 'icon' => 'icons_/pagos.svg'],
+                                    Request::is('prize-funds*') || Request::is('entity-prize-funds*') => ['title' => 'Liquidación (3m)', 'crumb' => 'Pagos premios', 'icon' => 'icons_/pagos.svg'],
+                                    Request::is('configuration*') => ['title' => 'Configuración', 'crumb' => 'Configuración', 'icon' => 'icons_/dashboard.svg'],
+                                    default => ['title' => 'Panel', 'crumb' => 'Panel', 'icon' => 'icons_/dashboard.svg'],
+                                };
+                            @endphp
+                            <div class="pl-topbar-section">
+                                <div class="pl-topbar-section__icon">
+                                    <img src="{{ url($plTopbarMeta['icon']) }}" alt="">
+                                </div>
+                                <div class="pl-topbar-section__text">
+                                    <div class="pl-topbar-section__crumb">
+                                        <i class="ri-home-5-fill"></i>
+                                        <span>{{ $plTopbarMeta['crumb'] }}</span>
+                                    </div>
+                                    <div class="pl-topbar-section__title">{{ $plTopbarMeta['title'] }}</div>
+                                </div>
+                            </div>
                             
                         </div>
 
-                        <ul class="topbar-menu d-flex align-items-center">
+                        <ul class="topbar-menu d-flex align-items-center pl-topbar-pill">
                             <!-- Topbar Search Form: búsqueda por número de referencia -->
                             <li class="app-search d-none d-lg-block position-relative" id="top-search-wrap">
                                 <form class="position-relative" role="search" onsubmit="return false;">
@@ -1323,29 +1409,6 @@
                                     <div class="notification-list" id="search-results"></div>
                                 </div>
                             </li>
-
-                            @if(!empty($entitySwitcherOptions))
-                            <li class="dropdown partilot-entity-switcher">
-                                <a class="nav-link dropdown-toggle waves-effect waves-light arrow-none" data-bs-toggle="dropdown" href="#" role="button" aria-haspopup="true" aria-expanded="false" title="Cambiar entidad activa">
-                                    <i class="ri-building-2-line font-22"></i>
-                                </a>
-                                <div class="dropdown-menu dropdown-menu-end dropdown-menu-animated shadow partilot-entity-switcher__menu">
-                                    <div class="dropdown-header noti-title">
-                                        <h6 class="mb-0">Entidad activa</h6>
-                                    </div>
-                                    @foreach($entitySwitcherOptions as $option)
-                                        <form method="POST" action="{{ route('panel.switch-entity') }}" class="d-block m-0">
-                                            @csrf
-                                            <input type="hidden" name="entity_id" value="{{ $option['id'] }}">
-                                            <button type="submit" class="dropdown-item notify-item d-flex flex-column align-items-start gap-0 py-2 {{ (int) $activeEntitySwitcherId === (int) $option['id'] ? 'active fw-semibold' : '' }}">
-                                                <span class="partilot-entity-switcher__name">{{ $option['name'] }}</span>
-                                                <small class="text-muted">{{ $option['role_label'] }}</small>
-                                            </button>
-                                        </form>
-                                    @endforeach
-                                </div>
-                            </li>
-                            @endif
 
                             <!-- Fullscreen Button -->
                             {{-- <li class="d-none d-md-inline-block">
@@ -1449,17 +1512,26 @@
                                 </div>
                             </li> --}}
 
+                            <!-- Configuración (acceso rápido circular) -->
+                            @if(auth()->user()?->isSuperAdmin())
+                            <li>
+                                <a class="nav-link pl-topbar-icon-btn" href="{{ route('configuration.index') }}" title="Configuración">
+                                    <i class="ri-settings-3-line font-18"></i>
+                                </a>
+                            </li>
+                            @endif
+
                             <!-- Notificaciones -->
                             @if(auth()->user()?->isSuperAdmin())
                             <li class="topbar-btn-notifications">
-                                <a class="nav-link waves-effect waves-light" href="{{ route('notifications.index') }}" title="Notificaciones">
-                                    <i class="fe-bell font-22"></i>
+                                <a class="nav-link pl-topbar-icon-btn" href="{{ route('notifications.index') }}" title="Notificaciones">
+                                    <i class="ri-notification-3-line font-18"></i>
                                 </a>
                             </li>
                             @elseif(auth()->check())
                             <li class="dropdown notification-list topbar-btn-notifications">
-                                <a class="nav-link dropdown-toggle waves-effect waves-light arrow-none" data-bs-toggle="dropdown" href="#" role="button" aria-haspopup="false" aria-expanded="false" title="Notificaciones" id="panel-inbox-bell">
-                                    <i class="fe-bell font-22"></i>
+                                <a class="nav-link dropdown-toggle arrow-none pl-topbar-icon-btn position-relative" data-bs-toggle="dropdown" href="#" role="button" aria-haspopup="false" aria-expanded="false" title="Notificaciones" id="panel-inbox-bell">
+                                    <i class="ri-notification-3-line font-18"></i>
                                     <span class="noti-dot" id="panel-inbox-badge">0</span>
                                 </a>
                                 <div class="dropdown-menu dropdown-menu-end dropdown-menu-animated dropdown-lg p-0" id="panel-inbox-dropdown">
@@ -1482,88 +1554,102 @@
                                 </div>
                             </li> --}}
 
-                            <!-- User Dropdown -->
+                            <!-- User Profile / Entity Switcher -->
+                            @php
+                                $hasEntitySwitcher = !empty($entitySwitcherOptions);
+                                $panelHeaderImgTop = Auth::user()?->panelAccountHeaderImageUrl();
+                                $topbarRole = 'USUARIO';
+                                if (Auth::check()) {
+                                    if (Auth::user()->isSuperAdmin()) {
+                                        $topbarRole = 'SUPER ADMINISTRADOR';
+                                    } elseif (Auth::user()->isAdministration()) {
+                                        $topbarRole = 'ADMINISTRADOR';
+                                    } elseif (Auth::user()->isEntityPanelAccount()) {
+                                        $topbarRole = 'ENTIDAD';
+                                    } elseif (Auth::user()->isEntity()) {
+                                        $topbarRole = Auth::user()->isPrimaryManagerOfActiveEntity()
+                                            ? 'GESTOR RESPONSABLE'
+                                            : 'GESTOR';
+                                    }
+                                }
+                                $topbarContextLabel = Auth::user()?->panelHeaderContextLabel();
+                                $topbarDisplayName = trim((Auth::user()->name ?? '').' '.(Auth::user()->last_name ?? ''));
+                                if ($topbarDisplayName === '') {
+                                    $topbarDisplayName = 'Usuario';
+                                }
+                                $topbarContextMatchesName = $topbarContextLabel
+                                    && strcasecmp($topbarContextLabel, $topbarDisplayName) === 0;
+                                $dropdownSecondaryLabel = null;
+                                if ($topbarContextLabel && ! $topbarContextMatchesName) {
+                                    $dropdownSecondaryLabel = $topbarContextLabel;
+                                } elseif (Auth::user()?->isAdministrationPanelAccount() && Auth::user()->email) {
+                                    $dropdownSecondaryLabel = Auth::user()->email;
+                                } elseif (Auth::user()?->isEntityPanelAccount() && Auth::user()->email) {
+                                    $dropdownSecondaryLabel = Auth::user()->email;
+                                }
+                            @endphp
+                            @if($hasEntitySwitcher)
                             <li class="dropdown">
-                                <a class="nav-link dropdown-toggle nav-user me-0 waves-effect waves-light d-flex align-items-center partilot-account-menu-trigger" data-bs-toggle="dropdown" href="#" role="button" aria-haspopup="true" aria-expanded="false" title="Cuenta y opciones" aria-label="Abrir menú de cuenta">
-                                    @php $panelHeaderImgTop = Auth::user()?->panelAccountHeaderImageUrl(); @endphp
-                                    <img src="{{ $panelHeaderImgTop ?? url('default').'/assets/images/users/user-1.jpg' }}" alt="" class="rounded-circle" style="width:36px;height:36px;object-fit:cover;">
-                                    @php
-                                        $topbarRole = 'USUARIO';
-                                        if (Auth::check()) {
-                                            if (Auth::user()->isSuperAdmin()) {
-                                                $topbarRole = 'SUPER ADMINISTRADOR';
-                                            } elseif (Auth::user()->isAdministration()) {
-                                                $topbarRole = 'ADMINISTRADOR';
-                                            } elseif (Auth::user()->isEntityPanelAccount()) {
-                                                $topbarRole = 'ENTIDAD';
-                                            } elseif (Auth::user()->isEntity()) {
-                                                $topbarRole = Auth::user()->isPrimaryManagerOfActiveEntity()
-                                                    ? 'GESTOR RESPONSABLE'
-                                                    : 'GESTOR';
-                                            }
-                                        }
-                                    @endphp
-                                    @php
-                                        $topbarContextLabel = Auth::user()?->panelHeaderContextLabel();
-                                        $topbarDisplayName = trim((Auth::user()->name ?? '').' '.(Auth::user()->last_name ?? ''));
-                                        if ($topbarDisplayName === '') {
-                                            $topbarDisplayName = 'Usuario';
-                                        }
-                                        // Topbar: 3 líneas (contexto + nombre + rol) cuando hay contexto.
-                                        // Desplegable: no duplicar el mismo texto; si coincide, usar email.
-                                        $topbarContextMatchesName = $topbarContextLabel
-                                            && strcasecmp($topbarContextLabel, $topbarDisplayName) === 0;
-                                        $dropdownSecondaryLabel = null;
-                                        if ($topbarContextLabel && ! $topbarContextMatchesName) {
-                                            $dropdownSecondaryLabel = $topbarContextLabel;
-                                        } elseif (Auth::user()?->isAdministrationPanelAccount() && Auth::user()->email) {
-                                            $dropdownSecondaryLabel = Auth::user()->email;
-                                        } elseif (Auth::user()?->isEntityPanelAccount() && Auth::user()->email) {
-                                            $dropdownSecondaryLabel = Auth::user()->email;
-                                        }
-                                    @endphp
+                                <a class="nav-link dropdown-toggle nav-user me-0 waves-effect waves-light d-flex align-items-center partilot-account-menu-trigger" data-bs-toggle="dropdown" href="#" role="button" aria-haspopup="true" aria-expanded="false" title="Cambiar entidad" aria-label="Cambiar de entidad">
+                                    <span class="pl-profile-avatar">
+                                        @if($panelHeaderImgTop)
+                                            <img src="{{ $panelHeaderImgTop }}" alt="" class="pl-profile-avatar__img">
+                                        @else
+                                            <img src="{{ url('logo.svg') }}" alt="Partilot" class="pl-profile-avatar__fallback">
+                                        @endif
+                                    </span>
                                     <span class="ms-2 d-none d-md-inline-block text-start partilot-account-menu-text">
                                         @if($topbarContextLabel)
                                             <span class="topbar-user-context d-block" title="{{ $topbarContextLabel }}">{{ $topbarContextLabel }}</span>
                                         @endif
                                         <span class="user-name">{{ $topbarDisplayName }}</span>
-                                        <span class="user-role">{{ $topbarRole }} · Menú</span>
+                                        <span class="user-role">{{ $topbarRole }} · Cambiar entidad</span>
                                     </span>
                                     <i class="mdi mdi-chevron-down partilot-account-menu-caret" aria-hidden="true"></i>
                                 </a>
-                                <div class="dropdown-menu dropdown-menu-end profile-dropdown ">
+                                <div class="dropdown-menu dropdown-menu-end profile-dropdown partilot-entity-switcher__menu">
                                     <div class="dropdown-header noti-title">
                                         <h6 class="text-overflow m-0">{{ $topbarDisplayName }}</h6>
                                         @if($dropdownSecondaryLabel)
                                             <small class="text-muted">{{ $dropdownSecondaryLabel }}</small>
                                         @endif
                                     </div>
-
-                                    @if(Auth::check() && Auth::user()->isPanelAccount() && Auth::user()->panel_account_type === 'administration')
-                                    <a href="{{ route('account.my-data') }}" class="dropdown-item notify-item">
-                                        <i class="fe-user"></i>
-                                        <span>Mis datos</span>
-                                    </a>
                                     <div class="dropdown-divider"></div>
-                                    @endif
-
-                                    @if(!empty($canSeeSettingsModules))
-                                    <a href="{{ url('configuration') }}" class="dropdown-item notify-item">
-                                        <i class="fe-settings me-1"></i>
-                                        <span>Ajustes generales</span>
-                                    </a>
-                                    <div class="dropdown-divider"></div>
-                                    @endif
-                                    <form method="POST" action="{{ url('logout') }}">
-                                        @csrf
-                                        <button type="submit" class="dropdown-item notify-item text-danger" style="background: none; border: none; width: 100%; text-align: left;">
-                                            <i class="fe-log-out me-1"></i>
-                                            <span>Cerrar sesión</span>
-                                        </button>
-                                    </form>
-
+                                    <div class="dropdown-header py-1">
+                                        <small class="text-uppercase fw-semibold text-muted">Entidades gestionadas</small>
+                                    </div>
+                                    @foreach($entitySwitcherOptions as $option)
+                                        <form method="POST" action="{{ route('panel.switch-entity') }}" class="d-block m-0">
+                                            @csrf
+                                            <input type="hidden" name="entity_id" value="{{ $option['id'] }}">
+                                            <button type="submit" class="dropdown-item notify-item d-flex flex-column align-items-start gap-0 py-2 {{ (int) $activeEntitySwitcherId === (int) $option['id'] ? 'active fw-semibold' : '' }}">
+                                                <span class="partilot-entity-switcher__name">{{ $option['name'] }}</span>
+                                                <small class="text-muted">{{ $option['role_label'] }}</small>
+                                            </button>
+                                        </form>
+                                    @endforeach
                                 </div>
                             </li>
+                            @else
+                            <li>
+                                <div class="nav-link nav-user me-0 d-flex align-items-center partilot-account-static">
+                                    <span class="pl-profile-avatar">
+                                        @if($panelHeaderImgTop)
+                                            <img src="{{ $panelHeaderImgTop }}" alt="" class="pl-profile-avatar__img">
+                                        @else
+                                            <img src="{{ url('logo.svg') }}" alt="Partilot" class="pl-profile-avatar__fallback">
+                                        @endif
+                                    </span>
+                                    <span class="ms-2 d-none d-md-inline-block text-start partilot-account-menu-text">
+                                        @if($topbarContextLabel)
+                                            <span class="topbar-user-context d-block" title="{{ $topbarContextLabel }}">{{ $topbarContextLabel }}</span>
+                                        @endif
+                                        <span class="user-name">{{ $topbarDisplayName }}</span>
+                                        <span class="user-role">{{ $topbarRole }}</span>
+                                    </span>
+                                </div>
+                            </li>
+                            @endif
                         </ul>
                     </div>
                 </div>
@@ -1584,13 +1670,7 @@
 
                 @if (!request()->is('configuration*'))
                     <!-- Footer Start -->
-                    @php
-                        $isDashboardPanel = request()->routeIs('dashboard');
-                        $footerStyle = $isDashboardPanel
-                            ? 'position:relative!important;bottom:auto!important;left:auto!important;right:auto!important;width:auto!important;height:60px!important;flex-shrink:0!important;margin:-1px 27px 24px!important;padding:0 1.5rem!important;border:1px solid #d9dde8!important;border-top:0!important;border-radius:0 0 18px 18px!important;background:#fff!important;box-shadow:none!important;align-items:center!important;'
-                            : 'position:relative!important;bottom:auto!important;left:auto!important;right:auto!important;width:auto!important;height:60px!important;flex-shrink:0!important;margin:-1px 27px 24px!important;padding:0 1.5rem!important;border:1px solid #d9dde8!important;border-top:0!important;border-radius:0 0 18px 18px!important;background:#fff!important;box-shadow:none!important;display:flex!important;align-items:center!important;';
-                    @endphp
-                    <footer class="footer" style="{{ $footerStyle }}">
+                    <footer class="footer" style="position:relative!important;bottom:auto!important;left:auto!important;right:auto!important;width:auto!important;height:38px!important;flex-shrink:0!important;margin:4px 14px 2px!important;padding:0 12px!important;border:0!important;background:transparent!important;box-shadow:none!important;align-items:center!important;">
                         <div class="container-fluid" style="width:100%;padding-left:0!important;padding-right:0!important;">
                             <div class="row align-items-center" style="margin:0;width:100%;">
                                 <div class="col-md-6">
@@ -1598,9 +1678,9 @@
                                 </div>
                                 <div class="col-md-6">
                                     <div class="d-none d-md-flex gap-4 align-items-center justify-content-md-end footer-links">
-                                        <a href="javascript: void(0);">About</a>
-                                        <a href="javascript: void(0);">Support</a>
-                                        <a href="javascript: void(0);">Contact Us</a>
+                                        <a href="https://partilot.es/" target="_blank">Sobre Partilot</a>
+                                        <a href="mailto:soporte@partilot.es">Soporte</a>
+                                        <a href="https://partilot.es/#contacto" target="_blank">Contacto</a>
                                     </div>
                                 </div>
                             </div>
@@ -2122,6 +2202,7 @@
         <!-- Datatables init -->
         <script src="{{url('default')}}/assets/js/pages/datatables.init.js"></script>
         <script src="{{url('js/partilot-datatables.js')}}"></script>
+        <script src="{{ asset('assets/js/partilot-table.js') }}?v={{ filemtime(public_path('assets/js/partilot-table.js')) }}"></script>
 
         {{-- <script src="https://cdn.ckeditor.com/ckeditor5/45.2.0/ckeditor5.umd.js" crossorigin></script>
         <script src="https://cdn.ckeditor.com/ckeditor5/45.2.0/translations/es.umd.js" crossorigin></script>
@@ -2327,6 +2408,7 @@
                 function postEntityDecision(item, url, confirmMessage) {
                     var entityId = parseInt(item.getAttribute('data-entity-id'), 10);
                     var lotteryId = parseInt(item.getAttribute('data-lottery-id'), 10);
+                    var contextType = item.getAttribute('data-context-type') || 'devolution';
                     var run = function () {
                         item.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
                         fetch(url, {
@@ -2339,6 +2421,7 @@
                             body: JSON.stringify({
                                 entity_id: entityId,
                                 lottery_id: lotteryId,
+                                context_type: contextType,
                                 confirm: true
                             })
                         })

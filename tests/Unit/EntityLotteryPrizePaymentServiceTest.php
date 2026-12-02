@@ -87,23 +87,39 @@ class EntityLotteryPrizePaymentServiceTest extends TestCase
         $this->assertSame('online_only', $result['reason']);
     }
 
-    public function test_presencial_blocked_for_digitalized_physical(): void
+    public function test_presencial_allowed_for_digitalized_physical_under_presencial_mode(): void
     {
+        $setting = new EntityLotteryPrizeSetting([
+            'prize_payment_mode' => EntityLotteryPrizeSetting::MODE_PRESENCIAL,
+            'has_sold_digital_participations' => false,
+            'presencial_payments_enabled' => true,
+            'funds_status' => EntityLotteryPrizeSetting::FUNDS_NOT_REQUIRED,
+            'contract_status' => EntityLotteryPrizeSetting::CONTRACT_NOT_REQUIRED,
+        ]);
+
         $set = new \App\Models\Set(['physical_participations' => 5, 'digital_participations' => 0]);
         $participation = Mockery::mock(Participation::class)->makePartial();
+        $participation->entity_id = 30;
         $participation->participation_code = '1/00001';
         $participation->wallet_mode = Participation::WALLET_MODE_DIGITAL;
+        $participation->collected_at = null;
+        $participation->status = 'vendida';
         $participation->shouldReceive('loadMissing')->andReturnSelf();
         $participation->setRelation('set', $set);
 
-        $service = new EntityLotteryPrizePaymentService();
+        $service = Mockery::mock(EntityLotteryPrizePaymentService::class)->makePartial();
+        $service->shouldAllowMockingProtectedMethods();
+        $service->shouldReceive('resolveLotteryId')->andReturn(5);
+        $service->shouldReceive('isCollectedOrReservedOnline')->andReturn(false);
+        $service->shouldReceive('exceedsOnlineDecimoThreshold')->andReturn(false);
+        $service->shouldReceive('getSettings')->with(30, 5)->andReturn($setting);
+
         $result = $service->evaluatePresencialPayment($participation, 10.0);
 
-        $this->assertFalse($result['allowed']);
-        $this->assertSame('online_only', $result['reason']);
+        $this->assertTrue($result['allowed']);
     }
 
-    public function test_digitalized_physical_collectible_online_under_presencial_mode(): void
+    public function test_digitalized_physical_uses_presencial_instructions_under_presencial_mode(): void
     {
         $setting = new EntityLotteryPrizeSetting([
             'prize_payment_mode' => EntityLotteryPrizeSetting::MODE_PRESENCIAL,
@@ -112,6 +128,7 @@ class EntityLotteryPrizePaymentServiceTest extends TestCase
             'presencial_payments_enabled' => true,
             'funds_status' => EntityLotteryPrizeSetting::FUNDS_CONFIRMED,
             'contract_status' => EntityLotteryPrizeSetting::CONTRACT_SIGNED,
+            'presencial_contact_address' => 'Calle Mayor 1',
             'blocked_user_message' => EntityLotteryPrizeSetting::DEFAULT_BLOCKED_MESSAGE,
             'unlocked_user_message' => EntityLotteryPrizeSetting::DEFAULT_UNLOCKED_MESSAGE,
         ]);
@@ -137,8 +154,8 @@ class EntityLotteryPrizePaymentServiceTest extends TestCase
 
         $result = $service->evaluateOnlineCollection($participation, 292.0);
 
-        $this->assertTrue($result['cobrable']);
-        $this->assertFalse($result['payment_blocked']);
+        $this->assertFalse($result['cobrable']);
+        $this->assertSame('mode_presencial', $result['block_reason']);
     }
 
     public function test_digital_under_presencial_mode_blocked_until_activated(): void

@@ -117,6 +117,51 @@ class User extends Authenticatable
     }
 
     /**
+     * Indica si esta cuenta de panel debe bloquearse como email de gestor de entidad.
+     * Las cuentas de sociedad/entidad se bloquean; si la administración pertenece a un
+     * autónomo (NIF de persona física: DNI/NIE), se permite usar su email personal.
+     */
+    public function isRestrictedPanelAccountForEntityManager(?int $targetEntityId = null): bool
+    {
+        if (! $this->isPanelAccount()) {
+            return false;
+        }
+
+        if ($this->panel_account_type === 'entity') {
+            return $targetEntityId === null || (int) $this->panel_account_id !== $targetEntityId;
+        }
+
+        if ($this->panel_account_type === 'administration') {
+            $admin = Administration::query()->find($this->panel_account_id);
+            if ($admin) {
+                $nif = strtoupper(preg_replace('/[\s\-]/', '', trim((string) $admin->nif_cif)));
+                if (preg_match('/^(?:[0-9]{8}[A-Z]|[XYZ][0-9]{7}[A-Z])$/', $nif) === 1) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Busca otro usuario activo/real (no técnico @no-login) que ya tenga el mismo NIF/CIF.
+     */
+    public static function findDuplicatePersonByNif(?string $nif, ?int $excludeUserId = null): ?self
+    {
+        $normalized = strtoupper(preg_replace('/[\s\-]/', '', trim((string) $nif)));
+        if ($normalized === '') {
+            return null;
+        }
+
+        return static::query()
+            ->when($excludeUserId !== null, fn (Builder $q) => $q->where('id', '!=', $excludeUserId))
+            ->whereRaw("LOWER(TRIM(COALESCE(email, ''))) NOT LIKE '%@no-login.partilot.local'")
+            ->whereRaw("UPPER(REPLACE(REPLACE(TRIM(COALESCE(nif_cif, '')), '-', ''), ' ', '')) = ?", [$normalized])
+            ->first();
+    }
+
+    /**
      * Registro legacy o técnico usado solo como gestor de contacto de administración.
      * No debe listarse, iniciar sesión ni reutilizarse como vendedor/gestor de entidad.
      */
@@ -173,38 +218,69 @@ class User extends Authenticatable
     {
         return $this->isSuperAdmin()
             || $this->isPanelAccount()
-            || $this->isAdministration();
+            || $this->isAdministration()
+            || ($this->push_notifications === false || $this->push_notifications === 0);
+    }
+
+    public function wantsPromoCampaigns(): bool
+    {
+        return (bool) ($this->promo_campaigns ?? false);
+    }
+
+    public function scopePromoOptIn($query)
+    {
+        return $query->where('promo_campaigns', true);
     }
 
     /**
-     * Imagen de administración o entidad para el header (cuenta panel).
+     * Imagen de administración o entidad para el header (cuenta panel o gestor/administrador).
      */
     public function panelAccountHeaderImageUrl(): ?string
     {
-        if (! $this->isPanelAccount() || ! $this->panel_account_id) {
-            return null;
-        }
+        if ($this->isPanelAccount() && $this->panel_account_id) {
+            if ($this->panel_account_type === 'administration') {
+                $adm = Administration::query()->find($this->panel_account_id);
+                if ($adm && $adm->image && is_file(public_path('images/'.$adm->image))) {
+                    return asset('images/'.$adm->image);
+                }
 
-        if ($this->panel_account_type === 'administration') {
-            $adm = Administration::query()->find($this->panel_account_id);
-            if ($adm && $adm->image && is_file(public_path('images/'.$adm->image))) {
-                return asset('images/'.$adm->image);
+                return null;
+            }
+
+            if ($this->panel_account_type === 'entity') {
+                $entity = Entity::query()->find($this->panel_account_id);
+                if ($entity && $entity->image && is_file(public_path('uploads/'.$entity->image))) {
+                    return asset('uploads/'.$entity->image);
+                }
+
+                return null;
+            }
+
+            if ($this->panel_account_type === self::PANEL_ACCOUNT_PRINT_SHOP) {
+                return url('icons_/diseno.svg');
             }
 
             return null;
         }
 
-        if ($this->panel_account_type === 'entity') {
-            $entity = Entity::query()->find($this->panel_account_id);
-            if ($entity && $entity->image && is_file(public_path('uploads/'.$entity->image))) {
-                return asset('uploads/'.$entity->image);
+        if ($this->isEntity() && ! $this->isPanelAccount()) {
+            $entityId = \App\Support\ActiveEntityContext::activeEntityId($this) ?? $this->implicitEntityId();
+            if ($entityId) {
+                $entity = Entity::query()->find($entityId);
+                if ($entity && $entity->image && is_file(public_path('uploads/'.$entity->image))) {
+                    return asset('uploads/'.$entity->image);
+                }
             }
-
-            return null;
         }
 
-        if ($this->panel_account_type === self::PANEL_ACCOUNT_PRINT_SHOP) {
-            return url('icons_/diseno.svg');
+        if ($this->isAdministration() && ! $this->isPanelAccount()) {
+            $administrationId = $this->implicitAdministrationId();
+            if ($administrationId) {
+                $adm = Administration::query()->find($administrationId);
+                if ($adm && $adm->image && is_file(public_path('images/'.$adm->image))) {
+                    return asset('images/'.$adm->image);
+                }
+            }
         }
 
         return null;

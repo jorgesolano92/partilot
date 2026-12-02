@@ -72,6 +72,7 @@ Route::get('/notifications/firebase-config', [NotificationController::class, 'ge
 
 // Resultados de lotería (públicos, para pestaña Sorteos en app)
 Route::get('/lottery/results', [LotteryController::class, 'apiGetAllResults']);
+Route::get('/app/sync-status', [\App\Http\Controllers\AppSyncController::class, 'syncStatus']);
 
 // Comprobar número (app móvil: escrutinio de un número)
 Route::post('/scrutiny/generate', [ScrutinyController::class, 'generateScrutiny']);
@@ -132,6 +133,9 @@ Route::middleware('auth.api')->group(function () {
     // PERFIL Y USUARIO
     // ========================================================================
     Route::prefix('profile')->group(function () {
+        Route::get('/', [UserController::class, 'apiGetProfile']);
+        Route::put('/', [UserController::class, 'apiUpdateProfile']);
+        Route::post('/avatar', [UserController::class, 'apiUploadAvatar']);
     });
     
     // ========================================================================
@@ -340,7 +344,7 @@ Route::middleware('auth.api')->group(function () {
         // Registrar cobro (marca como cobradas)
         Route::post('/cobro', [ParticipationController::class, 'apiRegistrarCobro']);
         // Registrar donación (marca como donadas y genera código de recarga)
-        Route::post('/donacion', [ParticipationController::class, 'apiRegistrarDonacion']);
+        Route::post('/donacion', [ParticipationController::class, 'apiRegistrarDonacion'])->middleware('throttle:6,1');
         // Consultar participación por referencia (antes de vincular)
         Route::get('/participations/check', [ParticipationController::class, 'apiCheckByReference']);
         // Vincular participación a la cartera (guardar user id en buyer_name)

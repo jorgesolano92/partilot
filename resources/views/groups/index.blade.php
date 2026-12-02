@@ -5,7 +5,7 @@
 @section('content')
 
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-list-page">
     
     <div class="row">
         <div class="col-12">
@@ -20,71 +20,92 @@
         </div>
     </div>     
 
-    <div class="row">
+    <div class="row pl-list-row">
         <div class="col-12">
-            <div class="card">
+            <div class="card pl-list-card">
                 <div class="card-body">
 
                     @if($groups->count() > 0)
-                        <h4 class="header-title">
+                        <div class="pl-list-body">
+                            <div class="pl-list-toolbar">
+                                <div class="pl-list-filters">
+                                    <select class="form-select pl-filter-select" data-pl-filter-col="4" data-placeholder="Entidad" aria-label="Filtrar por entidad">
+                                        <option value="">Entidad</option>
+                                    </select>
+                                    <select class="form-select pl-filter-select" data-pl-filter-col="5" data-placeholder="Provincia" aria-label="Filtrar por provincia">
+                                        <option value="">Provincia</option>
+                                    </select>
+                                    <div class="pl-list-search-wrap">
+                                        <i class="ri-search-line"></i>
+                                        <input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar grupos">
+                                    </div>
+                                </div>
 
-                            <div class="float-start d-flex align-items-start">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Provincia">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Localidad">
-                                <input type="text" class="form-control" placeholder="Estatus">
+                                <div class="pl-list-actions">
+                                    <a href="{{url('sellers?table=1')}}" class="btn btn-light rounded-pill px-3" style="height:38px;display:inline-flex;align-items:center;gap:6px;border:1px solid #dde2ec;font-weight:600;font-size:0.84rem;">
+                                        <img src="{{url('icons_/vendedores.svg')}}" alt="" width="16">
+                                        Vendedores
+                                    </a>
+                                    <a href="{{route('groups.create')}}" class="btn pl-add-btn"><i class="ri-add-line"></i> Añadir</a>
+                                </div>
                             </div>
 
-                            <a href="{{route('groups.create')}}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark float-end"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                            <div class="pl-table-wrap">
+                                <table id="example2" class="table pl-table nowrap w-100">
+                                    <thead>
+                                        <tr>
+                                            <th class="pl-col-check no-sort"><input type="checkbox" class="form-check-input pl-check-all" aria-label="Seleccionar todos"></th>
+                                            <th>ID</th>
+                                            <th>Nombre del Grupo</th>
+                                            <th>Vendedores</th>
+                                            <th>Entidad</th>
+                                            <th>Provincia</th>
+                                            <th class="no-sort text-end"></th>
+                                        </tr>
+                                    </thead>
+                                
+                                    <tbody>
+                                        @foreach($groups as $group)
+                                        <tr>
+                                            <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $group->id }}" aria-label="Seleccionar grupo"></td>
+                                            <td><span class="pl-id-link">#GR{{ str_pad($group->id, 4, '0', STR_PAD_LEFT) }}</span></td>
+                                            <td>{{ $group->name }}</td>
+                                            <td>{{ $group->sellers_count }}</td>
+                                            <td>{{ $group->entity->name ?? 'N/A' }}</td>
+                                            <td>{{ $group->province ?? 'N/A' }}</td>
+                                            <td class="text-end no-click">
+                                                <div class="pl-row-actions">
+                                                    <a href="{{ route('groups.edit', $group->id) }}" class="pl-row-action-btn" title="Editar"><img src="{{url('assets/form-groups/edit.svg')}}" alt=""></a>
+                                                    <form action="{{ route('groups.destroy', $group->id) }}" method="POST" style="display: inline;"
+                                                        data-partilot-confirm="¿Estás seguro de que quieres eliminar este grupo?"
+                                                        data-partilot-confirm-title="Eliminar grupo"
+                                                        data-partilot-confirm-ok="Eliminar">
+                                                        @csrf
+                                                        @method('DELETE')
+                                                        <button type="submit" class="pl-row-delete-btn" title="Eliminar">
+                                                            <i class="ri-delete-bin-6-line"></i>
+                                                        </button>
+                                                    </form>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
 
-                        </h4>
-
-                        <div style="clear: both;"></div>
-
-                        <br>
-
-                        <table id="example2" class="table table-striped nowrap w-100">
-                            <thead class="filters">
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Nombre del Grupo</th>
-                                    <th>Vendedores</th>
-                                    <th>Entidad</th>
-                                    <th>Provincia</th>
-                                    <th class="no-filter">Acciones</th>
-                                </tr>
-                            </thead>
-                        
-                            <tbody>
-                                @foreach($groups as $group)
-                                <tr>
-                                    <td><a href="#">#GR{{ str_pad($group->id, 4, '0', STR_PAD_LEFT) }}</a></td>
-                                    <td>{{ $group->name }}</td>
-                                    <td>{{ $group->sellers_count }}</td>
-                                    <td>{{ $group->entity->name ?? 'N/A' }}</td>
-                                    <td>{{ $group->province ?? 'N/A' }}</td>
-                                    <td class="text-end">
-                                        <a href="{{ route('groups.edit', $group->id) }}" class="btn btn-sm btn-light"><img src="{{url('assets/form-groups/edit.svg')}}" alt="" width="12"></a>
-                                        <form action="{{ route('groups.destroy', $group->id) }}" method="POST" style="display: inline;"
-                                            data-partilot-confirm="¿Estás seguro de que quieres eliminar este grupo?"
-                                            data-partilot-confirm-title="Eliminar grupo"
-                                            data-partilot-confirm-ok="Eliminar">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-sm btn-danger">
-                                                <i class="ri-delete-bin-6-line"></i>
-                                            </button>
-                                        </form>
-                                    </td>
-                                </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-
-                        <br>
-
-                        <a href="{{url('sellers?table=1')}}" style="border-radius: 30px; width: 180px; top: -12px; left: -12px; position: relative;" class="btn btn-md btn-dark">
-                            <img src="{{url('icons_/vendedores_selected.svg')}}" alt="" width="18px" style="position: relative; top: -1px;">
-                         Vendedores</a>
+                            <div class="pl-table-footer">
+                                <span>Page</span>
+                                <div class="pl-page-nav"></div>
+                                <select class="pl-page-size" aria-label="Registros por página">
+                                    <option value="10">10</option>
+                                    <option value="20">20</option>
+                                    <option value="30" selected>30</option>
+                                    <option value="50">50</option>
+                                    <option value="100">100</option>
+                                </select>
+                            </div>
+                        </div>
                     @else
                         <a href="{{url('sellers')}}" style="border-radius: 30px; width: 180px; top: -12px; left: -12px; position: relative;" class="btn btn-md btn-dark float-start">
                             <img src="{{url('icons_/vendedores_selected.svg')}}" alt="" width="18px" style="position: relative; top: -1px;">
@@ -124,97 +145,10 @@
 
 <script>
     
-  function initDatatable() 
-  {
-    $("#example2").DataTable({
-
-      "ordering": false,
-      "sorting": false,
-
-      "scrollX": true, "scrollCollapse": true,
-        orderCellsTop: true,
-        fixedHeader: true,
-        initComplete: function () {
-            var api = this.api();
- 
-            // For each column
-            api
-                .columns()
-                .eq(0)
-                .each(function (colIdx) {
-                    // Set the header cell to contain the input element
-                    var cell = $('.filters th').eq(
-                        $(api.column(colIdx).header()).index()
-                    );
-                    var title = $(cell).text();
-                    if ($(cell).hasClass('no-filter')) {
-                      $(cell).addClass('sorting_disabled').html(title);
-                    }else{
-                      $(cell).addClass('sorting_disabled').html('<input type="text" class="inline-fields" placeholder="' + title + '" />');
-                    }
- 
-                    // On every keypress in this input
-                    $(
-                        'input',
-                        $('.filters th').eq($(api.column(colIdx).header()).index())
-                    )
-                        .off('keyup change')
-                        .on('keyup change', function (e) {
-                            e.stopPropagation();
- 
-                            // Get the search value
-                            $(this).attr('title', $(this).val());
-                            var regexr = '({search})'; //$(this).parents('th').find('select').val();
- 
-                            var cursorPosition = this.selectionStart;
-                            // Search the column for that value
-
-                            // console.log(val.replace(/<select[\s\S]*?<\/select>/,''));
-                            let wSelect = false;
-                            $.each(api.column(colIdx).data(), function(index, val) {
-                               if (val.indexOf('<select') == -1) {
-                                wSelect = false;
-                               }else{
-                                wSelect = true;
-                               }
-                            });
-
-                            // $.each(api
-                            //     .column(colIdx).data(), function(index, val) {
-                            //     console.log(val)
-                            // });
-
-                            api
-                                .column(colIdx)
-                                .search(
-
-                                  (wSelect ?
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((selected' + this.value + ')))')
-                                        : '')
-                                    :
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((' + this.value + ')))')
-                                        : '')),
-
-                                    this.value != '',
-                                    this.value == ''
-                                ).draw()
- 
-                            $(this)
-                                .focus()[0]
-                                .setSelectionRange(cursorPosition, cursorPosition);
-                        });
-                });
-        }
-    });
-  }
-
-  initDatatable();
-
-  setTimeout(()=>{
-    $('.filters .inline-fields:first').trigger('keyup');
-  },100);
+  initPartilotTable({
+    table: '#example2',
+    pageLength: 30
+  });
 
 </script>
 

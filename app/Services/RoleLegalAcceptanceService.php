@@ -134,6 +134,7 @@ class RoleLegalAcceptanceService
         $this->recordManagerAcceptance($manager, $user, $request);
 
         $this->roleNotifications->onManagerAccepted($manager);
+        app(AppInboxNotificationService::class)->closeManagerInvitationNotifications($manager, 'accepted');
 
         return [
             'success' => true,
@@ -460,6 +461,8 @@ class RoleLegalAcceptanceService
             // Si era “principal pendiente” (cambio de responsable), dejar de serlo; si ya era is_primary se conserva.
             'pending_primary' => false,
         ]);
+
+        app(AppInboxNotificationService::class)->closeManagerInvitationNotifications($manager, 'rejected');
 
         return ['success' => true, 'message' => 'Invitación rechazada.'];
     }

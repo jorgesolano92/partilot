@@ -165,11 +165,24 @@ class ParticipationCollection extends Model
                 throw new \RuntimeException('La solicitud no puede confirmarse.');
             }
 
-            app(\App\Services\EntityLotteryPrizePaymentService::class)
-                ->reserveDepositedFundsForVerifiedCollection($collection);
-
             $now = now();
             $participationIds = $collection->items()->pluck('participation_id')->unique()->filter()->values()->all();
+
+            if ($participationIds !== []) {
+                $lockedParticipations = Participation::query()
+                    ->whereIn('id', $participationIds)
+                    ->lockForUpdate()
+                    ->get(['id', 'status', 'collected_at']);
+
+                foreach ($lockedParticipations as $lp) {
+                    if ($lp->collected_at !== null || $lp->status === 'pagada') {
+                        throw new \RuntimeException('Una o más participaciones de esta solicitud ya han sido cobradas.');
+                    }
+                }
+            }
+
+            app(\App\Services\EntityLotteryPrizePaymentService::class)
+                ->reserveDepositedFundsForVerifiedCollection($collection);
 
             $collection->update([
                 'status' => self::STATUS_VERIFIED,
@@ -245,8 +258,8 @@ class ParticipationCollection extends Model
             return;
         }
 
+        // Conservar el registro en estado 'expired' para trazabilidad y soporte (no bloquea nuevas solicitudes).
         $this->update(['status' => self::STATUS_EXPIRED, 'confirmation_token' => null]);
-        $this->delete();
     }
 
     protected function sendVerifiedNotifications(): void

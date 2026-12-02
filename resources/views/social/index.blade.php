@@ -29,7 +29,7 @@
     
 </style>
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-list-page">
     
     <div class="row">
         <div class="col-12">
@@ -44,66 +44,81 @@
         </div>
     </div>     
 
-    <div class="row">
+    <div class="row pl-list-row">
         <div class="col-12">
-            <div class="card">
+            <div class="card pl-list-card">
                 <div class="card-body">
 
-                    <div class="{{count($socialWebs) ? '' : 'd-none'}}">
-                        <h4 class="header-title">
-
-                            <div class="float-start d-flex align-items-start">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Provincia">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Localidad">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Entidad">
-                                <input type="text" class="form-control" placeholder="Status">
+                    <div class="pl-list-body {{count($socialWebs) ? '' : 'd-none'}}">
+                        <div class="pl-list-toolbar">
+                            <div class="pl-list-filters">
+                                <select class="form-select pl-filter-select" data-pl-filter-col="2" data-placeholder="Entidad" aria-label="Filtrar por entidad">
+                                    <option value="">Entidad</option>
+                                </select>
+                                <select class="form-select pl-filter-select" data-pl-filter-col="5" data-placeholder="Status" aria-label="Filtrar por status">
+                                    <option value="">Status</option>
+                                </select>
+                                <div class="pl-list-search-wrap">
+                                    <i class="ri-search-line"></i>
+                                    <input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar webs sociales">
+                                </div>
                             </div>
 
-                            <a href="{{url('social/add')}}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark float-end"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                            <a href="{{url('social/add')}}" class="btn pl-add-btn"><i class="ri-add-line"></i> Añadir</a>
+                        </div>
 
-                        </h4>
-
-                        <div style="clear: both;"></div>
-
-                        <br>
-
-                        <table id="example2" class="table table-striped nowrap w-100">
-                            <thead class="filters">
+                        <div class="pl-table-wrap">
+                            <table id="example2" class="table pl-table nowrap w-100">
+                                <thead>
+                                    <tr>
+                                        <th class="pl-col-check no-sort"><input type="checkbox" class="form-check-input pl-check-all" aria-label="Seleccionar todas"></th>
+                                        <th>Orden ID</th>
+                                        <th>Entidad</th>
+                                        <th>Título</th>
+                                        <th>Descripción</th>
+                                        <th>Status</th>
+                                        <th class="no-sort text-end"></th>
+                                    </tr>
+                                </thead>
+                            
+                                <tbody>
+                                @foreach($socialWebs as $socialWeb)
                                 <tr>
-                                    <th>Orden ID</th>
-                                    <th>Entidad</th>
-                                    <th>Título</th>
-                                    <th>Descripción</th>
-                                    <th>Status</th>
-                                    <th class="no-filter"></th>
+                                    <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $socialWeb->id }}" aria-label="Seleccionar web social"></td>
+                                    <td><span class="pl-id-link">#SW{{ str_pad($socialWeb->id, 4, '0', STR_PAD_LEFT) }}</span></td>
+                                    <td>{{ $socialWeb->entity ? $socialWeb->entity->name : '-' }}</td>
+                                    <td>{{ $socialWeb->title }}</td>
+                                    <td>{{ Str::limit(strip_tags($socialWeb->description), 50) }}</td>
+                                    <td>
+                                        @if($socialWeb->status === 'published')
+                                            <span class="pl-status-pill is-active">Publicado</span>
+                                        @else
+                                            <span class="pl-status-pill is-pending">Pendiente</span>
+                                        @endif
+                                    </td>
+                                    <td class="no-click text-end">
+                                        <div class="pl-row-actions">
+                                            <a href="{{ url('social/edit', $socialWeb->id) }}" class="pl-row-action-btn" title="Editar"><img src="{{url('assets/form-groups/edit.svg')}}" alt=""></a>
+                                            <button type="button" class="pl-row-delete-btn" onclick="deleteSocialWeb({{ $socialWeb->id }})" title="Eliminar"><i class="ri-delete-bin-6-line"></i></button>
+                                        </div>
+                                    </td>
                                 </tr>
-                            </thead>
-                        
-                        
-                            <tbody>
-                            @foreach($socialWebs as $socialWeb)
-                            <tr>
-                                <td>#SW{{ str_pad($socialWeb->id, 4, '0', STR_PAD_LEFT) }}</td>
-                                <td>{{ $socialWeb->entity ? $socialWeb->entity->name : '-' }}</td>
-                                <td>{{ $socialWeb->title }}</td>
-                                <td>{{ Str::limit(strip_tags($socialWeb->description), 50) }}</td>
-                                <td>
-                                    @if($socialWeb->status === 'published')
-                                        <label class="badge bg-success">Publicado</label>
-                                    @else
-                                        <label class="badge bg-warning">Pendiente</label>
-                                    @endif
-                                </td>
-                                <td>
-                                    <a href="{{ url('social/edit', $socialWeb->id) }}" class="btn btn-sm btn-light"><img src="{{url('assets/form-groups/edit.svg')}}" alt="" width="12"></a>
-                                    <button class="btn btn-sm btn-danger" onclick="deleteSocialWeb({{ $socialWeb->id }})"><i class="ri-delete-bin-6-line"></i></button>
-                                </td>
-                            </tr>
-                            @endforeach
-                        </tbody>
-                        </table>
+                                @endforeach
+                                </tbody>
+                            </table>
+                        </div>
 
-                        <br>
+                        <div class="pl-table-footer">
+                            <span>Page</span>
+                            <div class="pl-page-nav"></div>
+                            <select class="pl-page-size" aria-label="Registros por página">
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="30" selected>30</option>
+                                <option value="50">50</option>
+                                <option value="100">100</option>
+                            </select>
+                        </div>
 
                     </div>
 
@@ -164,97 +179,10 @@
 
 <script>
     
-  function initDatatable() 
-  {
-    $("#example2").DataTable({
-
-      "ordering": false,
-      "sorting": false,
-
-      "scrollX": true, "scrollCollapse": true,
-        orderCellsTop: true,
-        fixedHeader: true,
-        initComplete: function () {
-            var api = this.api();
- 
-            // For each column
-            api
-                .columns()
-                .eq(0)
-                .each(function (colIdx) {
-                    // Set the header cell to contain the input element
-                    var cell = $('.filters th').eq(
-                        $(api.column(colIdx).header()).index()
-                    );
-                    var title = $(cell).text();
-                    if ($(cell).hasClass('no-filter')) {
-                      $(cell).addClass('sorting_disabled').html(title);
-                    }else{
-                      $(cell).addClass('sorting_disabled').html('<input type="text" class="inline-fields" placeholder="' + title + '" />');
-                    }
- 
-                    // On every keypress in this input
-                    $(
-                        'input',
-                        $('.filters th').eq($(api.column(colIdx).header()).index())
-                    )
-                        .off('keyup change')
-                        .on('keyup change', function (e) {
-                            e.stopPropagation();
- 
-                            // Get the search value
-                            $(this).attr('title', $(this).val());
-                            var regexr = '({search})'; //$(this).parents('th').find('select').val();
- 
-                            var cursorPosition = this.selectionStart;
-                            // Search the column for that value
-
-                            // console.log(val.replace(/<select[\s\S]*?<\/select>/,''));
-                            let wSelect = false;
-                            $.each(api.column(colIdx).data(), function(index, val) {
-                               if (val.indexOf('<select') == -1) {
-                                wSelect = false;
-                               }else{
-                                wSelect = true;
-                               }
-                            });
-
-                            // $.each(api
-                            //     .column(colIdx).data(), function(index, val) {
-                            //         console.log(val)
-                            // });
-
-                            api
-                                .column(colIdx)
-                                .search(
-
-                                  (wSelect ?
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((selected' + this.value + ')))')
-                                        : '')
-                                    :
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((' + this.value + ')))')
-                                        : '')),
-
-                                    this.value != '',
-                                    this.value == ''
-                                ).draw()
- 
-                            $(this)
-                                .focus()[0]
-                                .setSelectionRange(cursorPosition, cursorPosition);
-                        });
-                });
-        }
-    });
-  }
-
-  initDatatable();
-
-  setTimeout(()=>{
-    $('.filters .inline-fields:first').trigger('keyup');
-  },100);
+  initPartilotTable({
+    table: '#example2',
+    pageLength: 30
+  });
 
   function deleteSocialWeb(id) {
     var run = function () {

@@ -1424,7 +1424,7 @@ class NotificationController extends Controller
         );
 
         $actionable = (bool) ($meta['actionable'] ?? false);
-        if ($kind === 'invitacion_vendedor' && in_array($meta['assignment_state'] ?? '', ['sent', 'pending'], true)) {
+        if (in_array($kind, ['invitacion_vendedor', 'manager_invitation'], true) && in_array($meta['assignment_state'] ?? '', ['sent', 'pending'], true)) {
             $actionable = true;
         }
         if (
@@ -1447,7 +1447,7 @@ class NotificationController extends Controller
             'entidadNombre' => $n->entity?->name ?? ($meta['entidad_nombre'] ?? $n->title),
             'invitadorTexto' => $meta['invitador_texto'] ?? null,
             'entity_image' => $n->entity?->image ?? null,
-            'roleInvitationKey' => $meta['role_invitation_key'] ?? null,
+            'roleInvitationKey' => $meta['role_invitation_key'] ?? $meta['role_key'] ?? null,
             'assignmentState' => $meta['assignment_state'] ?? null,
             'actionable' => $actionable,
             'proposalId' => isset($meta['proposal_id']) ? (int) $meta['proposal_id'] : null,

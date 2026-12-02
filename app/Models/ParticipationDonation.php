@@ -11,20 +11,29 @@ class ParticipationDonation extends Model
     protected $fillable = [
         'user_id',
         'entity_id',
+        'target_administration_id',
+        'sepa_payment_order_id',
+        'code_sepa_paid_at',
         'nombre',
         'apellidos',
         'nif',
         'importe_donacion',
         'importe_codigo',
         'codigo_recarga',
+        'is_orphan_code',
+        'orphan_status',
+        'orphan_assigned_at',
         'anonima',
         'certificado_fiscal',
     ];
 
     protected $casts = [
         'donated_at' => 'datetime',
+        'orphan_assigned_at' => 'datetime',
+        'code_sepa_paid_at' => 'datetime',
         'importe_donacion' => 'decimal:2',
         'importe_codigo' => 'decimal:2',
+        'is_orphan_code' => 'boolean',
         'anonima' => 'boolean',
         'certificado_fiscal' => 'boolean',
     ];
@@ -37,6 +46,27 @@ class ParticipationDonation extends Model
     public function entity(): BelongsTo
     {
         return $this->belongsTo(Entity::class);
+    }
+
+    public function targetAdministration(): BelongsTo
+    {
+        return $this->belongsTo(Administration::class, 'target_administration_id');
+    }
+
+    public function sepaPaymentOrder(): BelongsTo
+    {
+        return $this->belongsTo(SepaPaymentOrder::class, 'sepa_payment_order_id');
+    }
+
+    /**
+     * Códigos de recarga generados pendientes de liquidar por transferencia SEPA a la administración de lotería.
+     */
+    public function scopePendingCodeTransfer($query)
+    {
+        return $query->where('importe_codigo', '>', 0)
+            ->whereNotNull('codigo_recarga')
+            ->where('codigo_recarga', '!=', '')
+            ->whereNull('sepa_payment_order_id');
     }
 
     /**

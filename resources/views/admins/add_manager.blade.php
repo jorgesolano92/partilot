@@ -97,7 +97,7 @@
                     			<h4 class="mb-0 mt-1">
                     				Datos de contacto
                     			</h4>
-                    			<small><i>Todos los campos son obligatorios</i></small>
+                    			<small><i>Nombre, Primer Apellido, NIF/CIF y Email son obligatorios (Segundo Apellido, F. Nacimiento, Teléfono y Comentario son opcionales)</i></small>
 
                     			<div class="form-group mt-2 mb-3 admin-box">
 
@@ -167,7 +167,7 @@
 					                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" type="text" name="name" value="{{ old('name', session('manager.name', '')) }}" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
+					                                    <input class="form-control" type="text" required name="name" value="{{ old('name', session('manager.name', '')) }}" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
 					                                </div>
 				                    			</div>
 	                    					</div>
@@ -181,7 +181,7 @@
 					                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" type="text" name="last_name" value="{{ old('last_name', session('manager.last_name', '')) }}" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
+					                                    <input class="form-control" type="text" required name="last_name" value="{{ old('last_name', session('manager.last_name', '')) }}" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
 					                                </div>
 				                    			</div>
 	                    					</div>
@@ -211,7 +211,7 @@
 					                                        <img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" type="text" name="nif_cif" id="admin-manager-nif-cif" value="{{ old('nif_cif', session('manager.nif_cif', '')) }}" placeholder="B26262626" style="border-radius: 0 30px 30px 0;">
+					                                    <input class="form-control" type="text" required name="nif_cif" id="admin-manager-nif-cif" value="{{ old('nif_cif', session('manager.nif_cif', '')) }}" placeholder="B26262626" style="border-radius: 0 30px 30px 0;">
 					                                </div>
 				                    			</div>
 	                    					</div>
@@ -241,7 +241,7 @@
 					                                        <img src="{{url('assets/form-groups/admin/9.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" type="email" name="email" value="{{ old('email', session('manager.email', '')) }}" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
+					                                    <input class="form-control" type="email" required name="email" value="{{ old('email', session('manager.email', '')) }}" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
 					                                </div>
 				                    			</div>
 	                    					</div>
@@ -268,7 +268,7 @@
 	                    			<h4 class="mb-0 mt-1">
 	                    				Comentarios
 	                    			</h4>
-	                    			<small><i>Puedes añadir un comentario si necesitas añadir información adicional <br> sobre la entidad. Puedes añadir comentarios mas tarde.</i></small>
+	                    			<small><i>Puedes añadir un comentario si necesitas añadir información adicional <br> sobre la administración. Puedes añadir comentarios más tarde.</i></small>
 
 	                    			<div class="row">
 	                    				

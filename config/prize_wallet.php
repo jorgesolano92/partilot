@@ -16,4 +16,10 @@ return [
   | queda bloqueado y debe gestionarse con la entidad (presencial / banco).
   */
   'max_online_prize_per_decimo' => (float) env('PRIZE_WALLET_MAX_ONLINE_PRIZE_PER_DECIMO', 2000),
+
+  /*
+  | Protección saliente hacia Gadmin (generación de códigos prepago).
+  */
+  'prepago_outbound_per_minute' => (int) env('PRIZE_WALLET_PREPAGO_OUTBOUND_PER_MINUTE', 30),
+  'prepago_circuit_cooldown_seconds' => (int) env('PRIZE_WALLET_PREPAGO_COOLDOWN_SECONDS', 60),
 ];

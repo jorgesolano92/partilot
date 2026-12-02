@@ -5,7 +5,7 @@
 @section('content')
 
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-list-page">
     
     <div class="row">
         <div class="col-12">
@@ -20,9 +20,9 @@
         </div>
     </div>     
 
-    <div class="row">
+    <div class="row pl-list-row">
         <div class="col-12">
-            <div class="card">
+            <div class="card pl-list-card">
                 <div class="card-body">
 
                     @if($errors->any())
@@ -36,63 +36,79 @@
                         </div>
                     @endif
 
-                    <div class="{{ count($users ?? []) > 0 ? '' : 'd-none' }}">
-                        <h4 class="header-title">
-
-                            <div class="float-start d-flex align-items-start">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Nombre">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Apellidos">
-                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Email">
-                                <input type="text" class="form-control" placeholder="Entidad">
+                    <div class="pl-list-body {{ count($users ?? []) > 0 ? '' : 'd-none' }}">
+                        <div class="pl-list-toolbar">
+                            <div class="pl-list-filters">
+                                <select class="form-select pl-filter-select" data-pl-filter-col="6" data-placeholder="Estado" aria-label="Filtrar por estado">
+                                    <option value="">Estado</option>
+                                </select>
+                                <div class="pl-list-search-wrap">
+                                    <i class="ri-search-line"></i>
+                                    <input type="search" class="form-control pl-list-search" data-pl-search placeholder="Búsqueda" aria-label="Buscar usuarios">
+                                </div>
                             </div>
 
-                            <a href="{{ route('users.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark float-end"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                            <div class="pl-list-actions">
+                                <a href="{{ route('users.create') }}" class="btn pl-add-btn"><i class="ri-add-line"></i> Añadir</a>
+                                <button type="button" class="pl-bulk-delete-btn d-none" title="Eliminar seleccionados" aria-label="Eliminar usuarios seleccionados"><i class="ri-delete-bin-6-line"></i></button>
+                            </div>
+                        </div>
 
-                        </h4>
-
-                        <div style="clear: both;"></div>
-
-                        <br>
-
-                        <table id="example2" class="table table-striped nowrap w-100">
-                            <thead class="filters">
-                                <tr>
-                                    <th>Order ID</th>
-                                    <th>Usuario</th>
-                                    <th>Email</th>
-                                    <th>Teléfono</th>
-                                    <th>Importe Pend.</th>
-                                    <th>Estado</th>
-                                    <th class="no-filter">Acciones</th>
-                                </tr>
-                            </thead>
-                        
-                            <tbody>
-                                @if(isset($users))
-                                    @foreach($users as $user)
-                                    <tr class="row-clickable" data-href="{{ route('users.show', $user->id) }}" style="cursor: pointer;">
-                                        <td><a href="{{ route('users.show', $user->id) }}" class="text-dark text-decoration-none">#US{{ str_pad($user->id, 4, '0', STR_PAD_LEFT) }}</a></td>
-                                        <td>{{ $user->name ?? 'N/A' }} {{ $user->last_name ?? '' }} {{ $user->last_name2 ?? '' }}</td>
-                                        <td>{{ $user->email ?? 'N/A' }}</td>
-                                        <td>{{ $user->phone ?? 'N/A' }}</td>
-                                        <td>0,00€</td>
-                                        <td>
-                                            <span class="badge bg-{{ $user->status ? 'success' : 'danger' }}">
-                                                {{ $user->status ? 'Activo' : 'Inactivo' }}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            <a href="{{ route('users.show', $user->id) }}" class="btn btn-sm btn-light"><img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12"></a>
-                                            <a href="{{ route('users.edit', $user->id) }}" class="btn btn-sm btn-light"><img src="{{url('assets/form-groups/edit.svg')}}" alt="" width="12"></a>
-                                            <button class="btn btn-sm btn-danger delete-btn" data-id="{{$user->id}}" data-name="{{$user->name}}"><i class="ri-delete-bin-6-line"></i></button>
-                                        </td>
+                        <div class="pl-table-wrap">
+                            <table id="example2" class="table pl-table nowrap w-100">
+                                <thead>
+                                    <tr>
+                                        <th class="pl-col-check no-sort"><input type="checkbox" class="form-check-input pl-check-all" aria-label="Seleccionar todos"></th>
+                                        <th>Order ID</th>
+                                        <th>Usuario</th>
+                                        <th>Email</th>
+                                        <th>Teléfono</th>
+                                        <th>Importe Pend.</th>
+                                        <th>Estado</th>
+                                        <th class="no-sort text-end"></th>
                                     </tr>
-                                    @endforeach
-                                @endif
-                            </tbody>
-                        </table>
+                                </thead>
+                            
+                                <tbody>
+                                    @if(isset($users))
+                                        @foreach($users as $user)
+                                        <tr class="row-clickable" data-href="{{ route('users.show', $user->id) }}" style="cursor: pointer;">
+                                            <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $user->id }}" aria-label="Seleccionar usuario"></td>
+                                            <td><a href="{{ route('users.show', $user->id) }}" class="pl-id-link">#US{{ str_pad($user->id, 4, '0', STR_PAD_LEFT) }}</a></td>
+                                            <td>{{ $user->name ?? 'N/A' }} {{ $user->last_name ?? '' }} {{ $user->last_name2 ?? '' }}</td>
+                                            <td>{{ $user->email ?? 'N/A' }}</td>
+                                            <td>{{ $user->phone ?? 'N/A' }}</td>
+                                            <td>0,00€</td>
+                                            <td>
+                                                <span class="pl-status-pill {{ $user->status ? 'is-active' : 'is-inactive' }}">
+                                                    {{ $user->status ? 'Activo' : 'Inactivo' }}
+                                                </span>
+                                            </td>
+                                            <td class="no-click text-end" style="cursor: default;">
+                                                <div class="pl-row-actions">
+                                                    <a href="{{ route('users.show', $user->id) }}" class="pl-row-action-btn" title="Ver" onclick="event.stopPropagation();"><img src="{{url('assets/form-groups/eye.svg')}}" alt=""></a>
+                                                    <a href="{{ route('users.edit', $user->id) }}" class="pl-row-action-btn" title="Editar" onclick="event.stopPropagation();"><img src="{{url('assets/form-groups/edit.svg')}}" alt=""></a>
+                                                    <button type="button" class="pl-row-delete-btn delete-btn" data-id="{{$user->id}}" data-name="{{$user->name}}" title="Eliminar"><i class="ri-delete-bin-6-line"></i></button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        @endforeach
+                                    @endif
+                                </tbody>
+                            </table>
+                        </div>
 
-                        <br>
+                        <div class="pl-table-footer">
+                            <span>Page</span>
+                            <div class="pl-page-nav"></div>
+                            <select class="pl-page-size" aria-label="Registros por página">
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="30" selected>30</option>
+                                <option value="50">50</option>
+                                <option value="100">100</option>
+                            </select>
+                        </div>
 
                     </div>
 
@@ -131,105 +147,30 @@
 
 <script>
     
-  function initDatatable() 
-  {
-    $("#example2").DataTable({
+  initPartilotTable({
+    table: '#example2',
+    pageLength: 30,
+    bulkDeleteType: 'user'
+  });
 
-      "ordering": false,
-      "sorting": false,
-
-      "scrollX": true, "scrollCollapse": true,
-        orderCellsTop: true,
-        fixedHeader: true,
-        initComplete: function () {
-            var api = this.api();
- 
-            // For each column
-            api
-                .columns()
-                .eq(0)
-                .each(function (colIdx) {
-                    // Set the header cell to contain the input element
-                    var cell = $('.filters th').eq(
-                        $(api.column(colIdx).header()).index()
-                    );
-                    var title = $(cell).text();
-                    if ($(cell).hasClass('no-filter')) {
-                      $(cell).addClass('sorting_disabled').html(title);
-                    }else{
-                      $(cell).addClass('sorting_disabled').html('<input type="text" class="inline-fields" placeholder="' + title + '" />');
-                    }
- 
-                    // On every keypress in this input
-                    $(
-                        'input',
-                        $('.filters th').eq($(api.column(colIdx).header()).index())
-                    )
-                        .off('keyup change')
-                        .on('keyup change', function (e) {
-                            e.stopPropagation();
- 
-                            // Get the search value
-                            $(this).attr('title', $(this).val());
-                            var regexr = '({search})'; //$(this).parents('th').find('select').val();
- 
-                            var cursorPosition = this.selectionStart;
-                            // Search the column for that value
-
-                            // console.log(val.replace(/<select[\s\S]*?<\/select>/,''));
-                            let wSelect = false;
-                            $.each(api.column(colIdx).data(), function(index, val) {
-                               if (val.indexOf('<select') == -1) {
-                                wSelect = false;
-                               }else{
-                                wSelect = true;
-                               }
-                            });
-
-                            // $.each(api
-                            //     .column(colIdx).data(), function(index, val) {
-                            //     console.log(val)
-                            // });
-
-                            api
-                                .column(colIdx)
-                                .search(
-
-                                  (wSelect ?
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((selected' + this.value + ')))')
-                                        : '')
-                                    :
-                                      (this.value != ''
-                                        ? regexr.replace('{search}', '(((' + this.value + ')))')
-                                        : '')),
-
-                                    this.value != '',
-                                    this.value == ''
-                                ).draw()
- 
-                            $(this)
-                                .focus()[0]
-                                .setSelectionRange(cursorPosition, cursorPosition);
-                        });
-                });
-        }
-    });
-  }
-
-  initDatatable();
-
-  setTimeout(()=>{
-    $('.filters .inline-fields:first').trigger('keyup');
-  },100);
+  // Hacer las filas clickeables (excepto la columna de acciones)
+  $(document).on('click', '#example2 tbody tr.row-clickable', function(e) {
+    if ($(e.target).closest('td.no-click').length) return;
+    if ($(e.target).is('a') || $(e.target).is('button') || $(e.target).closest('a').length || $(e.target).closest('button').length) return;
+    var href = $(this).data('href');
+    if (href) window.location.href = href;
+  });
 
   // Eliminar usuario
-  $('.delete-btn').on('click', function() {
+  $('.delete-btn').on('click', function(e) {
+    e.stopPropagation();
     var id = $(this).data('id');
     var name = $(this).data('name');
+    $('#delete-warning').addClass('d-none');
+    $('#delete-message').text('');
     $('#delete-modal').modal('show');
     $('#delete-item-name').text(name);
-    $('#confirm-delete').data('id', id).data('type', 'user');
+    $('#confirm-delete').removeData('ids').data('id', id).data('type', 'user');
   });
 
 </script>

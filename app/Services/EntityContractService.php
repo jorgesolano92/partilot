@@ -326,6 +326,12 @@ class EntityContractService
                     ],
                     context: ['entity_id' => $entity->id],
                 );
+
+                try {
+                    app(AppInboxNotificationService::class)->notifyManagerInvitation($manager, $entity);
+                } catch (\Throwable $notifyEx) {
+                    \Log::warning('Inbox invitación gestor tras firma entidad '.$entity->id.': '.$notifyEx->getMessage());
+                }
             } catch (\Throwable $e) {
                 \Log::warning('Fallo enviando invitación gestor tras firma entidad '.$entity->id.': '.$e->getMessage());
             }

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 
 use App\Http\Requests\CreateAdmin;
 use App\Models\Administration;
@@ -33,19 +34,21 @@ class AdministratorController extends Controller
     public function create()
     {
         [$provinces, $provinceCityMap] = $this->getProvinceCityData();
-        return view('admins.add', compact('provinces', 'provinceCityMap'));
+        $cityPostalCodeMap = $this->getCityPostalCodeMap();
+        return view('admins.add', compact('provinces', 'provinceCityMap', 'cityPostalCodeMap'));
     }
 
-    public function edit($id)
+    public function edit(int|string $id)
     {
         $administration = Administration::with('manager')
             ->forUser(auth()->user())
             ->findOrFail($id);
         [$provinces, $provinceCityMap] = $this->getProvinceCityData();
-        return view('admins.edit', compact('administration', 'provinces', 'provinceCityMap'));
+        $cityPostalCodeMap = $this->getCityPostalCodeMap();
+        return view('admins.edit', compact('administration', 'provinces', 'provinceCityMap', 'cityPostalCodeMap'));
     }
 
-    public function update(Request $request, $id)
+    public function update(Request $request, int|string $id)
     {
         $administration = Administration::forUser(auth()->user())->findOrFail($id);
 
@@ -86,7 +89,7 @@ class AdministratorController extends Controller
             ],
             'status' => 'nullable|in:-1,0,1,3',
             'panel_password' => 'nullable|string|min:8|confirmed',
-            ...SecureImageUpload::rules('image'),
+            ...SecureImageUpload::logoRules('image'),
         ], [
             'admin_number.regex' => 'Se requieren exactamente 9 dígitos numéricos (ejemplo: 260000001). No se admiten letras, espacios ni símbolos.',
             'receiving.regex' => 'El número de receptor debe tener exactamente 5 dígitos.',
@@ -96,7 +99,7 @@ class AdministratorController extends Controller
         // Validar IBAN completo solo si se proporciona cuenta
         if ($accountValue) {
             $iban = 'ES' . $accountValue;
-            $validator = \Validator::make(['iban' => $iban], [
+            $validator = Validator::make(['iban' => $iban], [
                 'iban' => [new \App\Rules\SpanishIban],
             ]);
 
@@ -144,7 +147,7 @@ class AdministratorController extends Controller
         ];
 
         if ($request->file('image')) {
-            $data['image'] = SecureImageUpload::store($request->file('image'), 'images');
+            $data['image'] = SecureImageUpload::storeOptimizedLogo($request->file('image'), 'images');
         }
 
         $previousStatus = $administration->status;
@@ -219,6 +222,7 @@ class AdministratorController extends Controller
             );
         }
 
+        /** @var User $panelUser */
         $panelUser = User::query()
             ->where('panel_account_type', 'administration')
             ->where('panel_account_id', $administration->id)
@@ -228,7 +232,7 @@ class AdministratorController extends Controller
             $log = app(CommunicationEmailService::class)->sendAndLog(
                 recipientEmail: $recipientEmail,
                 recipientRole: 'gestor_administracion',
-                recipientUser: $panelUser,
+                recipientUser: $panelUser instanceof User ? $panelUser : null,
                 messageType: 'administration_welcome',
                 templateKey: null,
                 mailClass: AdministrationWelcomeMail::class,
@@ -236,7 +240,7 @@ class AdministratorController extends Controller
                 context: ['administration_id' => $administration->id],
             );
         } catch (\Throwable $e) {
-            \Log::warning('Fallo enviando acceso panel administración: '.$e->getMessage());
+            Log::warning('Fallo enviando acceso panel administración: '.$e->getMessage());
 
             return back()->with('error', 'No se pudo tramitar el envío del correo. Inténtelo más tarde o revise la configuración de correo.');
         }
@@ -269,7 +273,7 @@ class AdministratorController extends Controller
         return back()->with('success', 'Se ha enviado el correo con el enlace para firmar el contrato SaaS.');
     }
 
-    public function editApi($id)
+    public function editApi(int|string $id)
     {
         $administration = Administration::forUser(auth()->user())->findOrFail($id);
         $partilotDefaultAvailable = app(\App\Services\PrepagoCodigosService::class)->partilotConfigIsComplete();
@@ -277,7 +281,7 @@ class AdministratorController extends Controller
         return view('admins.edit_api', compact('administration', 'partilotDefaultAvailable'));
     }
 
-    public function updateApi(Request $request, $id)
+    public function updateApi(Request $request, int|string $id)
     {
         $administration = Administration::forUser(auth()->user())->findOrFail($id);
 
@@ -333,7 +337,7 @@ class AdministratorController extends Controller
             'account' => $accountValue ? ('ES' . $accountValue) : null,
         ];
         if ($request->file('image')) {
-            $data['image'] = SecureImageUpload::store($request->file('image'), 'images');
+            $data['image'] = SecureImageUpload::storeOptimizedLogo($request->file('image'), 'images');
         }
 
         $request->session()->put('administration', $data);
@@ -359,10 +363,11 @@ class AdministratorController extends Controller
             'name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
             'last_name2' => 'nullable|string|max:255',
-            'nif_cif' => ['nullable', 'string', 'max:20', new \App\Rules\SpanishDocument],
+            'nif_cif' => ['required', 'string', 'max:20', new \App\Rules\SpanishDocument],
             'birthday' => ValidCalendarDate::birthday(false),
             'phone' => 'nullable|string|max:20',
             'email' => 'required|email|max:255',
+            'comment' => 'nullable|string|max:2000',
         ]);
 
         $panelEmail = trim((string) $administrationData['email']);
@@ -435,6 +440,7 @@ class AdministratorController extends Controller
                     'nif_cif' => $request->input('nif_cif') ?: null,
                     'birthday' => $request->input('birthday') ?: null,
                     'phone' => $request->input('phone') ?: null,
+                    'comment' => $request->input('comment') ?: null,
                 ]);
 
                 return $newAdministration;
@@ -465,7 +471,7 @@ class AdministratorController extends Controller
     /**
      * Asignar gestor principal cuando ya no existe (p. ej. usuario eliminado).
      */
-    public function assignPrimaryManager(Request $request, $id)
+    public function assignPrimaryManager(Request $request, int|string $id)
     {
         $administration = Administration::forUser(auth()->user())->findOrFail($id);
 
@@ -527,7 +533,7 @@ class AdministratorController extends Controller
             ->with('success', 'Gestor principal registrado correctamente.');
     }
 
-    private function sanitizeIbanAccount($value): ?string
+    private function sanitizeIbanAccount(mixed $value): ?string
     {
         if ($value === null || trim($value) === '') {
             return null;
@@ -537,6 +543,22 @@ class AdministratorController extends Controller
         $digits = preg_replace('/\D/', '', $raw);
 
         return $digits !== '' ? $digits : null;
+    }
+
+    private function getCityPostalCodeMap(): array
+    {
+        try {
+            return Cache::rememberForever('es_city_postal_codes_map', function () {
+                $path = 'catalogs/es_city_postal_codes.json';
+                if (! Storage::disk('local')->exists($path)) {
+                    return [];
+                }
+                $decoded = json_decode((string) Storage::disk('local')->get($path), true);
+                return is_array($decoded) ? $decoded : [];
+            });
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 
     private function getProvinceCityData(): array

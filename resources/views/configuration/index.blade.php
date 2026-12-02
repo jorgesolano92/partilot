@@ -343,6 +343,18 @@
                     </a>
                 @endif
 
+                @if($section == 'codigos-huerfanos')
+                    <div class="form-wizard-element active">
+                        <img src="{{ url($configIcons['codigos-recarga']) }}" alt="">
+                        <label>Códigos Huérfanos</label>
+                    </div>
+                @else
+                    <a href="{{ url('/configuration?section=codigos-huerfanos') }}" class="form-wizard-element text-decoration-none" style="color: inherit;">
+                        <img src="{{ url($configIcons['codigos-recarga']) }}" alt="">
+                        <label>Códigos Huérfanos</label>
+                    </a>
+                @endif
+
                 <div class="configuration-menu-sep"></div>
 
                 @if($section == 'notificaciones')
@@ -386,6 +398,8 @@
                         @include('configuration.sections.ordenes-pago-entidades')
                     @elseif($section == 'codigos-recarga')
                         @include('configuration.sections.codigos-recarga')
+                    @elseif($section == 'codigos-huerfanos')
+                        @include('configuration.sections.codigos-huerfanos')
                     @elseif($section == 'notificaciones')
                         @include('configuration.sections.notificaciones')
                     @else

@@ -20,6 +20,9 @@ class Kernel extends ConsoleKernel
         $schedule->command('pdf:cleanup')->dailyAt('03:00');
         // $schedule->command('sipart:pending-payments-check')->dailyAt('08:00');
         $schedule->command('sipart:lottery-deadline-reminder')->dailyAt('09:00');
+        $schedule->command('sipart:seller-deadline-reminder')->dailyAt('09:05');
+        $schedule->command('sipart:economic-payment-reminder')->dailyAt('09:10');
+        $schedule->command('sipart:notify-missing-entity-iban')->dailyAt('09:15');
         $schedule->command('sipart:send-role-invitation-reminders')->hourly();
         $schedule->command('sipart:process-account-deletions')->dailyAt('03:30');
         $schedule->command('sipart:lottery-deadline-closure')

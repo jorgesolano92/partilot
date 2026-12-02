@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Mail\ParticipationAssignmentAcceptedEntityMail;
 use App\Mail\ParticipationAssignmentMail;
 use App\Mail\ParticipationAssignmentProposalMail;
+use App\Mail\ParticipationAssignmentRejectedEntityMail;
 use App\Models\EmailCommunicationLog;
 use App\Models\Entity;
 use App\Models\LegalAcceptance;
@@ -226,6 +227,7 @@ class ParticipationAssignmentReceiptService
         ]);
 
         $proposal->load(['seller.entities', 'entity', 'lottery']);
+        Participation::clearPendingProposalCache();
 
         $this->sendProposalEmail($proposal);
 
@@ -385,6 +387,7 @@ class ParticipationAssignmentReceiptService
         }
 
         $this->sendPostAcceptanceEmails($seller, $assignedIds, $proposal);
+        Participation::clearPendingProposalCache();
 
         try {
             $inbox = app(AppInboxNotificationService::class);
@@ -412,6 +415,7 @@ class ParticipationAssignmentReceiptService
     public function rejectByToken(string $token): array
     {
         $proposal = ParticipationAssignmentProposal::query()
+            ->with(['seller.user', 'seller.entities', 'entity.manager.user', 'lottery'])
             ->where('token', $token)
             ->first();
 
@@ -457,13 +461,17 @@ class ParticipationAssignmentReceiptService
             'status' => ParticipationAssignmentProposal::STATUS_REJECTED,
             'responded_at' => now(),
         ]);
+        Participation::clearPendingProposalCache();
 
         try {
-            app(AppInboxNotificationService::class)
-                ->closeParticipationAssignmentProposalNotifications((int) $proposal->id, 'rejected');
+            $inbox = app(AppInboxNotificationService::class);
+            $inbox->closeParticipationAssignmentProposalNotifications((int) $proposal->id, 'rejected');
+            $inbox->notifyParticipationAssignmentRejectedToEntityManager($proposal);
         } catch (\Throwable $e) {
-            Log::warning('Inbox close assignment proposal after reject: '.$e->getMessage());
+            Log::warning('Inbox close/notify assignment proposal after reject: '.$e->getMessage());
         }
+
+        $this->sendPostRejectionEmail($proposal);
 
         return [
             'type' => 'success',
@@ -644,6 +652,43 @@ class ParticipationAssignmentReceiptService
             );
         } catch (\Throwable $e) {
             Log::warning('Fallo enviando aviso a entidad por recibo aceptado: '.$e->getMessage());
+        }
+    }
+
+    private function sendPostRejectionEmail(ParticipationAssignmentProposal $proposal): void
+    {
+        $seller = $proposal->seller;
+        $entity = $proposal->entity ?? $seller?->entities?->first();
+        if (! $seller instanceof Seller || ! $entity instanceof Entity) {
+            return;
+        }
+
+        $entity->loadMissing('manager.user');
+        $managerUser = $entity->manager?->user;
+        if (! $managerUser || empty($managerUser->email)) {
+            return;
+        }
+
+        try {
+            $this->communicationEmailService->sendAndLog(
+                recipientEmail: (string) $managerUser->email,
+                recipientRole: 'gestor_entidad',
+                recipientUser: $managerUser,
+                messageType: 'participation_assignment_rejected_entity',
+                templateKey: null,
+                mailClass: ParticipationAssignmentRejectedEntityMail::class,
+                mailPayload: [
+                    'proposal_id' => $proposal->id,
+                    'seller_id' => $seller->id,
+                ],
+                context: [
+                    'entity_id' => $entity->id,
+                    'seller_id' => $seller->id,
+                    'proposal_id' => $proposal->id,
+                ],
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Fallo enviando aviso a entidad por asignación rechazada: '.$e->getMessage());
         }
     }
 }

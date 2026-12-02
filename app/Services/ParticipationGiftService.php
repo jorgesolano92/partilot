@@ -20,11 +20,15 @@ class ParticipationGiftService
     ) {}
 
     /**
-     * AUD-094: solo se puede regalar antes de la celebración del sorteo.
+     * AUD-094 / FIN-09: solo se puede regalar antes de la celebración del sorteo
+     * y únicamente participaciones digitales puras (nunca físicas digitalizadas).
      */
     public function assertGiftableBeforeDraw(Participation $participation): void
     {
         $participation->loadMissing('set.reserve.lottery');
+        if (app(LotteryDigitalizationService::class)->isPhysicalParticipation($participation)) {
+            throw new \InvalidArgumentException('Las participaciones físicas digitalizadas no se pueden regalar.');
+        }
         $drawDate = $participation->set?->reserve?->lottery?->draw_date;
         if ($drawDate && Carbon::parse($drawDate)->startOfDay()->isPast()) {
             throw new \InvalidArgumentException('No se pueden regalar participaciones de un sorteo ya celebrado.');
@@ -224,11 +228,40 @@ class ParticipationGiftService
                     $gift->status = ParticipationGift::STATUS_EXPIRED;
                     $gift->save();
                     $this->logGiftActivity($gift, 'gift_expired', (int) $gift->from_user_id, 'Regalo caducado sin aceptar antes del sorteo');
+                    $this->notifyGiftExpiredToSender($gift);
                     $count++;
                 }
             });
 
         return $count;
+    }
+
+    protected function notifyGiftExpiredToSender(ParticipationGift $gift): void
+    {
+        if (! $gift->from_user_id) {
+            return;
+        }
+
+        try {
+            $entity = $gift->participation?->set?->entity;
+            $code = (string) ($gift->participation?->participation_code ?? ('#'.$gift->participation_id));
+            $this->inbox->notifyUser(
+                recipientUserId: (int) $gift->from_user_id,
+                entityId: $entity ? (int) $entity->id : null,
+                administrationId: $entity?->administration_id ? (int) $entity->administration_id : null,
+                senderId: (int) $gift->from_user_id,
+                kind: 'regalo_caducado',
+                title: 'Regalo caducado — participación devuelta a tu cartera',
+                message: "Tu regalo de la participación {$code} no fue aceptado antes del sorteo y vuelve a estar disponible en tu cartera.",
+                meta: [
+                    'gift_id' => (int) $gift->id,
+                    'participation_id' => (int) $gift->participation_id,
+                ],
+                sendPush: true,
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('Push regalo caducado: '.$e->getMessage());
+        }
     }
 
     public function notifyGiftReceived(ParticipationGift $gift): void

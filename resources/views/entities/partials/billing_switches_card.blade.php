@@ -3,4 +3,5 @@
     'readonly' => $readonly ?? true,
     'defaults' => $defaults ?? [],
     'formId' => $formId ?? null,
+    'embedded' => $embedded ?? false,
 ])

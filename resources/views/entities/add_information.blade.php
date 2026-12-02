@@ -181,7 +181,7 @@
 	                    			<h4 class="mb-0 mt-1" id="entity-data-title">
 	                    				Datos legales de la entidad
 	                    			</h4>
-	                    			<small><i>Todos los campos son obligatorios</i></small>
+	                    			<small><i>Los campos son obligatorios salvo Logotipo, Segundo apellido del firmante y Comentario (NIF/CIF opcional solo en organizador persona física)</i></small>
 
 	                    			@if (session('error'))
 	                    				<div class="alert alert-warning mt-3">{{ session('error') }}</div>
@@ -213,7 +213,7 @@
 	                    					<br>
 
 	                    					<label style="border-radius: 30px; width: 150px; background-color: #333;" class="btn btn-md btn-dark mt-2"><small>Subir Imágen</small>
-	                    						<input type="file" id="imagenInput" name="image" style="display: none;" accept="image/*">
+	                    						<input type="file" id="imagenInput" name="image" style="display: none;" accept="image/jpeg,image/png,image/gif,image/webp">
 	                    					</label>
 	                    					<button type="button" id="btn-remove-entity-image" style="border-radius: 30px; width: 150px; background-color: transparent; color: #333;" class="btn btn-md btn-dark mt-2"><small>Eliminar Imágen</small></button>
 
@@ -298,7 +298,15 @@
 					                                        <img src="{{url('assets/form-groups/admin/7.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" type="text" name="postal_code" placeholder="C.P." value="{{ old('postal_code', session('entity_information.postal_code')) }}" required style="border-radius: 0 30px 30px 0;">
+					                                    <select class="form-control" name="postal_code" id="entity-postal-code-select" required style="border-radius: 0 30px 30px 0;">
+                                                            <option value="">Seleccionar o escribir C.P.</option>
+                                                            @php
+                                                                $oldOrSessionCp = old('postal_code', session('entity_information.postal_code'));
+                                                            @endphp
+                                                            @if($oldOrSessionCp)
+                                                                <option value="{{ $oldOrSessionCp }}" selected>{{ $oldOrSessionCp }}</option>
+                                                            @endif
+                                                        </select>
 					                                    @error('postal_code')
 					                                        <div class="text-danger small mt-1">{{ $message }}</div>
 					                                    @enderror
@@ -424,7 +432,7 @@
 	                    				<div class="col-4">
 	                    					<div class="form-group mt-2 mb-3">
 	                    						<label class="label-control">Fecha de nacimiento</label>
-	                    						<input class="form-control" type="date" name="signer_birthday" value="{{ old('signer_birthday', session('entity_information.signer_birthday')) }}" style="border-radius: 30px;">
+	                    						<input class="form-control" type="date" name="signer_birthday" value="{{ old('signer_birthday', session('entity_information.signer_birthday')) }}" min="1900-01-01" max="{{ now()->subYears(18)->toDateString() }}" required style="border-radius: 30px;">
 	                    						@error('signer_birthday')<div class="text-danger small mt-1">{{ $message }}</div>@enderror
 	                    					</div>
 	                    				</div>
@@ -553,11 +561,55 @@
 
 	document.addEventListener('DOMContentLoaded', function() {
         const provinceCityMap = @json($provinceCityMap ?? []);
+        const cityPostalCodeMap = @json($cityPostalCodeMap ?? []);
         const provinceSelect = document.getElementById('entity-province-select');
         const citySelect = document.getElementById('entity-city-select');
+        const postalCodeSelect = document.getElementById('entity-postal-code-select');
         const selectedCity = @json(old('city', session('entity_information.city')));
+        const selectedPostalCode = @json(old('postal_code', session('entity_information.postal_code')));
         let provinceTs = null;
         let cityTs = null;
+        let postalCodeTs = null;
+
+        const fillPostalCodes = function(province, city, preselect = '') {
+            if (!postalCodeSelect) return;
+            const key = (province && city) ? `${province}|${city}` : '';
+            const codes = key ? (cityPostalCodeMap[key] || []) : [];
+            const targetValue = preselect || selectedPostalCode || (codes.length === 1 ? codes[0] : '');
+
+            if (postalCodeTs) {
+                postalCodeTs.clear(true);
+                postalCodeTs.clearOptions();
+                codes.forEach(function(cp) {
+                    postalCodeTs.addOption({ value: cp, text: cp });
+                });
+                if (targetValue && !codes.includes(targetValue)) {
+                    postalCodeTs.addOption({ value: targetValue, text: targetValue });
+                }
+                postalCodeTs.refreshOptions(false);
+                if (targetValue) {
+                    postalCodeTs.setValue(targetValue, true);
+                } else {
+                    postalCodeTs.clear(true);
+                }
+                return;
+            }
+            postalCodeSelect.innerHTML = '<option value="">Seleccionar o escribir C.P.</option>';
+            codes.forEach(function(cp) {
+                const opt = document.createElement('option');
+                opt.value = cp;
+                opt.textContent = cp;
+                if (targetValue === cp) opt.selected = true;
+                postalCodeSelect.appendChild(opt);
+            });
+            if (targetValue && !codes.includes(targetValue)) {
+                const opt = document.createElement('option');
+                opt.value = targetValue;
+                opt.textContent = targetValue;
+                opt.selected = true;
+                postalCodeSelect.appendChild(opt);
+            }
+        };
 
         const fillCities = function(province) {
             if (!citySelect) return;
@@ -571,8 +623,10 @@
                 cityTs.refreshOptions(false);
                 if (selectedCity && cities.includes(selectedCity)) {
                     cityTs.setValue(selectedCity, true);
+                    fillPostalCodes(province, selectedCity, '');
                 } else {
                     cityTs.clear(true);
+                    fillPostalCodes(province, '', '');
                 }
                 return;
             }
@@ -586,6 +640,7 @@
             if (selectedCity && cities.includes(selectedCity)) {
                 citySelect.value = selectedCity;
             }
+            fillPostalCodes(province, citySelect.value, '');
         };
 
         if (provinceSelect) {
@@ -601,8 +656,19 @@
                     allowEmptyOption: true,
                     placeholder: 'Seleccionar localidad',
                 }));
+                if (postalCodeSelect) {
+                    postalCodeTs = new TomSelect(postalCodeSelect, window.partilotTomSelectStartsWithOptions({
+                        create: true,
+                        createFilter: /^[0-9]{5}$/,
+                        allowEmptyOption: true,
+                        placeholder: 'Seleccionar o escribir C.P.',
+                    }));
+                }
                 provinceTs.on('change', function(value) {
                     fillCities(value || '');
+                });
+                cityTs.on('change', function(value) {
+                    fillPostalCodes(provinceSelect.value || '', value || '', '');
                 });
                 // Restaurar valores (old/session) tras inicializar TomSelect
                 if (provinceSelect.getAttribute('data-selected') || provinceSelect.value) {
@@ -614,10 +680,14 @@
                 }
                 if (selectedCity) {
                     cityTs.setValue(selectedCity, true);
+                    fillPostalCodes(provinceSelect.value || '', selectedCity, selectedPostalCode || '');
                 }
             } else {
                 provinceSelect.addEventListener('change', function() {
                     fillCities(this.value);
+                });
+                citySelect.addEventListener('change', function() {
+                    fillPostalCodes(provinceSelect.value, this.value, '');
                 });
             }
         }
@@ -714,6 +784,17 @@
 	            signer_last_name: { label: 'Apellido del firmante', test: (v) => v.trim() !== '' },
 	            signer_nif: { label: 'DNI/NIE del firmante', test: (v) => v.trim() !== '' },
 	            signer_email: { label: 'Email del firmante', test: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) },
+	            signer_birthday: {
+	                label: 'Fecha de nacimiento del firmante (mayor de 18 años)',
+	                test: (v) => {
+	                    if (!/^\d{4}-\d{2}-\d{2}$/.test(v.trim())) return false;
+	                    const d = new Date(v.trim() + 'T00:00:00');
+	                    if (Number.isNaN(d.getTime())) return false;
+	                    const limit = new Date();
+	                    limit.setFullYear(limit.getFullYear() - 18);
+	                    return d <= limit;
+	                }
+	            },
 	        };
 
 	        const clearFieldError = function (field) {

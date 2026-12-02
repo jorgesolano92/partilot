@@ -5,12 +5,13 @@ namespace App\Http\Middleware;
 use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Autenticación por token cifrado (sin tabla personal_access_tokens).
- * El token contiene user_id y expiración, firmado con APP_KEY.
+ * El token contiene user_id, jti, pwd_fp y expiración, firmado con APP_KEY.
  */
 class AuthenticateApiToken
 {
@@ -35,7 +36,14 @@ class AuthenticateApiToken
             if (!empty($data['exp']) && $data['exp'] < time()) {
                 return response()->json([
                     'success' => false,
-                'message' => 'Token expirado.'
+                    'message' => 'Token expirado.'
+                ], 401);
+            }
+
+            if (!empty($data['jti']) && Cache::has('revoked_api_token:' . $data['jti'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Sesión cerrada. Inicia sesión de nuevo.'
                 ], 401);
             }
 
@@ -44,6 +52,16 @@ class AuthenticateApiToken
                 return response()->json([
                     'success' => false,
                     'message' => 'Usuario no encontrado.'
+                ], 401);
+            }
+
+            if (
+                !empty($data['pwd_fp']) &&
+                !hash_equals((string) $data['pwd_fp'], substr(hash('sha256', (string) $user->password), 0, 16))
+            ) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'La sesión ha caducado tras el cambio de contraseña.'
                 ], 401);
             }
 

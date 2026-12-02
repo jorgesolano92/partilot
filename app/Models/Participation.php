@@ -110,7 +110,9 @@ class Participation extends Model
     }
 
     /**
-     * Participaciones que deben cobrarse online (nativas 1D/ o físicas digitalizadas en cartera).
+     * Participaciones que exigen cobro online incluso en modo presencial:
+     * solo las digitales nativas (1D/ o sets 100% digitales).
+     * Las físicas digitalizadas en cartera son informativas en modo presencial (se cobran entregando el papel físico).
      */
     public function requiresOnlinePrizeCollection(): bool
     {
@@ -122,12 +124,8 @@ class Participation extends Model
 
         $this->loadMissing('set');
 
-        if (($this->set?->digital_participations ?? 0) > 0
-            && (int) ($this->set?->physical_participations ?? 0) <= 0) {
-            return true;
-        }
-
-        return $this->wallet_mode === self::WALLET_MODE_DIGITAL;
+        return ($this->set?->digital_participations ?? 0) > 0
+            && (int) ($this->set?->physical_participations ?? 0) <= 0;
     }
 
     public function returnedBy()
@@ -181,12 +179,13 @@ class Participation extends Model
     }
 
     /**
-     * Vendidas para escrutinio: definitivas + digitales pendientes de vinculación (venta ya hecha, comprador sin registrar).
+     * Vendidas para escrutinio: definitivas (vendida y pagada) + digitales pendientes de vinculación (venta ya hecha, comprador sin registrar).
+     * Incluye `pagada` para que las participaciones ya cobradas nunca desaparezcan del acta contable ni de un re-escrutinio.
      */
     public function scopeSoldForScrutiny($query)
     {
         return $query->where(function ($q) {
-            $q->where('status', 'vendida')
+            $q->whereIn('status', ['vendida', 'pagada'])
                 ->orWhere(function ($q2) {
                     $q2->where('status', 'reserva_venta_digital')
                         ->whereHas('pendingDigitalSales', function ($pds) {
@@ -392,9 +391,70 @@ class Participation extends Model
         return $code;
     }
 
-    // Método para obtener el estado en español (si último log es returned_by_seller y status disponible → "DISPONIBLE DV")
+    /** @var array<int, bool>|null */
+    private static ?array $pendingProposalParticipationIdsCache = null;
+
+    public static function clearPendingProposalCache(): void
+    {
+        self::$pendingProposalParticipationIdsCache = null;
+    }
+
+    /**
+     * Indica si la participación está actualmente reservada en una propuesta pendiente de aceptación.
+     */
+    public function isPendingAssignmentProposal(): bool
+    {
+        if ($this->status !== 'disponible' || $this->seller_id !== null || ! $this->id) {
+            return false;
+        }
+
+        if (self::$pendingProposalParticipationIdsCache === null) {
+            $map = [];
+            ParticipationAssignmentProposal::query()
+                ->where('status', ParticipationAssignmentProposal::STATUS_PENDING)
+                ->where(function ($q) {
+                    $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+                })
+                ->pluck('participation_ids')
+                ->each(function ($ids) use (&$map) {
+                    foreach ((array) $ids as $pid) {
+                        $map[(int) $pid] = true;
+                    }
+                });
+            self::$pendingProposalParticipationIdsCache = $map;
+        }
+
+        return isset(self::$pendingProposalParticipationIdsCache[(int) $this->id]);
+    }
+
+    /**
+     * Indica si la participación está disponible tras haber sido devuelta por un vendedor
+     * (diferenciándola de las participaciones vírgenes nunca asignadas).
+     */
+    public function isReturnedToAvailable(): bool
+    {
+        if ($this->status !== 'disponible' || $this->seller_id !== null) {
+            return false;
+        }
+
+        if ($this->return_date !== null) {
+            return true;
+        }
+
+        $lastLog = $this->relationLoaded('activityLogs')
+            ? $this->activityLogs->sortByDesc('created_at')->first()
+            : $this->activityLogs()->orderBy('created_at', 'desc')->first();
+
+        return $lastLog !== null && $lastLog->activity_type === 'returned_by_seller';
+    }
+
+    // Método para obtener el estado en español
     public function getStatusTextAttribute()
     {
+        if ($this->isPendingAssignmentProposal()) {
+            return 'Pendiente de aceptación';
+        }
+
         $statuses = [
             'disponible' => 'Disponible',
             'reservada' => 'Reservada',
@@ -407,13 +467,8 @@ class Participation extends Model
             'reserva_venta_digital' => 'Reservada (venta digital)',
         ];
 
-        if ($this->status === 'disponible') {
-            $lastLog = $this->relationLoaded('activityLogs')
-                ? $this->activityLogs->sortByDesc('created_at')->first()
-                : $this->activityLogs()->orderBy('created_at', 'desc')->first();
-            if ($lastLog && $lastLog->activity_type === 'returned_by_seller') {
-                return 'DISPONIBLE DV';
-            }
+        if ($this->isReturnedToAvailable()) {
+            return 'DISPONIBLE DV';
         }
 
         return $statuses[$this->status] ?? $this->status;
@@ -422,6 +477,14 @@ class Participation extends Model
     // Método para obtener el badge de estado
     public function getStatusBadgeAttribute()
     {
+        if ($this->isPendingAssignmentProposal()) {
+            return 'bg-warning';
+        }
+
+        if ($this->isReturnedToAvailable()) {
+            return 'bg-info';
+        }
+
         $badges = [
             'disponible' => 'bg-success',
             'asignada' => 'bg-primary',

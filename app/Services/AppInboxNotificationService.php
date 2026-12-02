@@ -95,6 +95,92 @@ class AppInboxNotificationService
     }
 
     /**
+     * Invitación a gestor de entidad: crea notificación in-app accionable (evitando duplicados).
+     */
+    public function notifyManagerInvitation(\App\Models\Manager $manager, Entity $entity, bool $sendPush = true): ?Notification
+    {
+        $recipientUserId = (int) ($manager->user_id ?? 0);
+        if ($recipientUserId <= 0) {
+            return null;
+        }
+
+        $alreadyExists = Notification::query()
+            ->where('recipient_user_id', $recipientUserId)
+            ->where('entity_id', $entity->id)
+            ->where('kind', 'manager_invitation')
+            ->where('meta->manager_id', (int) $manager->id)
+            ->exists();
+
+        if ($alreadyExists) {
+            return null;
+        }
+
+        $senderId = $this->resolveSenderIdForEntity((int) $entity->id) ?? $recipientUserId;
+        $entityName = $entity->name ?: 'la entidad';
+        $roleKey = 'manager-'.$manager->id;
+
+        return $this->notifyUser(
+            recipientUserId: $recipientUserId,
+            entityId: (int) $entity->id,
+            administrationId: $entity->administration_id ? (int) $entity->administration_id : null,
+            senderId: $senderId,
+            kind: 'manager_invitation',
+            title: $entityName,
+            message: 'Te han invitado como gestor. Puedes aceptar o rechazar desde la app.',
+            meta: [
+                'type' => 'manager_invitation',
+                'role_key' => $roleKey,
+                'role_invitation_key' => $roleKey,
+                'rol_context' => 'usuario',
+                'assignment_state' => 'pending',
+                'actionable' => true,
+                'deep_link' => 'usuario/notificaciones?invitation='.$roleKey,
+                'entidad_nombre' => $entityName,
+                'entity_id' => (int) $entity->id,
+                'manager_id' => (int) $manager->id,
+            ],
+            sendPush: $sendPush,
+        );
+    }
+
+    public function closeManagerInvitationNotifications(\App\Models\Manager $manager, string $assignmentState): void
+    {
+        $q = Notification::query()
+            ->where('kind', 'manager_invitation')
+            ->where('meta->manager_id', (int) $manager->id);
+
+        if ($manager->entity_id) {
+            $q->where('entity_id', (int) $manager->entity_id);
+        }
+
+        $manager->loadMissing('entity');
+        $entityName = (string) ($manager->entity?->name ?? 'la entidad');
+
+        $q->get()->each(function (Notification $n) use ($assignmentState, $entityName) {
+            $meta = is_array($n->meta) ? $n->meta : [];
+            $meta['assignment_state'] = $assignmentState;
+            $meta['actionable'] = false;
+
+            $title = $n->title;
+            $message = $n->message;
+            if ($assignmentState === 'accepted') {
+                $title = $entityName !== '' ? $entityName : 'Invitación aceptada';
+                $message = 'Has aceptado ser gestor de '.$entityName.'.';
+            } elseif ($assignmentState === 'rejected') {
+                $title = $entityName !== '' ? $entityName : 'Invitación rechazada';
+                $message = 'Has rechazado la invitación como gestor de '.$entityName.'.';
+            }
+
+            $n->update([
+                'title' => $title,
+                'message' => $message,
+                'meta' => $meta,
+                'read_at' => $n->read_at ?? now(),
+            ]);
+        });
+    }
+
+    /**
      * Tras asignar participaciones a un vendedor con usuario vinculado.
      */
     /**
@@ -379,6 +465,55 @@ class AppInboxNotificationService
             });
     }
 
+    /**
+     * Aviso al gestor principal de la entidad cuando un vendedor rechaza una asignación física.
+     */
+    public function notifyParticipationAssignmentRejectedToEntityManager(\App\Models\ParticipationAssignmentProposal $proposal): void
+    {
+        $proposal->loadMissing(['seller.user', 'seller.entities', 'entity.manager.user', 'lottery']);
+        $entity = $proposal->entity ?: $proposal->seller?->entities?->first();
+        if (! $entity instanceof Entity) {
+            return;
+        }
+
+        $managerUser = $entity->manager?->user;
+        $recipientUserId = (int) ($managerUser?->id ?? 0);
+        if ($recipientUserId <= 0) {
+            return;
+        }
+
+        $sellerName = $proposal->seller?->full_name ?: ($proposal->seller?->email ?: 'El vendedor');
+        $count = (int) ($proposal->participation_count ?? 0);
+        $lotteryName = $proposal->lottery?->name;
+        $msg = "{$sellerName} ha rechazado la asignación de {$count} participación(es) física(s).";
+        if ($lotteryName) {
+            $msg .= ' Sorteo: '.$lotteryName.'.';
+        }
+
+        $senderId = $this->resolveSenderIdForEntity((int) $entity->id) ?? $recipientUserId;
+
+        $this->notifyUser(
+            recipientUserId: $recipientUserId,
+            entityId: (int) $entity->id,
+            administrationId: $entity->administration_id ? (int) $entity->administration_id : null,
+            senderId: $senderId,
+            kind: 'asignacion_participaciones',
+            title: 'Asignación rechazada por vendedor',
+            message: $msg,
+            meta: [
+                'rol_context' => 'gestor',
+                'seller_id' => (int) ($proposal->seller_id ?? 0),
+                'entity_name' => $entity->name,
+                'entidad_nombre' => $entity->name,
+                'proposal_id' => (int) $proposal->id,
+                'assignment_state' => 'rejected',
+                'actionable' => false,
+                'participation_count' => $count,
+            ],
+            sendPush: true,
+        );
+    }
+
     protected function sendPushForNotification(Notification $notification): void
     {
         if (! $notification->recipient_user_id) {
@@ -390,11 +525,16 @@ class AppInboxNotificationService
             return;
         }
 
-        $body = Str::limit(strip_tags((string) $notification->message), 180);
+        $meta = is_array($notification->meta) ? $notification->meta : [];
+        $pushTitle = ! empty($meta['push_title'])
+            ? (string) $meta['push_title']
+            : (string) $notification->title;
+        $body = ! empty($meta['push_body'])
+            ? Str::limit(strip_tags((string) $meta['push_body']), 220)
+            : Str::limit(strip_tags((string) $notification->message), 180);
 
         foreach ($user->fcmTokens as $device) {
             try {
-                $meta = is_array($notification->meta) ? $notification->meta : [];
                 $payload = [
                     'type' => 'inbox_notification',
                     'notification_id' => (string) $notification->id,
@@ -410,7 +550,7 @@ class AppInboxNotificationService
 
                 $this->firebase->sendToDevice(
                     $device->token,
-                    $notification->title,
+                    $pushTitle,
                     $body,
                     $payload
                 );

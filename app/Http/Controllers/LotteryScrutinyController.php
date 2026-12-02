@@ -11,6 +11,7 @@ use App\Models\AdministrationLotteryScrutiny;
 use App\Services\EntityLotteryPrizePaymentService;
 use App\Services\EntityLotteryPrizeService;
 use App\Services\Scrutiny\LotteryPrizeCalculator;
+use App\Services\Scrutiny\PrizeTaxService;
 use App\Models\ScrutinyEntityResult;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -29,6 +30,21 @@ class LotteryScrutinyController extends Controller
      */
     private function specialPrizeHintsByEntity(int $lotteryId, int $administrationId): array
     {
+        $lottery = Lottery::with(['result', 'lotteryType'])->find($lotteryId);
+        $pe = is_array($lottery?->result?->premio_especial) ? $lottery->result->premio_especial : [];
+        $pp = is_array($lottery?->result?->primer_premio) ? $lottery->result->primer_premio : [];
+
+        $resultSerie = ! empty($pe['serie']) ? (int) $pe['serie'] : (! empty($pp['serie']) ? (int) $pp['serie'] : 0);
+        $resultFraccion = ! empty($pe['fraccion']) ? (int) $pe['fraccion'] : (! empty($pp['fraccion']) ? (int) $pp['fraccion'] : 0);
+        $resultNumero = $pe['numero'] ?? $pe['decimo'] ?? $pp['numero'] ?? $pp['decimo'] ?? null;
+
+        // Importe adicional oficial del premio especial a fracción/serie (sin duplicar el 1.º premio)
+        $configAdditionalImporte = 0.0;
+        if ($lottery) {
+            $calculator = app(LotteryPrizeCalculator::class);
+            $configAdditionalImporte = (float) $calculator->amount('premioFraccionSeriePrimerPremio', $lottery->getLotteryTypeIdentifier());
+        }
+
         $devolutions = Devolution::query()
             ->with(['entity:id,name,administration_id'])
             ->where('lottery_id', $lotteryId)
@@ -42,20 +58,45 @@ class LotteryScrutinyController extends Controller
         $hints = [];
         foreach ($devolutions as $devolution) {
             $sp = $devolution->special_prize_settlement;
-            if (! is_array($sp) || empty($sp['entity_holds_winning_fraction'])) {
+            if (! is_array($sp)) {
                 continue;
             }
+
+            $holdsWinning = ! empty($sp['entity_holds_winning_fraction']);
+            if (! $holdsWinning && $resultSerie > 0 && $resultFraccion > 0 && is_array($sp['assignments'] ?? null)) {
+                foreach ($sp['assignments'] as $assignment) {
+                    $aSerie = (int) ($assignment['serie'] ?? 0);
+                    $aFractions = is_array($assignment['fractions'] ?? null)
+                        ? array_map('intval', $assignment['fractions'])
+                        : (isset($assignment['fraccion']) ? [(int) $assignment['fraccion']] : []);
+                    if ($aSerie === $resultSerie && in_array($resultFraccion, $aFractions, true)) {
+                        $holdsWinning = true;
+                        break;
+                    }
+                }
+            }
+
+            if (! $holdsWinning) {
+                continue;
+            }
+
             $entityId = (int) $devolution->entity_id;
             if (isset($hints[$entityId])) {
                 continue;
             }
+
+            $rawImporte = $sp['premio_especial_importe'] ?? null;
+            $effectiveAdditional = $configAdditionalImporte > 0.0
+                ? $configAdditionalImporte
+                : (is_numeric($rawImporte) ? (float) $rawImporte : 0.0);
+
             $hints[$entityId] = [
                 'entity_id' => $entityId,
                 'entity_name' => $devolution->entity?->name,
-                'numero' => $sp['premio_especial_numero'] ?? null,
-                'serie' => $sp['premio_especial_serie'] ?? null,
-                'fraccion' => $sp['premio_especial_fraccion'] ?? null,
-                'importe' => $sp['premio_especial_importe'] ?? null,
+                'numero' => $sp['premio_especial_numero'] ?? $resultNumero,
+                'serie' => $sp['premio_especial_serie'] ?? ($resultSerie ?: null),
+                'fraccion' => $sp['premio_especial_fraccion'] ?? ($resultFraccion ?: null),
+                'importe' => $effectiveAdditional > 0.0 ? $effectiveAdditional : $rawImporte,
                 'devolution_id' => (int) $devolution->id,
             ];
         }
@@ -424,13 +465,64 @@ class LotteryScrutinyController extends Controller
             'non_winning' => $participationSummary['non_winning'],
         ];
 
+        $setIds = $scrutiny->detailedResults->pluck('set_id')->filter()->unique()->values()->all();
+        $paidCountBySetId = $setIds !== []
+            ? Participation::query()
+                ->whereIn('set_id', $setIds)
+                ->where('status', 'pagada')
+                ->selectRaw('set_id, COUNT(*) as total')
+                ->groupBy('set_id')
+                ->pluck('total', 'set_id')
+                ->map(fn ($v) => (int) $v)
+                ->all()
+            : [];
+
+        $taxService = app(PrizeTaxService::class);
+        $ticketPrice = (float) ($lottery->ticket_price ?? 0);
+        $taxByResultId = [];
+        $totalsTax = ['gross' => 0.0, 'tax_withheld' => 0.0, 'net' => 0.0, 'paid_participations' => 0];
+        $countedPaidSets = [];
+
+        foreach ($scrutiny->detailedResults as $res) {
+            $played = (float) ($res->set?->played_amount ?? 0);
+            $partCount = (int) ($res->total_participations ?? 0);
+            $partTax = $taxService->calculateForParticipation((float) $res->premio_por_participacion, $played, $ticketPrice);
+            $lineTaxTotal = round($partTax['tax_withheld'] * $partCount, 2);
+            $lineGrossTotal = round((float) $res->premio_total, 2);
+            $lineNetTotal = round($lineGrossTotal - $lineTaxTotal, 2);
+
+            $taxByResultId[$res->id] = [
+                'part_tax' => $partTax['tax_withheld'],
+                'part_net' => $partTax['net'],
+                'total_tax' => $lineTaxTotal,
+                'total_net' => $lineNetTotal,
+                'has_tax' => $lineTaxTotal > 0.0,
+            ];
+
+            $totalsTax['gross'] += $lineGrossTotal;
+            $totalsTax['tax_withheld'] += $lineTaxTotal;
+            $totalsTax['net'] += $lineNetTotal;
+
+            $sid = (int) ($res->set_id ?? 0);
+            if ($sid > 0 && ! isset($countedPaidSets[$sid])) {
+                $countedPaidSets[$sid] = true;
+                $totalsTax['paid_participations'] += (int) ($paidCountBySetId[$sid] ?? 0);
+            }
+        }
+        $totalsTax['gross'] = round($totalsTax['gross'], 2);
+        $totalsTax['tax_withheld'] = round($totalsTax['tax_withheld'], 2);
+        $totalsTax['net'] = round($totalsTax['net'], 2);
+
         return view('lottery.scrutiny_results', compact(
             'lottery',
             'administration',
             'scrutiny',
             'specialPrizeHintsByEntity',
             'lotteryHasSpecialPrize',
-            'participationCounts'
+            'participationCounts',
+            'paidCountBySetId',
+            'taxByResultId',
+            'totalsTax'
         ));
     }
 
@@ -485,9 +577,28 @@ class LotteryScrutinyController extends Controller
         array $specialPrizeHintsByEntity
     ): array {
         $prizeService = app(EntityLotteryPrizeService::class);
+        $taxService = app(PrizeTaxService::class);
+        $ticketPrice = (float) ($lottery->ticket_price ?? 0);
+
+        $setIds = $scrutiny->detailedResults->pluck('set_id')->filter()->unique()->values()->all();
+        $paidCountBySetId = $setIds !== []
+            ? Participation::query()
+                ->whereIn('set_id', $setIds)
+                ->where('status', 'pagada')
+                ->selectRaw('set_id, COUNT(*) as total')
+                ->groupBy('set_id')
+                ->pluck('total', 'set_id')
+                ->map(fn ($v) => (int) $v)
+                ->all()
+            : [];
+
         $entities = [];
         $totalPrize = 0.0;
+        $totalTax = 0.0;
+        $totalNet = 0.0;
         $totalLines = 0;
+        $totalPaidGlobal = 0;
+        $countedPaidSets = [];
 
         foreach ($scrutiny->detailedResults->groupBy('entity_id') as $entityId => $entityResults) {
             $entity = $entityResults->first()?->entity;
@@ -497,6 +608,8 @@ class LotteryScrutinyController extends Controller
 
             $stats = $prizeService->participationStats($entity, $lottery);
             $entityPrize = (float) $entityResults->sum('premio_total');
+            $entityTax = 0.0;
+            $entityNet = 0.0;
             $totalPrize += $entityPrize;
             $lines = [];
 
@@ -509,6 +622,22 @@ class LotteryScrutinyController extends Controller
                 $isPhysical = $set && ((int) ($set->physical_participations ?? 0) > 0) && ((int) ($set->digital_participations ?? 0) <= 0);
                 $isDigital = $set && ((int) ($set->digital_participations ?? 0) > 0) && ((int) ($set->physical_participations ?? 0) <= 0);
 
+                $sid = (int) ($result->set_id ?? 0);
+                $partTotal = (int) $result->total_participations;
+                $paidInSet = $sid > 0 ? min($partTotal, (int) ($paidCountBySetId[$sid] ?? 0)) : 0;
+                if ($sid > 0 && ! isset($countedPaidSets[$sid])) {
+                    $countedPaidSets[$sid] = true;
+                    $totalPaidGlobal += $paidInSet;
+                }
+
+                $played = (float) ($set?->played_amount ?? 0);
+                $partTax = $taxService->calculateForParticipation((float) $result->premio_por_participacion, $played, $ticketPrice);
+                $lineTaxTotal = round($partTax['tax_withheld'] * $partTotal, 2);
+                $lineGrossTotal = round((float) $result->premio_total, 2);
+                $lineNetTotal = round($lineGrossTotal - $lineTaxTotal, 2);
+                $entityTax += $lineTaxTotal;
+                $entityNet += $lineNetTotal;
+
                 $lines[] = [
                     'number' => $result->winning_number,
                     'set_name' => $set->set_name ?? ('Set #'.($result->set_id ?? '—')),
@@ -517,18 +646,29 @@ class LotteryScrutinyController extends Controller
                     'decimos' => $decimos,
                     'decimos_label' => EntityLotteryPrizeService::formatDecimosLabel($decimos),
                     'premio_por_decimo' => (float) $result->premio_por_decimo,
-                    'participaciones' => (int) $result->total_participations,
-                    'premio_total' => (float) $result->premio_total,
+                    'participaciones' => $partTotal,
+                    'pagadas' => $paidInSet,
+                    'pendientes_pago' => max(0, $partTotal - $paidInSet),
+                    'premio_total' => $lineGrossTotal,
+                    'retencion_hacienda' => $lineTaxTotal,
+                    'premio_neto' => $lineNetTotal,
                     'premio_por_participacion' => (float) $result->premio_por_participacion,
+                    'retencion_por_participacion' => $partTax['tax_withheld'],
+                    'neto_por_participacion' => $partTax['net'],
                 ];
                 $totalLines++;
             }
+
+            $totalTax += $entityTax;
+            $totalNet += $entityNet;
 
             $entities[] = [
                 'id' => (int) $entity->id,
                 'name' => $entity->name,
                 'stats' => $stats,
-                'premio_total' => $entityPrize,
+                'premio_total' => round($entityPrize, 2),
+                'retencion_total' => round($entityTax, 2),
+                'premio_neto_total' => round($entityNet, 2),
                 'special_prize' => $specialPrizeHintsByEntity[(int) $entity->id] ?? null,
                 'lines' => $lines,
             ];
@@ -537,7 +677,10 @@ class LotteryScrutinyController extends Controller
         return [
             'entities' => $entities,
             'totals' => [
-                'premio_total' => $totalPrize,
+                'premio_total' => round($totalPrize, 2),
+                'retencion_total' => round($totalTax, 2),
+                'premio_neto_total' => round($totalNet, 2),
+                'pagadas_total' => $totalPaidGlobal,
                 'lineas' => $totalLines,
                 'entidades' => count($entities),
             ],
@@ -685,8 +828,8 @@ class LotteryScrutinyController extends Controller
         foreach ($entitiesWithReserves as $entity) {
             $allAssignedParticipations = $this->getSoldParticipationsForEntity($entity, $lottery);
 
-            // Obtener todas las participaciones disponibles de esta entidad para este sorteo
-            $allParticipations = Participation::where(function ($query) use ($entity) {
+            // Contar participaciones emitidas y devueltas directamente en SQL (evita agotar RAM con ->get())
+            $allParticipationsCount = Participation::where(function ($query) use ($entity) {
                     $query->where('entity_id', $entity->id)
                         ->orWhereHas('set', function ($setQuery) use ($entity) {
                             $setQuery->where('entity_id', $entity->id);
@@ -695,11 +838,10 @@ class LotteryScrutinyController extends Controller
                 ->whereHas('set.reserve', function ($query) use ($lottery) {
                     $query->where('lottery_id', $lottery->id);
                 })
-                ->whereIn('status', ['vendida', 'disponible', 'asignada', 'devuelta'])
-                ->get();
+                ->whereIn('status', ['vendida', 'pagada', 'disponible', 'asignada', 'devuelta'])
+                ->count();
 
-            // Obtener participaciones devueltas de esta entidad para este sorteo
-            $returnedParticipations = Participation::where(function ($query) use ($entity) {
+            $returnedParticipationsCount = Participation::where(function ($query) use ($entity) {
                     $query->where('entity_id', $entity->id)
                         ->orWhereHas('set', function ($setQuery) use ($entity) {
                             $setQuery->where('entity_id', $entity->id);
@@ -709,7 +851,7 @@ class LotteryScrutinyController extends Controller
                     $query->where('lottery_id', $lottery->id);
                 })
                 ->where('status', 'devuelta')
-                ->get();
+                ->count();
 
             // Números reservados con participaciones vendidas (todos los de cada reserva)
             $assignedNumbers = [];
@@ -727,9 +869,9 @@ class LotteryScrutinyController extends Controller
                     'entity_id' => $entity->id,
                     'reserved_numbers' => $assignedNumbers,
                     'total_reserved' => $allAssignedParticipations->count(),
-                    'total_issued' => $allParticipations->count(),
+                    'total_issued' => $allParticipationsCount,
                     'total_sold' => $allAssignedParticipations->count(),
-                    'total_returned' => $returnedParticipations->count(),
+                    'total_returned' => $returnedParticipationsCount,
                 ]);
                 $tempEntityResult->calculatePrizes($lotteryResult, $lottery->lotteryType);
                 $legacyWinningNumbers = $tempEntityResult->winning_numbers ?? [];
@@ -779,10 +921,10 @@ class LotteryScrutinyController extends Controller
                 'entity_id' => $entity->id,
                 'reserved_numbers' => $assignedNumbers, // Usar todos los números de participaciones vendidas
                 'total_reserved' => count($winningParticipations), // Solo participaciones de sets ganadores
-                'total_issued' => $allParticipations->count(), // Total de participaciones emitidas
+                'total_issued' => $allParticipationsCount, // Total de participaciones emitidas
                 'total_sold' => count($winningParticipations), // Solo participaciones de sets ganadores
                 //'total_sold' => $allAssignedParticipations->count(), // Solo participaciones de sets ganadores
-                'total_returned' => $returnedParticipations->count(),
+                'total_returned' => $returnedParticipationsCount,
                 'total_non_winning' => $nonWinningParticipations // Participaciones sin premio
             ]);
 
@@ -860,13 +1002,13 @@ class LotteryScrutinyController extends Controller
                 ->soldForScrutiny()
                 ->get();
 
-            // Obtener todas las participaciones disponibles de esta entidad para este sorteo
-            $allParticipations = Participation::where('entity_id', $entity->id)
+            // Contar participaciones disponibles/asignadas en SQL (evita agotar RAM con ->get())
+            $allParticipationsCount = Participation::where('entity_id', $entity->id)
                 ->whereHas('set.reserve', function ($query) use ($lottery) {
                     $query->where('lottery_id', $lottery->id);
                 })
                 ->whereIn('status', ['disponible', 'asignada'])
-                ->get();
+                ->count();
 
             // Números de todas las reservas con participaciones vendidas
             $assignedNumbers = [];
@@ -882,7 +1024,7 @@ class LotteryScrutinyController extends Controller
                 'entity_id' => $entity->id,
                 'reserved_numbers' => $assignedNumbers,
                 'total_reserved' => $allAssignedParticipations->count(),
-                'total_issued' => $allParticipations->count(),
+                'total_issued' => $allParticipationsCount,
                 'total_sold' => $allAssignedParticipations->count(),
                 'total_returned' => 0
             ]);
@@ -932,7 +1074,7 @@ class LotteryScrutinyController extends Controller
             ], [
                 'reserved_numbers' => $winningNumbers,
                 'total_reserved' => count($winningParticipations), // Solo participaciones de sets ganadores
-                'total_issued' => $allParticipations->count(), // Total de participaciones emitidas
+                'total_issued' => $allParticipationsCount, // Total de participaciones emitidas
                 'total_sold' => count($winningParticipations), // Solo participaciones de sets ganadores
                 'total_returned' => 0,
                 'total_non_winning' => $nonWinningParticipations // Participaciones sin premio
@@ -1272,79 +1414,81 @@ class LotteryScrutinyController extends Controller
      */
     private function saveDetailedScrutinyResults($scrutiny, $scrutinyResultsByEntity, $lottery)
     {
+        $specialPrizeHintsByEntity = $this->specialPrizeHintsByEntity((int) $lottery->id, (int) $scrutiny->administration_id);
+
         foreach ($scrutinyResultsByEntity as $entityId => $entityResults) {
+            $specialHint = $specialPrizeHintsByEntity[(int) $entityId] ?? null;
+
             foreach ($entityResults as $categoryResult) {
                 $decimosInfo = $categoryResult['decimos_info'] ?? [];
-                $totalDecimos = $decimosInfo['total_decimos'] ?? 0;
-                $premioPorDecimo = $categoryResult['total_prize'];
-                $premioTotal = $premioPorDecimo * $totalDecimos;
-                
-                // Iterar por cada set que tenga participaciones
-                if (!empty($decimosInfo['sets_info'])) {
-                    foreach ($decimosInfo['sets_info'] as $setInfo) {
-                        // Calcular premio por participación para este set específico
-                        $premioPorParticipacion = 0;
-                        $importeJugado = $setInfo['importe_jugado'] ?? 0;
-                        $ticketPrice = $decimosInfo['ticket_price'] ?? 0;
-                        
-                        if ($ticketPrice > 0 && $importeJugado > 0) {
-                            $porcentajeParticipacion = $importeJugado / $ticketPrice;
-                            $premioPorParticipacion = $premioPorDecimo * $porcentajeParticipacion;
-                        }
+                $premioPorDecimo = (float) $categoryResult['total_prize'];
+                $normalizedWinningNumber = PrizeTaxService::padNumber((string) $categoryResult['number']);
 
-                        $participacionesVendidas = (int) ($setInfo['participations_vendidas'] ?? 0);
-                        $premioTotalSet = round($premioPorParticipacion * $participacionesVendidas, 2);
+                // Si no hay participaciones vendidas en ningún set, no insertar filas fantasma en scrutiny_detailed_results
+                if (empty($decimosInfo['sets_info'])) {
+                    continue;
+                }
 
-                        // Guardar un registro por cada set
-                        DB::table('scrutiny_detailed_results')->insert([
-                            'scrutiny_id' => $scrutiny->id,
-                            'entity_id' => $entityId,
-                            'winning_number' => $categoryResult['number'],
-                            'set_id' => $setInfo['set_id'],
-                            'premio_por_decimo' => $premioPorDecimo,
-                            'premio_por_participacion' => $premioPorParticipacion,
-                            'total_decimos' => ceil((float) ($setInfo['decimos'] ?? 0) * 100) / 100,
-                            'total_participations' => $participacionesVendidas,
-                            'premio_total' => $premioTotalSet,
-                            'winning_categories' => json_encode($categoryResult['categories']),
-                            'created_at' => now(),
-                            'updated_at' => now()
-                        ]);
+                // Premio especial a fracción/serie (un único décimo ganador): repartir proporcionalmente al importe jugado en los sets de ese número
+                $specialExtraTotal = 0.0;
+                $totalPlayedEurosInNumber = 0.0;
+                $categories = $categoryResult['categories'] ?? [];
+                if (
+                    is_array($specialHint)
+                    && ! empty($specialHint['numero'])
+                    && ! empty($specialHint['importe'])
+                    && PrizeTaxService::padNumber((string) $specialHint['numero']) === $normalizedWinningNumber
+                ) {
+                    $specialExtraTotal = max(0.0, (float) $specialHint['importe']);
+                    foreach ($decimosInfo['sets_info'] as $si) {
+                        $totalPlayedEurosInNumber += ((float) ($si['importe_jugado'] ?? 0)) * ((int) ($si['participations_vendidas'] ?? 0));
                     }
-                } else {
-                    // Si no hay sets_info, guardar con los datos totales
-                    \Log::info("No sets_info found, using total data");
-                    \Log::info("Total Decimos: " . $totalDecimos);
-                    \Log::info("Total Participations: " . ($decimosInfo['total_participations'] ?? 0));
-                    
-                    // Buscar el primer set de la entidad para obtener el set_id
-                    $entity = \App\Models\Entity::forUser(auth()->user())
-                        ->with('reserves')
-                        ->find($entityId);
-                    $firstSet = null;
-                    if ($entity) {
-                        foreach ($entity->reserves as $reserve) {
-                            $set = \App\Models\Set::forUser(auth()->user())
-                                ->where('reserve_id', $reserve->id)
-                                ->first();
-                            if ($set) {
-                                $firstSet = $set;
-                                break;
-                            }
-                        }
+                    if ($specialExtraTotal > 0.0 && $totalPlayedEurosInNumber > 0.0) {
+                        $categories[] = [
+                            'categoria' => sprintf(
+                                'Premio Especial (serie %s, fracción %s)',
+                                $specialHint['serie'] ?? '—',
+                                $specialHint['fraccion'] ?? '—'
+                            ),
+                            'premio_decimo' => $specialExtraTotal,
+                            'key' => 'premioFraccionSeriePrimerPremio',
+                        ];
                     }
-                    
+                }
+
+                foreach ($decimosInfo['sets_info'] as $setInfo) {
+                    $premioPorParticipacion = 0.0;
+                    $importeJugado = (float) ($setInfo['importe_jugado'] ?? 0);
+                    $ticketPrice = (float) ($decimosInfo['ticket_price'] ?? 0);
+                    $participacionesVendidas = (int) ($setInfo['participations_vendidas'] ?? 0);
+
+                    if ($participacionesVendidas <= 0) {
+                        continue;
+                    }
+
+                    if ($ticketPrice > 0 && $importeJugado > 0) {
+                        $porcentajeParticipacion = $importeJugado / $ticketPrice;
+                        $premioPorParticipacion = $premioPorDecimo * $porcentajeParticipacion;
+                    }
+
+                    if ($specialExtraTotal > 0.0 && $totalPlayedEurosInNumber > 0.0 && $importeJugado > 0.0) {
+                        $premioPorParticipacion += $specialExtraTotal * ($importeJugado / $totalPlayedEurosInNumber);
+                    }
+
+                    $premioPorParticipacion = round($premioPorParticipacion, 2);
+                    $premioTotalSet = round($premioPorParticipacion * $participacionesVendidas, 2);
+
                     DB::table('scrutiny_detailed_results')->insert([
                         'scrutiny_id' => $scrutiny->id,
                         'entity_id' => $entityId,
-                        'winning_number' => $categoryResult['number'],
-                        'set_id' => $firstSet ? $firstSet->id : null,
+                        'winning_number' => $normalizedWinningNumber,
+                        'set_id' => $setInfo['set_id'],
                         'premio_por_decimo' => $premioPorDecimo,
-                        'premio_por_participacion' => $premioPorDecimo, // Usar premio por décimo como fallback
-                        'total_decimos' => ceil((float) $totalDecimos * 100) / 100,
-                        'total_participations' => $decimosInfo['total_participations'] ?? 0,
-                        'premio_total' => $premioTotal,
-                        'winning_categories' => json_encode($categoryResult['categories']),
+                        'premio_por_participacion' => $premioPorParticipacion,
+                        'total_decimos' => ceil((float) ($setInfo['decimos'] ?? 0) * 100) / 100,
+                        'total_participations' => $participacionesVendidas,
+                        'premio_total' => $premioTotalSet,
+                        'winning_categories' => json_encode($categories),
                         'created_at' => now(),
                         'updated_at' => now()
                     ]);

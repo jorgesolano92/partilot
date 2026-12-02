@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use App\Models\User;
 use App\Models\Seller;
 use App\Models\Manager;
@@ -422,12 +424,7 @@ class AuthController extends Controller
             ], 403);
         }
 
-        // Crear token cifrado (sin tabla personal_access_tokens)
-        $payload = [
-            'user_id' => $user->id,
-            'exp' => now()->addDays(30)->timestamp,
-        ];
-        $token = Crypt::encrypt($payload);
+        $token = $this->issueApiToken($user);
 
         app(\App\Services\AuditLogService::class)
             ->logLogin($user, \App\Models\UserActivityAuditLog::CHANNEL_APP, $request);
@@ -478,11 +475,7 @@ class AuthController extends Controller
             ], 403);
         }
 
-        $payload = [
-            'user_id' => $user->id,
-            'exp' => now()->addDays(30)->timestamp,
-        ];
-        $token = Crypt::encrypt($payload);
+        $token = $this->issueApiToken($user);
 
         app(\App\Services\AuditLogService::class)
             ->logLogin($user, \App\Models\UserActivityAuditLog::CHANNEL_APP, $request);
@@ -632,8 +625,7 @@ class AuthController extends Controller
             \Log::warning('Fallo enviando bienvenida usuario: '.$e->getMessage());
         }
 
-        $payload = ['user_id' => $user->id, 'exp' => now()->addDays(30)->timestamp];
-        $token = Crypt::encrypt($payload);
+        $token = $this->issueApiToken($user);
 
         return response()->json([
             'success' => true,
@@ -651,7 +643,19 @@ class AuthController extends Controller
      */
     public function apiLogout(Request $request)
     {
-        // Token cifrado es stateless - no hay nada que revocar
+        $bearer = $request->bearerToken();
+        if ($bearer) {
+            try {
+                $data = Crypt::decrypt($bearer);
+                if (is_array($data) && !empty($data['jti'])) {
+                    $ttlSeconds = max(60, (int) (($data['exp'] ?? now()->addDays(30)->timestamp) - time()));
+                    Cache::put('revoked_api_token:' . $data['jti'], true, $ttlSeconds);
+                }
+            } catch (\Throwable $e) {
+                // Si el token ya es inválido o corrupto, el logout local continúa con éxito.
+            }
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Sesión cerrada exitosamente'
@@ -666,8 +670,7 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        $payload = ['user_id' => $user->id, 'exp' => now()->addDays(30)->timestamp];
-        $token = Crypt::encrypt($payload);
+        $token = $this->issueApiToken($user);
         $response = [
             'success' => true,
             'token' => $token,
@@ -685,6 +688,20 @@ class AuthController extends Controller
         }
 
         return response()->json($response);
+    }
+
+    /**
+     * Emite un token API cifrado (TTL 30 días) con jti revocable en logout y huella de contraseña.
+     */
+    private function issueApiToken(User $user): string
+    {
+        return Crypt::encrypt([
+            'user_id' => $user->id,
+            'jti' => (string) Str::uuid(),
+            'iat' => now()->timestamp,
+            'exp' => now()->addDays(30)->timestamp,
+            'pwd_fp' => substr(hash('sha256', (string) $user->password), 0, 16),
+        ]);
     }
 
     /**

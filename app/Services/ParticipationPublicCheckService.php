@@ -78,10 +78,18 @@ class ParticipationPublicCheckService
         }
 
         $status = (string) ($participation->status ?? '');
-        // La comprobación por QR debe mostrar preview y datos aunque aún no esté asignada/vendida.
-        // Solo se bloquean estados inválidos (anulada / perdida).
-        $blockedStatuses = ['anulada', 'perdida'];
+        // Bloquear estados inválidos: anulada, perdida y devuelta (nunca deben mostrar premio).
+        $blockedStatuses = ['anulada', 'perdida', 'devuelta'];
         if (in_array($status, $blockedStatuses, true)) {
+            if ($status === 'devuelta') {
+                return [
+                    'success' => false,
+                    'status' => 'devuelta',
+                    'error' => 'Participación devuelta. Esta participación no entra en el sorteo y no tiene premio.',
+                    'ticket' => null,
+                ];
+            }
+
             $reason = (string) ($participation->cancellation_reason ?? '');
             $isImpago = $status === 'anulada' && (
                 str_contains(mb_strtolower($reason), 'impago')
@@ -90,6 +98,7 @@ class ParticipationPublicCheckService
 
             return [
                 'success' => false,
+                'status' => $status,
                 'error' => $isImpago
                     ? LotteryDeadlineClosureService::ANNUL_PUBLIC_MESSAGE
                     : 'Esta participación no está disponible para comprobación.',
@@ -107,18 +116,28 @@ class ParticipationPublicCheckService
         $totalPrizeAmount = 0.0;
         $allWinningCategories = [];
 
-        // Solo consultar escrutinio si el sorteo ya se ha celebrado (o al menos su fecha ha llegado).
+        // Solo consultar escrutinio si el sorteo ya se ha celebrado y el escrutinio está guardado definitivamente.
+        $totalTaxWithheld = 0.0;
         if ($drawStatus !== 'pending_celebration' && ! empty($winningNumbers)) {
+            $queryNumbers = \App\Services\Scrutiny\PrizeTaxService::queryNumberVariants($winningNumbers);
+            $taxService = app(\App\Services\Scrutiny\PrizeTaxService::class);
+            $playedAmount = (float) ($set->played_amount ?? 0);
+            $ticketPrice = (float) ($lottery?->ticket_price ?? 0);
+
             $scrutinyResults = DB::table('scrutiny_detailed_results')
                 ->join('administration_lottery_scrutinies', 'scrutiny_detailed_results.scrutiny_id', '=', 'administration_lottery_scrutinies.id')
-                ->whereIn('scrutiny_detailed_results.winning_number', $winningNumbers)
+                ->whereIn('scrutiny_detailed_results.winning_number', $queryNumbers)
                 ->where('scrutiny_detailed_results.set_id', $set->id)
                 ->where('administration_lottery_scrutinies.is_scrutinized', true)
+                ->where('administration_lottery_scrutinies.is_saved', true)
                 ->select('scrutiny_detailed_results.*')
                 ->get();
 
             foreach ($scrutinyResults as $result) {
-                $totalPrizeAmount += (float) $result->premio_por_participacion;
+                $grossPart = round((float) $result->premio_por_participacion, 2);
+                $totalPrizeAmount += $grossPart;
+                $taxInfo = $taxService->calculateForParticipation($grossPart, $playedAmount, $ticketPrice);
+                $totalTaxWithheld += $taxInfo['tax_withheld'];
                 $categories = json_decode($result->winning_categories, true);
                 if (! is_array($categories)) {
                     continue;
@@ -136,6 +155,10 @@ class ParticipationPublicCheckService
             }
         }
 
+        $totalPrizeAmount = round($totalPrizeAmount, 2);
+        $totalTaxWithheld = round($totalTaxWithheld, 2);
+        $totalNetPrizeAmount = round($totalPrizeAmount - $totalTaxWithheld, 2);
+
         if ($drawStatus === 'pending_celebration') {
             $prizeInfo = null;
             $drawStatus = 'pending_celebration';
@@ -147,6 +170,8 @@ class ParticipationPublicCheckService
                 'has_won' => true,
                 'prize_category' => 'Premio del Escrutinio',
                 'prize_amount' => $totalPrizeAmount,
+                'prize_tax_withheld' => $totalTaxWithheld,
+                'prize_net_amount' => $totalNetPrizeAmount,
                 'matching_numbers' => $winningNumbers,
                 'winning_categories' => $allWinningCategories,
                 'scrutiny_results_count' => $scrutinyResults->count(),

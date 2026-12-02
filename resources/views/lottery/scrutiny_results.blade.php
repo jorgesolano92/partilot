@@ -134,9 +134,18 @@
                                                     $nonWinningCount = $pc['non_winning'] ?? ($summary['total_non_winning_participations'] ?? 0);
                                                 @endphp
                                                 Participaciones Vendidas: <b>{{ $soldCount }}</b> <br>
-                                                Participaciones Vendidas Premiadas: <b>{{ $winningCount }}</b> <br>
+                                                Participaciones Vendidas Premiadas: <b>{{ $winningCount }}</b>
+                                                @if(($totalsTax['paid_participations'] ?? 0) > 0)
+                                                    <span class="badge bg-success ms-1">Pagadas: {{ (int) $totalsTax['paid_participations'] }}</span>
+                                                    <span class="badge bg-warning text-dark ms-1">Pendientes: {{ max(0, (int) $winningCount - (int) $totalsTax['paid_participations']) }}</span>
+                                                @endif
+                                                <br>
                                                 Participaciones Vendidas No Premiadas: <b>{{ $nonWinningCount }}</b> <br>
-                                                Importe Premios Repartidos: <b>{{ number_format($scrutiny->detailedResults->sum('premio_total'), 2) }}€</b>
+                                                Importe Premios Bruto: <b>{{ number_format($scrutiny->detailedResults->sum('premio_total'), 2, ',', '.') }} €</b>
+                                                @if(($totalsTax['tax_withheld'] ?? 0) > 0)
+                                                    <br>Retención Hacienda (20% &gt; 40.000 €/décimo): <b class="text-danger">-{{ number_format((float) $totalsTax['tax_withheld'], 2, ',', '.') }} €</b>
+                                                    <br>Importe Premios Neto a Cobrar: <b class="text-success">{{ number_format((float) $totalsTax['net'], 2, ',', '.') }} €</b>
+                                                @endif
                                              </div>
                                             
                                         </div>
@@ -234,9 +243,19 @@
                                                             })
                                                             ->where('status', 'devuelta')
                                                             ->count();
+
+                                                            $totalPagadasEntidad = \App\Models\Participation::whereHas('set.reserve', function($query) use ($lottery) {
+                                                                $query->where('lottery_id', $lottery->id);
+                                                            })
+                                                            ->whereHas('entity', function($query) use ($entity) {
+                                                                $query->where('id', $entity->id);
+                                                            })
+                                                            ->where('status', 'pagada')
+                                                            ->count();
                                                         @endphp
                                                         Emitidas: <b>{{ $totalEmitidas }}</b> <br>
                                                         Vendidas: <b>{{ $totalVendidas }}</b> <br>
+                                                        Pagadas: <b class="text-success">{{ $totalPagadasEntidad }}</b> <br>
                                                         Devueltas: <b>{{ $totalDevueltas }}</b> <br>
                                                         <span class="badge bg-{{ $totalWinningNumbers > 0 ? 'success' : 'secondary' }}">
                                                             Premiadas: {{ $totalWinningNumbers }} Números
@@ -262,14 +281,21 @@
                                                         $isDigital = $resultSet && ((int) ($resultSet->digital_participations ?? 0) > 0) && ((int) ($resultSet->physical_participations ?? 0) <= 0);
                                                         $setTypeLabel = $isDigital ? 'Digital' : ($isPhysical ? 'Físico' : null);
                                                         $setBadgeClass = $isDigital ? 'bg-info' : ($isPhysical ? 'bg-secondary' : 'bg-dark');
+                                                        $paidInSet = min((int) $result->total_participations, (int) (($paidCountBySetId ?? [])[$result->set_id] ?? 0));
+                                                        $pendingInSet = max(0, (int) $result->total_participations - $paidInSet);
+                                                        $lineTax = ($taxByResultId ?? [])[$result->id] ?? null;
                                                     @endphp
                                                     @if ($decimosDeEsteSet > 0)
                                                     <tr>
                                                         <td colspan="4" style="border-bottom: 1px solid #333; background-color: #f8f9fa;">
                                                                 <div class="d-flex justify-content-between align-items-center">
-                                                                    <div>
-                                                                        <b>Número: {{ $result->winning_number }} - Premiado con {{ number_format($result->premio_por_decimo, 2) }}€ X {{ $decimosLabel }} Décimos = {{ number_format($premioTotalSet, 2) }}€</b>
-                                                                        <small class="text-muted ms-2">({{ $result->total_participations }} participaciones)</small>
+                                                                    <div class="text-start">
+                                                                        <b>Número: {{ $result->winning_number }} - Premiado con {{ number_format($result->premio_por_decimo, 2, ',', '.') }} € × {{ $decimosLabel }} Décimos = {{ number_format($premioTotalSet, 2, ',', '.') }} €</b>
+                                                                        <small class="text-muted ms-2">
+                                                                            ({{ $result->total_participations }} participaciones ·
+                                                                            <span class="text-success fw-semibold">{{ $paidInSet }} pagadas</span> ·
+                                                                            <span class="text-warning fw-semibold">{{ $pendingInSet }} pendientes</span>)
+                                                                        </small>
                                                                         @if($setName)
                                                                             <small class="ms-2">
                                                                                 @if($setTypeLabel)
@@ -278,9 +304,21 @@
                                                                                 <span class="text-muted">{{ $setName }}</span>
                                                                             </small>
                                                                         @endif
+                                                                        @if($lineTax && !empty($lineTax['has_tax']))
+                                                                            <div class="small mt-1">
+                                                                                <span class="text-danger">Retención Hacienda (20%): -{{ number_format((float) $lineTax['total_tax'], 2, ',', '.') }} €</span>
+                                                                                · <span class="text-success fw-semibold">Neto total: {{ number_format((float) $lineTax['total_net'], 2, ',', '.') }} €</span>
+                                                                                <span class="text-muted">({{ number_format((float) $lineTax['part_net'], 2, ',', '.') }} € netos / part.)</span>
+                                                                            </div>
+                                                                        @endif
                                                                     </div>
                                                                     <div class="text-end">
-                                                                        <span class="me-2">{{ number_format($result->premio_por_participacion, 2) }}€</span>
+                                                                        <span class="me-2">
+                                                                            {{ number_format($result->premio_por_participacion, 2, ',', '.') }} €
+                                                                            @if($lineTax && !empty($lineTax['has_tax']))
+                                                                                <br><small class="text-success">Neto: {{ number_format((float) $lineTax['part_net'], 2, ',', '.') }} €</small>
+                                                                            @endif
+                                                                        </span>
                                                                         <button type="button" class="btn btn-sm btn-outline-info" onclick="showPrizeDetails('{{ $result->winning_number }}', {{ json_encode($result->winning_categories) }}, {{ $decimosDeEsteSet }}, {{ $result->premio_por_decimo }}, {{ $result->premio_por_participacion }})">
                                                                             <i class="ri-eye-line"></i>
                                                                         </button>

@@ -116,8 +116,9 @@ class EntityController extends Controller
         }
 
         [$provinces, $provinceCityMap] = $this->getProvinceCityData();
+        $cityPostalCodeMap = $this->getCityPostalCodeMap();
 
-        return view('entities.add_information', compact('provinces', 'provinceCityMap'));
+        return view('entities.add_information', compact('provinces', 'provinceCityMap', 'cityPostalCodeMap'));
     }
 
     /**
@@ -141,14 +142,14 @@ class EntityController extends Controller
             'is_non_profit' => 'nullable|boolean',
             'entity_pays_management_fee' => 'nullable|boolean',
             'entity_pays_print_fee' => 'nullable|boolean',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
+            ...\App\Support\SecureImageUpload::logoRules('image'),
             'remove_image' => 'nullable|in:0,1',
             'signer_name' => 'required|string|max:255',
             'signer_last_name' => 'required|string|max:255',
             'signer_last_name2' => 'nullable|string|max:255',
             'signer_nif' => ['required', 'string', 'max:20', new \App\Rules\SpanishDocument],
             'signer_email' => 'required|email|max:255',
-            'signer_birthday' => ValidCalendarDate::birthday(false),
+            'signer_birthday' => ValidCalendarDate::birthday(true, 18),
             'signer_is_primary_manager' => 'nullable|boolean',
         ];
 
@@ -198,10 +199,7 @@ class EntityController extends Controller
         if ($request->boolean('remove_image')) {
             $validated['image'] = null;
         } elseif ($request->hasFile('image')) {
-            $file = $request->file('image');
-            $filename = $file->hashName();
-            $file->move(public_path('uploads'), $filename);
-            $validated['image'] = $filename;
+            $validated['image'] = \App\Support\SecureImageUpload::storeOptimizedLogo($request->file('image'), 'uploads');
         } else {
             // Mantener imagen previa de la sesión si no se sube ni se elimina
             $validated['image'] = session('entity_information.image');
@@ -338,7 +336,7 @@ class EntityController extends Controller
             'manager_name' => 'required|string|max:255',
             'manager_last_name' => 'required|string|max:255',
             'manager_last_name2' => 'nullable|string|max:255',
-            'manager_nif_cif' => ['nullable', 'string', 'max:20', new \App\Rules\SpanishDocument],
+            'manager_nif_cif' => ['required', 'string', 'max:20', new \App\Rules\SpanishDocument],
             'manager_birthday' => ValidCalendarDate::birthday(),
             'manager_email' => 'required|email|max:255',
             'manager_phone' => 'nullable|string|max:20',
@@ -368,14 +366,16 @@ class EntityController extends Controller
 
         $managerUser = User::where('email', $request->input('manager_email'))->first();
         $managerUserWasNew = false;
-        if ($managerUser && $managerUser->isPanelAccount()) {
-            $sameEntityPanel = $managerUser->panel_account_type === 'entity'
-                && (int) $managerUser->panel_account_id === (int) $entity->id;
-            if (! $sameEntityPanel) {
-                return back()->withErrors([
-                    'manager_email' => 'Ese email corresponde a una cuenta de acceso de panel de otra organización. Use otro email para el gestor.',
-                ])->withInput();
-            }
+        if ($managerUser && $managerUser->isRestrictedPanelAccountForEntityManager((int) $entity->id)) {
+            return back()->withErrors([
+                'manager_email' => 'Ese email corresponde a una cuenta de acceso al panel de una sociedad u otra organización. Use el email personal de la persona física para el gestor.',
+            ])->withInput();
+        }
+
+        if ($duplicateNifUser = User::findDuplicatePersonByNif($request->input('manager_nif_cif'), $managerUser?->id)) {
+            return back()->withErrors([
+                'manager_nif_cif' => 'Este NIF/CIF ya pertenece a otro usuario registrado (email: '.$duplicateNifUser->email.'). Una misma persona no puede tener dos usuarios distintos; use su email existente o revise el documento.',
+            ])->withInput();
         }
 
         if (! $managerUser) {
@@ -473,24 +473,24 @@ class EntityController extends Controller
             ->whereRaw('LOWER(TRIM(email)) = ?', [ContactEmailRegistry::normalize($email)])
             ->first();
 
-        if ($user && $user->isPanelAccount()) {
+        if ($user && $user->isRestrictedPanelAccountForEntityManager()) {
             return response()->json([
                 'exists' => false,
                 'user_id' => null,
                 'is_panel_account' => true,
                 'manager_name' => null,
-                'message' => 'Ese correo corresponde a una cuenta de acceso al panel y no puede invitarse como gestor. Use otro email o registre un gestor nuevo.',
+                'message' => 'Ese correo corresponde a una cuenta de acceso al panel de una sociedad o entidad y no puede invitarse como gestor. Use el email personal de la persona física.',
             ]);
         }
 
-        if ($user && $user->isAdministrationManager()) {
+        if ($user && str_ends_with(strtolower((string) $user->email), '@no-login.partilot.local')) {
             return response()->json([
                 'exists' => false,
                 'user_id' => null,
                 'is_panel_account' => true,
                 'is_administration_contact' => true,
                 'manager_name' => null,
-                'message' => 'Ese correo pertenece al gestor de una administración. Un mismo usuario no puede ser gestor de una administración y de una entidad: use otro email.',
+                'message' => 'Ese correo corresponde a un registro técnico sin acceso. Use el email personal de la persona física.',
             ]);
         }
 
@@ -611,15 +611,9 @@ class EntityController extends Controller
                 'No se encontró el usuario indicado. Vuelva a verificar el email e inténtelo de nuevo.'
             );
         }
-        if ($invited->isPanelAccount()) {
+        if ($invited->isRestrictedPanelAccountForEntityManager((int) $entity->id)) {
             return redirect()->route('entities.show', $entity->id)
-                ->with('error', 'No se puede asignar como gestor a la cuenta de acceso al panel de una administración o entidad.');
-        }
-        if ($invited->isAdministrationManager()) {
-            return redirect()->back()->with(
-                'error',
-                'Ese usuario es gestor de una administración. Un mismo usuario no puede ser gestor de una administración y de una entidad.'
-            );
+                ->with('error', 'No se puede asignar como gestor la cuenta de acceso al panel de una sociedad o entidad.');
         }
         $invitedWasAdministrationContact = $invited->isAdministrationContactOnly();
 
@@ -733,16 +727,11 @@ class EntityController extends Controller
                 ->with('error', 'Solo la administración o el gestor responsable aceptado pueden gestionar gestores de la entidad.');
         }
 
-        if (User::where('email', $request->manager_email)->whereNotNull('panel_account_type')->exists()) {
-            return redirect()->route('entities.show', $entity->id)
-                ->with('error', 'Ese email corresponde a una cuenta de acceso al panel (administración o entidad) y no puede usarse como gestor.');
-        }
-
         // Buscar usuario primero para excluirlo de la validación unique si existe
         $user = User::where('email', $request->manager_email)->first();
-        if ($user && $user->isPanelAccount()) {
+        if ($user && $user->isRestrictedPanelAccountForEntityManager((int) $entity->id)) {
             return redirect()->route('entities.show', $entity->id)
-                ->with('error', 'Ese usuario es una cuenta de acceso al panel y no puede añadirse como gestor.');
+                ->with('error', 'Ese email corresponde a una cuenta de acceso al panel de una sociedad u otra entidad y no puede usarse como gestor.');
         }
         $userId = $user ? $user->id : null;
 
@@ -765,6 +754,13 @@ class EntityController extends Controller
             'permission_statistics' => 'nullable|boolean',
             'permission_payments' => 'nullable|boolean',
         ]);
+
+        if (! empty($validated['manager_nif_cif'])) {
+            if ($duplicateNifUser = User::findDuplicatePersonByNif($validated['manager_nif_cif'], $userId)) {
+                return redirect()->route('entities.show', $entity->id)
+                    ->with('error', 'Este NIF/CIF ya pertenece a otro usuario registrado (email: '.$duplicateNifUser->email.'). Una misma persona no puede tener dos usuarios distintos.');
+            }
+        }
         $userWasNew = false;
         $managerPlainPassword = null;
         if (! $user) {
@@ -1141,6 +1137,22 @@ class EntityController extends Controller
         ));
     }
 
+    private function getCityPostalCodeMap(): array
+    {
+        try {
+            return Cache::rememberForever('es_city_postal_codes_map', function () {
+                $path = 'catalogs/es_city_postal_codes.json';
+                if (! Storage::disk('local')->exists($path)) {
+                    return [];
+                }
+                $decoded = json_decode((string) Storage::disk('local')->get($path), true);
+                return is_array($decoded) ? $decoded : [];
+            });
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
     private function getProvinceCityData(): array
     {
         try {
@@ -1279,6 +1291,7 @@ class EntityController extends Controller
                 new \App\Rules\UniqueEntityDocument((int) $entity->id),
             ],
             'phone' => 'nullable|string|max:20',
+            'billing_iban' => 'nullable|string|max:34',
             'email' => 'nullable|email|max:255',
             'comments' => 'nullable|string|max:1000',
             'status' => 'nullable|in:-1,0,1',
@@ -1315,6 +1328,9 @@ class EntityController extends Controller
         }
 
         unset($validated['remove_image'], $validated['panel_password']);
+        if (! auth()->user()?->isSuperAdmin()) {
+            unset($validated['billing_iban']);
+        }
 
         $panelUser = User::where('panel_account_type', 'entity')
             ->where('panel_account_id', $entity->id)
@@ -1830,6 +1846,7 @@ class EntityController extends Controller
             'last_name2' => 'nullable|string|max:255',
             'birthday' => ValidCalendarDate::birthday(false),
             'phone' => 'nullable|string|max:20',
+            'billing_iban' => 'nullable|string|max:34',
             'terms_accepted' => 'accepted',
         ], [
             'terms_accepted.accepted' => 'Debe aceptar las condiciones de uso para continuar.',

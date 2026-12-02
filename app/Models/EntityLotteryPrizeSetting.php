@@ -28,9 +28,11 @@ class EntityLotteryPrizeSetting extends Model
 
     public const CONTRACT_SIGNED = 'signed';
 
-    public const DEFAULT_BLOCKED_MESSAGE = 'Enhorabuena!! Tu participación tiene un premio de {amount}€. Estamos en contacto con la entidad para habilitar el cobro lo antes posible.';
+    public const DEFAULT_BLOCKED_MESSAGE = 'Enhorabuena!! Tu participación tiene un premio de {amount}€. Estamos en trámite con la entidad para habilitar el cobro lo antes posible.';
 
     public const DEFAULT_UNLOCKED_MESSAGE = 'Enhorabuena!! Tu participación tiene un premio de {amount}€.';
+
+    public const DEFAULT_UNILATERAL_BLOCK_MESSAGE = 'El cobro de premios a través de Partilot ha sido bloqueado por falta de liquidación de la entidad. Por favor, ponte en contacto directamente con la entidad emisora para gestionar tu premio de {amount}€.';
 
     /** Mensaje genérico LOPD cuando el premio ya fue gestionado por otra vía. */
     public const LOPD_ALREADY_MANAGED_MESSAGE = 'Esta participación ya ha sido gestionada.';
@@ -51,6 +53,10 @@ class EntityLotteryPrizeSetting extends Model
         'funds_status',
         'funds_confirmed_at',
         'funds_confirmed_by_user_id',
+        'settlement_sepa_order_id',
+        'settlement_status',
+        'settlement_paid_at',
+        'iban_reminder_sent_at',
         'contract_status',
         'contract_signed_at',
         'contract_signed_by_user_id',
@@ -59,8 +65,12 @@ class EntityLotteryPrizeSetting extends Model
         'contract_sent_at',
         'online_payments_enabled',
         'presencial_payments_enabled',
+        'is_unilaterally_blocked',
+        'unilaterally_blocked_at',
+        'unilaterally_blocked_by_user_id',
         'blocked_user_message',
         'unlocked_user_message',
+        'unilateral_block_user_message',
         'presencial_contact_text',
         'presencial_contact_address',
         'presencial_contact_city',
@@ -74,11 +84,15 @@ class EntityLotteryPrizeSetting extends Model
     protected $casts = [
         'mode_locked_at' => 'datetime',
         'funds_confirmed_at' => 'datetime',
+        'settlement_paid_at' => 'datetime',
+        'iban_reminder_sent_at' => 'datetime',
         'contract_signed_at' => 'datetime',
         'contract_sent_at' => 'datetime',
         'has_sold_digital_participations' => 'boolean',
         'online_payments_enabled' => 'boolean',
         'presencial_payments_enabled' => 'boolean',
+        'is_unilaterally_blocked' => 'boolean',
+        'unilaterally_blocked_at' => 'datetime',
         'funds_required_amount' => 'decimal:2',
         'funds_deposited_amount' => 'decimal:2',
     ];
@@ -162,10 +176,14 @@ class EntityLotteryPrizeSetting extends Model
 
     public function activationSummary(): string
     {
-        if ($this->isModeOnline()) {
-            return $this->online_payments_enabled ? 'Cobro online activo' : 'Cobro online bloqueado';
+        if ($this->is_unilaterally_blocked) {
+            return 'Bloqueado (impago / incidencia)';
         }
 
-        return $this->presencial_payments_enabled ? 'Presencial activo' : 'Presencial bloqueado';
+        if ($this->isModeOnline()) {
+            return $this->online_payments_enabled ? 'Activo (cobro online habilitado)' : 'En trámite (pendiente de fondos/activación)';
+        }
+
+        return $this->presencial_payments_enabled ? 'Activo (pago presencial habilitado)' : 'En trámite (pendiente de activación)';
     }
 }

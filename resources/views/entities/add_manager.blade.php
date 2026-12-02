@@ -388,7 +388,7 @@
 				                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 				                                    </div>
 
-				                                    <input class="form-control" type="text" name="manager_name" value="{{ old('manager_name', session('entity_manager.manager_name', '')) }}" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
+				                                    <input class="form-control" type="text" required name="manager_name" value="{{ old('manager_name', session('entity_manager.manager_name', '')) }}" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
 				                                </div>
 			                    			</div>
                     						</div>
@@ -402,7 +402,7 @@
 				                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 				                                    </div>
 
-				                                    <input class="form-control" type="text" name="manager_last_name" value="{{ old('manager_last_name', session('entity_manager.manager_last_name', '')) }}" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
+				                                    <input class="form-control" type="text" required name="manager_last_name" value="{{ old('manager_last_name', session('entity_manager.manager_last_name', '')) }}" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
 				                                </div>
 			                    			</div>
                     						</div>
@@ -432,7 +432,7 @@
 				                                        <img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
 				                                    </div>
 
-				                                    <input class="form-control" type="text" name="manager_nif_cif" id="entity-manager-nif-cif" value="{{ old('manager_nif_cif', session('entity_manager.manager_nif_cif', '')) }}" placeholder="B26262626" style="border-radius: 0 30px 30px 0;">
+				                                    <input class="form-control" type="text" required name="manager_nif_cif" id="entity-manager-nif-cif" value="{{ old('manager_nif_cif', session('entity_manager.manager_nif_cif', '')) }}" placeholder="B26262626" style="border-radius: 0 30px 30px 0;">
 				                                </div>
 			                    			</div>
                     						</div>
@@ -447,7 +447,7 @@
 				                                        <img src="{{url('assets/form-groups/admin/12.svg')}}" alt="">
 				                                    </div>
 
-				                                    <input class="form-control" type="date" name="manager_birthday" value="{{ old('manager_birthday', session('entity_manager.manager_birthday', '')) }}" min="1900-01-01" max="{{ now()->toDateString() }}" placeholder="01/01/1990" required style="border-radius: 0 30px 30px 0;">
+				                                    <input class="form-control" type="date" name="manager_birthday" value="{{ old('manager_birthday', session('entity_manager.manager_birthday', '')) }}" min="1900-01-01" max="{{ now()->subYears(18)->toDateString() }}" placeholder="01/01/1990" required style="border-radius: 0 30px 30px 0;">
 				                                </div>
 			                    			</div>
                     						</div>
@@ -462,7 +462,7 @@
 				                                        <img src="{{url('assets/form-groups/admin/9.svg')}}" alt="">
 				                                    </div>
 
-				                                    <input class="form-control" type="email" name="manager_email" value="{{ old('manager_email', session('entity_manager.manager_email', '')) }}" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
+				                                    <input class="form-control" type="email" required name="manager_email" value="{{ old('manager_email', session('entity_manager.manager_email', '')) }}" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
 				                                </div>
 			                    			</div>
                     						</div>
@@ -477,7 +477,7 @@
 				                                        <img src="{{url('assets/form-groups/admin/10.svg')}}" alt="">
 				                                    </div>
 
-				                                    <input class="form-control" type="phone" name="manager_phone" value="{{ old('manager_phone', session('entity_manager.manager_phone', '')) }}" placeholder="940 200 200" style="border-radius: 0 30px 30px 0;">
+				                                    <input class="form-control" type="tel" name="manager_phone" value="{{ old('manager_phone', session('entity_manager.manager_phone', '')) }}" placeholder="940 200 200" style="border-radius: 0 30px 30px 0;">
 				                                </div>
 			                    			</div>
                     						</div>

@@ -9,12 +9,36 @@ use App\Models\Lottery;
 use App\Models\Reserve;
 use App\Rules\ValidCalendarDate;
 use App\Services\CommunicationEmailService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ReserveController extends Controller
 {
     use \App\Http\Controllers\Concerns\AutoSelectsPanelScope;
     use HandlesLotteryDrawDateGuard;
+
+    private function ensureCanManageReserves(): void
+    {
+        $user = auth()->user();
+        if (! $user || (! $user->isSuperAdmin() && ! $user->isAdministration())) {
+            abort(403, 'Solo la administración o superadministración puede crear, modificar o eliminar reservas.');
+        }
+    }
+
+    /**
+     * Normaliza números de lotería a 5 dígitos con ceros a la izquierda (ej. "04512").
+     *
+     * @param  array<int, string|int>  $numbers
+     * @return array<int, string>
+     */
+    private function normalizeReservationNumbers(array $numbers): array
+    {
+        return array_values(array_map(
+            fn ($n) => str_pad((string) intval($n), 5, '0', STR_PAD_LEFT),
+            $numbers
+        ));
+    }
 
     /**
      * Mostrar lista de reservas
@@ -64,6 +88,8 @@ class ReserveController extends Controller
      */
     public function create(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         if ($entity = \App\Support\PanelSelectionResolver::resolveEntity($request->user())) {
             return $this->showLotterySelectionAfterEntity($request, $entity);
         }
@@ -110,6 +136,8 @@ class ReserveController extends Controller
      */
     public function store_entity(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         $request->validate([
             'entity_id' => 'required|integer|exists:entities,id',
         ]);
@@ -147,6 +175,8 @@ class ReserveController extends Controller
      */
     public function store_entity_ajax(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         $request->validate([
             'entity_id' => 'required|integer|exists:entities,id',
         ]);
@@ -170,6 +200,8 @@ class ReserveController extends Controller
      */
     public function store_lottery(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         $request->validate([
             'lottery_id' => 'required|integer|exists:lotteries,id',
         ]);
@@ -196,6 +228,8 @@ class ReserveController extends Controller
      */
     public function store_lottery_ajax(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         $request->validate([
             'lottery_id' => 'required|integer|exists:lotteries,id',
         ]);
@@ -236,10 +270,21 @@ class ReserveController extends Controller
         $series = $lottery->lotteryType->series;
         $maxTicketsPerNumber = $series * 10;
         $messages = [];
-        foreach ($reservationNumbers as $number) {
-            // Sumar todos los décimos reservados para este número en este sorteo
+        $normalizedNumbers = $this->normalizeReservationNumbers($reservationNumbers);
+        foreach ($normalizedNumbers as $number) {
+            $unpadded = (string) intval($number);
+            $intVal = intval($number);
+
+            // Sumar todos los décimos reservados para este número en este sorteo (excluyendo canceladas)
             $query = Reserve::where('lottery_id', $lotteryId)
-                ->whereJsonContains('reservation_numbers', $number);
+                ->where('status', '!=', 2)
+                ->where(function ($q) use ($number, $unpadded, $intVal) {
+                    $q->whereJsonContains('reservation_numbers', $number);
+                    if ($unpadded !== $number) {
+                        $q->orWhereJsonContains('reservation_numbers', $unpadded);
+                    }
+                    $q->orWhereJsonContains('reservation_numbers', $intVal);
+                });
             if ($excludeReserveId) {
                 $query->where('id', '!=', $excludeReserveId);
             }
@@ -279,6 +324,8 @@ class ReserveController extends Controller
      */
     public function store_information(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         $validated = $request->validate([
             'reservation_numbers' => 'required|array|min:1',
             'reservation_numbers.*' => ['required', 'string', 'regex:/^\d{1,5}$/'],
@@ -287,8 +334,8 @@ class ReserveController extends Controller
         ], [
             'reservation_numbers.*.regex' => 'Cada número de la reserva debe tener como máximo 5 dígitos y solo números.',
         ]);
-        $numbersAsInt = array_map('intval', $validated['reservation_numbers']);
-        if (count($numbersAsInt) !== count(array_unique($numbersAsInt))) {
+        $validated['reservation_numbers'] = $this->normalizeReservationNumbers($validated['reservation_numbers']);
+        if (count($validated['reservation_numbers']) !== count(array_unique($validated['reservation_numbers']))) {
             return back()->withInput()->withErrors(['reservation_numbers.0' => 'No se puede repetir un número en la misma reserva.']);
         }
         $entityId = $request->session()->get('selected_entity_id');
@@ -321,16 +368,11 @@ class ReserveController extends Controller
         // Mantener datos actualizados en sesión para la interfaz
         $request->session()->put('selected_entity', $entity);
         $request->session()->put('selected_lottery', $lottery);
-        // Validar décimos disponibles
-        $validation = $this->validateReservationTickets($validated['reservation_numbers'], $lottery->id, $validated['reservation_tickets']);
-        if (! $validation['success']) {
-            return redirect()->back()->withErrors($validation['messages'])->withInput();
-        }
+
         // Total de la reserva = importe por número × cantidad de números
         $totalTickets = count($validated['reservation_numbers']);
         $totalAmount = round($totalTickets * (float) $validated['reservation_amount'], 2);
 
-        // Crear reserva
         $reserveData = array_merge($validated, [
             'entity_id' => $entity->id,
             'lottery_id' => $lottery->id,
@@ -341,7 +383,26 @@ class ReserveController extends Controller
             'expiration_date' => now()->addDays(7), // 7 días por defecto
         ]);
 
-        $reserve = Reserve::create($reserveData);
+        $validationError = null;
+        $reserve = DB::transaction(function () use ($lottery, $validated, $reserveData, &$validationError) {
+            Lottery::where('id', $lottery->id)->lockForUpdate()->first();
+
+            $validation = $this->validateReservationTickets(
+                $validated['reservation_numbers'],
+                $lottery->id,
+                $validated['reservation_tickets']
+            );
+            if (! $validation['success']) {
+                $validationError = $validation['messages'];
+                return null;
+            }
+
+            return Reserve::create($reserveData);
+        });
+
+        if ($validationError !== null) {
+            return redirect()->back()->withErrors($validationError)->withInput();
+        }
 
         // Comunicación pendiente (según especificación): email al gestor principal de la entidad
         // al guardar la reserva.
@@ -390,6 +451,8 @@ class ReserveController extends Controller
      */
     public function edit(Reserve $reserve)
     {
+        $this->ensureCanManageReserves();
+
         if (! auth()->user()->canAccessEntity($reserve->entity_id)) {
             abort(403, 'No tienes permisos para editar esta reserva.');
         }
@@ -407,6 +470,8 @@ class ReserveController extends Controller
      */
     public function update(Request $request, Reserve $reserve)
     {
+        $this->ensureCanManageReserves();
+
         if (! auth()->user()->canAccessEntity($reserve->entity_id)) {
             abort(403, 'No tienes permisos para actualizar esta reserva.');
         }
@@ -421,6 +486,19 @@ class ReserveController extends Controller
             'reservation_tickets' => 'required|integer|min:1',
             'expiration_date' => ValidCalendarDate::rules(true),
         ]);
+
+        $newExpDate = Carbon::parse($validated['expiration_date'])->startOfDay();
+        $currentExpDate = $reserve->expiration_date ? Carbon::parse($reserve->expiration_date)->startOfDay() : null;
+        if (($currentExpDate === null || ! $newExpDate->equalTo($currentExpDate)) && $newExpDate->lt(now()->startOfDay())) {
+            return redirect()->back()
+                ->withErrors(['expiration_date' => 'La fecha de caducidad no puede ser anterior a hoy.'])
+                ->withInput();
+        }
+        if ($reserve->lottery?->draw_date && $newExpDate->gt(Carbon::parse($reserve->lottery->draw_date)->startOfDay())) {
+            return redirect()->back()
+                ->withErrors(['expiration_date' => 'La fecha de caducidad no puede ser posterior a la fecha del sorteo.'])
+                ->withInput();
+        }
 
         $reservationNumbers = is_array($reserve->reservation_numbers) ? $reserve->reservation_numbers : [];
         $numNumbers = count($reservationNumbers);
@@ -442,11 +520,6 @@ class ReserveController extends Controller
         if (! $capValidation['success']) {
             return redirect()->back()->withErrors($capValidation['messages'])->withInput();
         }
-        // Validar décimos disponibles (excluyendo la reserva actual; números no editables)
-        $validation = $this->validateReservationTickets($reservationNumbers, $reserve->lottery_id, $validated['reservation_tickets'], $reserve->id);
-        if (! $validation['success']) {
-            return redirect()->back()->withErrors($validation['messages'])->withInput();
-        }
 
         $newTotalAmount = round($numNumbers * (float) $validated['reservation_amount'], 2);
         $minTotalAmount = $reserve->usedAmountInSets();
@@ -460,7 +533,27 @@ class ReserveController extends Controller
         $validated['total_amount'] = $newTotalAmount;
         $validated['expiration_date'] = $validated['expiration_date'].' 23:59:59';
 
-        $reserve->update($validated);
+        $validationError = null;
+        DB::transaction(function () use ($reserve, $reservationNumbers, $validated, &$validationError) {
+            Lottery::where('id', $reserve->lottery_id)->lockForUpdate()->first();
+
+            $validation = $this->validateReservationTickets(
+                $reservationNumbers,
+                $reserve->lottery_id,
+                $validated['reservation_tickets'],
+                $reserve->id
+            );
+            if (! $validation['success']) {
+                $validationError = $validation['messages'];
+                return;
+            }
+
+            $reserve->update($validated);
+        });
+
+        if ($validationError !== null) {
+            return redirect()->back()->withErrors($validationError)->withInput();
+        }
 
         return redirect()->route('reserves.show', $reserve->id)
             ->with('success', 'Reserva actualizada exitosamente');
@@ -471,6 +564,8 @@ class ReserveController extends Controller
      */
     public function destroy(Request $request, Reserve $reserve)
     {
+        $this->ensureCanManageReserves();
+
         if (! auth()->user()->canAccessEntity($reserve->entity_id)) {
             abort(403, 'No tienes permisos para eliminar esta reserva.');
         }
@@ -504,6 +599,8 @@ class ReserveController extends Controller
      */
     public function changeStatus(Request $request, Reserve $reserve)
     {
+        $this->ensureCanManageReserves();
+
         if (! auth()->user()->canAccessEntity($reserve->entity_id)) {
             abort(403, 'No tienes permisos para actualizar esta reserva.');
         }
@@ -515,6 +612,11 @@ class ReserveController extends Controller
         $request->validate([
             'status' => 'required|in:0,1,2,3',
         ]);
+
+        if ((int) $request->status === 2 && $reserve->sets()->exists()) {
+            return redirect()->back()
+                ->with('error', 'No se puede cancelar la reserva porque tiene sets asociados.');
+        }
 
         $reserve->update(['status' => (int) $request->status]);
 
@@ -548,6 +650,8 @@ class ReserveController extends Controller
      */
     public function add_information(Request $request)
     {
+        $this->ensureCanManageReserves();
+
         $entityId = $request->session()->get('selected_entity_id');
         $lotteryId = $request->session()->get('selected_lottery_id');
 

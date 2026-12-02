@@ -51,7 +51,7 @@ class EntityLotteryPrizeService
     }
 
     /**
-     * @return array{emitidas: int, vendidas: int, devueltas: int}
+     * @return array{emitidas: int, vendidas: int, pagadas: int, devueltas: int}
      */
     public function participationStats(Entity $entity, Lottery $lottery): array
     {
@@ -62,6 +62,7 @@ class EntityLotteryPrizeService
         return [
             'emitidas' => (clone $base)->count(),
             'vendidas' => (clone $base)->soldForScrutiny()->count(),
+            'pagadas' => (clone $base)->where('status', 'pagada')->count(),
             'devueltas' => (clone $base)->where('status', 'devuelta')->count(),
         ];
     }
