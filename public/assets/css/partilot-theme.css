@@ -2246,3 +2246,73 @@ table.pl-table thead th:not(.no-sort) {
     line-height: 1.35;
     margin-top: 2px;
 }
+
+/* ==========================================================================
+   Participaciones board (sets / tacos / detalle)
+   ========================================================================== */
+
+/* Classic participations tables (entrega design) + horizontal scroll / sticky eye */
+.content-page .pl-participations-page .card-body,
+.content-page .pl-participations-page .pl-part-board {
+    overflow-x: visible !important;
+    min-width: 0;
+}
+
+.pl-part-set-card {
+    overflow: hidden;
+}
+
+.pl-part-set-body.part-information {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 420ms ease;
+}
+
+.pl-part-set-body.part-information.is-open {
+    max-height: 72vh;
+}
+
+.pl-part-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+}
+
+.pl-part-scroll::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+}
+
+.pl-part-scroll::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 999px;
+}
+
+.pl-part-set-summary {
+    overflow-y: visible;
+}
+
+table.pl-part-classic {
+    width: max-content !important;
+    min-width: 100%;
+    margin-bottom: 0 !important;
+}
+
+table.pl-part-classic th.pl-part-actions,
+table.pl-part-classic td.pl-part-actions {
+    position: sticky;
+    right: 0;
+    z-index: 4;
+    background: #fff !important;
+    box-shadow: -8px 0 10px -8px rgba(15, 23, 42, 0.18);
+    text-align: center;
+    width: 48px;
+}
+
+table.pl-part-classic thead th.pl-part-actions {
+    z-index: 5;
+}

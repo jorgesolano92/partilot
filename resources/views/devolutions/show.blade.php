@@ -149,18 +149,6 @@
                         </div>
                     @else
                         @php
-                            $precioPorParticipacion = null;
-                            $primerSet = $details->first()?->participation?->set;
-                            if ($primerSet) {
-                                $precioPorParticipacion = (float) ($primerSet->played_amount ?? 0) + (float) ($primerSet->donation_amount ?? 0);
-                                if ($precioPorParticipacion <= 0) {
-                                    $precioPorParticipacion = null;
-                                }
-                            }
-                            $fmt = function ($n) use ($precioPorParticipacion) {
-                                $importe = $precioPorParticipacion !== null ? $n * $precioPorParticipacion : null;
-                                return $importe !== null ? $n.' ('.number_format($importe, 2, ',', '.').'€)' : (string) $n;
-                            };
                             $disponibles = max(0, (int) $devolution->total_participations - $devueltas->count() - $ventasRegistradas->count());
                             $detalleFilas = $details->filter(fn ($d) => in_array((string) $d->action, ['devolver', 'devolver_vendedor', 'vender'], true));
                             $channelLabel = function ($p) {
@@ -186,6 +174,41 @@
                                     default => (string) $action,
                                 };
                             };
+
+                            // Desglose económico real por participación liquidada (acción vender),
+                            // sumando el precio de su set (no un precio único del primer set).
+                            $moneyLottery = 0.0;
+                            $moneyDonation = 0.0;
+                            $moneyPvp = 0.0;
+                            $moneyAdmin = 0.0;
+                            $isSellerDevolution = (bool) $devolution->seller_id;
+                            $donationRecipient = strtolower((string) config('lottery.donation_recipient', 'entity'));
+                            $donationStaysWithEntity = ! $isSellerDevolution
+                                && ! in_array($donationRecipient, ['administration', 'admin', 'administracion'], true);
+
+                            foreach ($ventasRegistradas as $saleDetail) {
+                                $set = $saleDetail->participation?->set;
+                                if (! $set) {
+                                    continue;
+                                }
+                                $played = round((float) ($set->played_amount ?? 0), 2);
+                                $donation = round((float) ($set->donation_amount ?? 0), 2);
+                                $pvp = round($set->pricePerParticipation(), 2);
+                                $adminUnit = $isSellerDevolution
+                                    ? $pvp
+                                    : round($set->administrationLiquidationUnitPrice(), 2);
+
+                                $moneyLottery += $played;
+                                $moneyDonation += $donation;
+                                $moneyPvp += $pvp;
+                                $moneyAdmin += $adminUnit;
+                            }
+
+                            $moneyLottery = round($moneyLottery, 2);
+                            $moneyDonation = round($moneyDonation, 2);
+                            $moneyPvp = round($moneyPvp, 2);
+                            $moneyAdmin = round($moneyAdmin, 2);
+                            $moneyFmt = fn (float $n) => number_format($n, 2, ',', '.').' €';
                         @endphp
 
                         <div class="resumen-devolucion">
@@ -193,29 +216,77 @@
                             <div class="resumen-subtitulo">{{ $devolution->seller_id ? 'Devolución de vendedor' : 'Devolución a administración' }}</div>
                             <div class="resumen-linea">
                                 <span class="resumen-etiqueta">Total participaciones:</span>
-                                <span class="resumen-valor">{{ $fmt($devolution->total_participations) }}</span>
+                                <span class="resumen-valor">{{ (int) $devolution->total_participations }}</span>
                             </div>
                             <div class="resumen-linea">
                                 <span class="resumen-etiqueta">Participaciones devueltas:</span>
-                                <span class="resumen-valor text-danger">{{ $fmt($devueltas->count()) }}</span>
+                                <span class="resumen-valor text-danger">{{ $devueltas->count() }}</span>
                             </div>
                             <div class="resumen-linea">
                                 <span class="resumen-etiqueta">— Físicas:</span>
-                                <span class="resumen-valor">{{ $fmt($detalleFisicas->whereIn('action', ['devolver', 'devolver_vendedor'])->count()) }}</span>
+                                <span class="resumen-valor">{{ $detalleFisicas->whereIn('action', ['devolver', 'devolver_vendedor'])->count() }}</span>
                             </div>
                             <div class="resumen-linea">
                                 <span class="resumen-etiqueta">— Digitales:</span>
-                                <span class="resumen-valor">{{ $fmt($detalleDigitales->whereIn('action', ['devolver', 'devolver_vendedor'])->count()) }}</span>
+                                <span class="resumen-valor">{{ $detalleDigitales->whereIn('action', ['devolver', 'devolver_vendedor'])->count() }}</span>
                             </div>
                             <div class="resumen-linea">
                                 <span class="resumen-etiqueta">Ventas registradas:</span>
-                                <span class="resumen-valor text-success">{{ $fmt($ventasRegistradas->count()) }}</span>
+                                <span class="resumen-valor text-success">{{ $ventasRegistradas->count() }}</span>
                             </div>
                             <div class="resumen-linea">
                                 <span class="resumen-etiqueta">Disponibles:</span>
-                                <span class="resumen-valor text-info">{{ $fmt($disponibles) }}</span>
+                                <span class="resumen-valor text-info">{{ $disponibles }}</span>
                             </div>
                         </div>
+
+                        @if($ventasRegistradas->isNotEmpty())
+                            <div class="resumen-devolucion">
+                                <div class="resumen-titulo">Desglose económico (ventas liquidadas)</div>
+                                <div class="resumen-subtitulo">
+                                    Sobre {{ $ventasRegistradas->count() }} participación(es) marcadas como vendidas.
+                                    Las devueltas no entran en este cobro.
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-md-4">
+                                        <div class="border rounded p-2 h-100">
+                                            <small class="text-muted d-block">Lotería (jugado)</small>
+                                            <strong>{{ $moneyFmt($moneyLottery) }}</strong>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="border rounded p-2 h-100">
+                                            <small class="text-muted d-block">Donativo</small>
+                                            <strong>{{ $moneyFmt($moneyDonation) }}</strong>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="border rounded p-2 h-100">
+                                            <small class="text-muted d-block">PVP (lotería + donativo)</small>
+                                            <strong>{{ $moneyFmt($moneyPvp) }}</strong>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="resumen-linea">
+                                    <span class="resumen-etiqueta">{{ $isSellerDevolution ? 'Importe de liquidación vendedor:' : 'A pagar a administración:' }}</span>
+                                    <span class="resumen-valor text-danger">{{ $moneyFmt($moneyAdmin) }}</span>
+                                </div>
+                                @if($donationStaysWithEntity && $moneyDonation > 0.009)
+                                    <div class="resumen-linea">
+                                        <span class="resumen-etiqueta">Donativo (se queda en la entidad):</span>
+                                        <span class="resumen-valor text-success">{{ $moneyFmt($moneyDonation) }}</span>
+                                    </div>
+                                    <p class="text-muted small mb-0 mt-2">
+                                        Administración cobra el PVP menos el donativo.
+                                        Por eso el pago ({{ $moneyFmt($moneyAdmin) }}) no coincide con el PVP ({{ $moneyFmt($moneyPvp) }}).
+                                    </p>
+                                @elseif(! $isSellerDevolution && $moneyDonation > 0.009)
+                                    <p class="text-muted small mb-0 mt-2">
+                                        El donativo se incluye en el importe a administración.
+                                    </p>
+                                @endif
+                            </div>
+                        @endif
 
                         @if($detalleFilas->isEmpty() && (int) $devolution->total_participations > 0)
                             <div class="resumen-devolucion">
@@ -395,22 +466,32 @@
                                     <div class="col-md-4">
                                         <div class="border rounded p-3 text-center bg-light">
                                             <small class="text-muted">Total liquidación</small>
-                                            <h4 class="text-primary mb-0">{{ number_format($totalLiquidacion, 2) }}€</h4>
+                                            <h4 class="text-primary mb-0">{{ number_format($totalLiquidacion, 2, ',', '.') }}€</h4>
+                                            @if($ventasRegistradas->isNotEmpty() && abs($totalLiquidacion - $moneyAdmin) < 0.02)
+                                                <small class="text-muted">={{ $isSellerDevolution ? 'importe vendedor' : 'a administración' }}</small>
+                                            @endif
                                         </div>
                                     </div>
                                     <div class="col-md-4">
                                         <div class="border rounded p-3 text-center bg-success bg-opacity-10">
                                             <small class="text-muted">Total pagado</small>
-                                            <h4 class="text-success mb-0">{{ number_format($totalPagado, 2) }}€</h4>
+                                            <h4 class="text-success mb-0">{{ number_format($totalPagado, 2, ',', '.') }}€</h4>
                                         </div>
                                     </div>
                                     <div class="col-md-4">
                                         <div class="border rounded p-3 text-center {{ $pendiente > 0 ? 'bg-warning bg-opacity-10' : 'bg-success bg-opacity-10' }}">
                                             <small class="text-muted">Pendiente</small>
-                                            <h4 class="mb-0 {{ $pendiente > 0 ? 'text-warning' : 'text-success' }}">{{ number_format($pendiente, 2) }}€</h4>
+                                            <h4 class="mb-0 {{ $pendiente > 0 ? 'text-warning' : 'text-success' }}">{{ number_format($pendiente, 2, ',', '.') }}€</h4>
                                         </div>
                                     </div>
                                 </div>
+                                @if($donationStaysWithEntity && $moneyDonation > 0.009)
+                                    <div class="alert alert-light border py-2 small mb-2">
+                                        Donativo de esta liquidación: <strong>{{ number_format($moneyDonation, 2, ',', '.') }} €</strong>
+                                        (se queda en la entidad; no forma parte del total a administración).
+                                        PVP ventas: <strong>{{ number_format($moneyPvp, 2, ',', '.') }} €</strong>.
+                                    </div>
+                                @endif
 
                                 @if($devolution->payments->count() > 0)
                                     <div class="table-responsive">

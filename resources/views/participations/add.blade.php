@@ -4,14 +4,8 @@
 
 @section('content')
 
-<style>
-    .part-information {
-        transition: all 500ms;
-    }
-</style>
-
 <!-- Start Content-->
-<div class="container-fluid">
+<div class="container-fluid pl-participations-page">
     
     <div class="row">
         <div class="col-12">
@@ -138,290 +132,176 @@
 
                         <br>
 
-                        <div style="min-height: 458px;">
+                        <div class="pl-part-board" style="min-height: 320px;">
 
                             @if(isset($designFormats))
                                 @foreach($designFormats as $designFormat)
-                            <div class="form-card mb-2 p-0">
-                                <table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">
-                                    <thead>
-                                        <tr style="font-size: 10px;">
-                                            <th rowspan="2" class="no-filter" style="border-color: transparent;">
-                                                <img class="mt-2" src="{{asset('storage/design_snapshots/design_set_'.$designFormat->set->id.'.png')}}" alt="" width="100%" style="max-width: 150px; border-radius: 12px;">
-                                            </th>
-                                            <th>Orden ID</th>
-                                            <th>Nombre Set</th>
-                                            <th>N. Sorteo</th>
-                                            <th>Número/s</th>
-                                            <th>Importe Jugado (Número)</th>
-                                            <th>Importe Donativo</th>
-                                            <th>Importe TOTAL</th>
-                                            <th>Participaciones TOTAL</th>
-                                            <th>Participaciones Físicas</th>
-                                            <th>Participaciones Digitales</th>
-                                            <th></th>
-                                        </tr>
-                                        <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                            <td>#SP{{str_pad($designFormat->set->id, 4, '0', STR_PAD_LEFT)}}</td>
-                                            <td>{{$designFormat->set ? $designFormat->set->set_name : 'Sin set'}}</td>
-                                            <td>{{$designFormat->set && $designFormat->set->reserve && $designFormat->set->reserve->lottery ? $designFormat->set->reserve->lottery->name : 'Sin sorteo'}}</td>
-                                            <td>{{$designFormat->set && $designFormat->set->reserve && $designFormat->set->reserve->lottery ? implode(' - ', $designFormat->set->reserve->reservation_numbers ?? []) : 'Sin números'}}</td>
-                                            <td>{{$designFormat->set ? number_format($designFormat->set->played_amount, 2) : '0,00'}}€</td>
-                                            <td>{{$designFormat->set ? number_format($designFormat->set->donation_amount, 2) : '0,00'}}€</td>
-                                            <td>{{$designFormat->set ? number_format($designFormat->set->total_amount, 2) : '0,00'}}€</td>
-                                            <td>{{$designFormat->set ? $designFormat->set->total_participations : 0}}</td>
-                                            <td>{{$designFormat->set ? $designFormat->set->physical_participations : 0}}</td>
-                                            <td>{{$designFormat->set ? $designFormat->set->digital_participations : 0}}</td>
-                                            <td>
-                                                <a class="btn btn-sm btn-light show-information"><img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12"></a>
-                                            </td>
-                                        </tr>
-                                    </thead>
-                                </table>
-
-                                <!-- Sección expandible con información detallada -->
-                                <div style="height: 0px; overflow: hidden;" class="part-information">
-                                    <table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">
+                            <div class="form-card mb-2 p-0 pl-part-set-card">
+                                <div class="pl-part-scroll pl-part-set-summary">
+                                    <table class="table table-striped table-condensed table nowrap w-100 mb-0 pl-part-classic">
                                         <thead>
                                             <tr style="font-size: 10px;">
-                                                <th rowspan="2" style="width: 182px; border-color: transparent;"></th>
-                                                <th>Participaciones Vendidas</th>
-                                                <th>Participaciones Devueltas</th>
-                                                <th>Participaciones Anuladas</th>
-                                                <th>Participaciones Disponibles</th>
-                                                <th>Importe Lotería TOTAL</th>
-                                                <th>Importe Donativo TOTAL</th>
-                                                <th>Lotería + Donativo TOTAL</th>
+                                                <th rowspan="2" class="no-filter" style="border-color: transparent;">
+                                                    <img class="mt-2" src="{{asset('storage/design_snapshots/design_set_'.$designFormat->set->id.'.png')}}" alt="" width="100%" style="max-width: 150px; border-radius: 12px;">
+                                                </th>
+                                                <th>Orden ID</th>
+                                                <th>Nombre Set</th>
+                                                <th>N. Sorteo</th>
+                                                <th>Número/s</th>
+                                                <th>Importe Jugado (Número)</th>
+                                                <th>Importe Donativo</th>
+                                                <th>Importe TOTAL</th>
+                                                <th>Participaciones TOTAL</th>
+                                                <th>Participaciones Físicas</th>
+                                                <th>Participaciones Digitales</th>
+                                                <th class="pl-part-actions"></th>
                                             </tr>
                                             <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                                @php
-                                                    $stats = $designFormat->set_stats ?? ['total' => 0, 'sold' => 0, 'returned' => 0, 'cancelled' => 0, 'available' => 0];
-                                                    $totalForAmounts = (int) ($stats['total'] ?? 0);
-                                                    $playedAmount = $designFormat->set ? (float) $designFormat->set->played_amount : 0;
-                                                    $donation = $designFormat->set ? (float) $designFormat->set->donation_amount : 0;
-                                                @endphp
-                                                <td>{{ $stats['sold'] ?? 0 }}</td>
-                                                <td>{{ $stats['returned'] ?? 0 }}</td>
-                                                <td>{{ $stats['cancelled'] ?? 0 }}</td>
-                                                <td>{{ $stats['available'] ?? 0 }}</td>
-                                                <td>{{ number_format($totalForAmounts * $playedAmount, 2) }}€</td>
-                                                <td>{{ number_format($totalForAmounts * $donation, 2) }}€</td>
-                                                <td>{{ number_format(($totalForAmounts * $playedAmount) + ($totalForAmounts * $donation), 2) }}€</td>
+                                                <td>#SP{{str_pad($designFormat->set->id, 4, '0', STR_PAD_LEFT)}}</td>
+                                                <td>{{$designFormat->set ? $designFormat->set->set_name : 'Sin set'}}</td>
+                                                <td>{{$designFormat->set && $designFormat->set->reserve && $designFormat->set->reserve->lottery ? $designFormat->set->reserve->lottery->name : 'Sin sorteo'}}</td>
+                                                <td>{{$designFormat->set && $designFormat->set->reserve && $designFormat->set->reserve->lottery ? implode(' - ', $designFormat->set->reserve->reservation_numbers ?? []) : 'Sin números'}}</td>
+                                                <td>{{$designFormat->set ? number_format($designFormat->set->played_amount, 2) : '0,00'}}€</td>
+                                                <td>{{$designFormat->set ? number_format($designFormat->set->donation_amount, 2) : '0,00'}}€</td>
+                                                <td>{{$designFormat->set ? number_format($designFormat->set->total_amount, 2) : '0,00'}}€</td>
+                                                <td>{{$designFormat->set ? $designFormat->set->total_participations : 0}}</td>
+                                                <td>{{$designFormat->set ? $designFormat->set->physical_participations : 0}}</td>
+                                                <td>{{$designFormat->set ? $designFormat->set->digital_participations : 0}}</td>
+                                                <td class="pl-part-actions">
+                                                    <a href="javascript:void(0)" class="btn btn-sm btn-light show-information" title="Ver detalle">
+                                                        <img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12">
+                                                    </a>
+                                                </td>
                                             </tr>
                                         </thead>
                                     </table>
+                                </div>
 
-                                    <hr>
-
-                                    <div class="p-3 pt-0 pb-0">
-                                        
-                                        <h4 class="header-title">
-
-                                            <div class="float-start d-flex align-items-start">
-                                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Provincia">
-                                                <input type="text" class="form-control" style="margin-right: 8px ;" placeholder="Localidad">
-                                                <input type="text" class="form-control" placeholder="Status">
-                                            </div>
-                                        </h4>
-
-                                        <div style="clear: both;"></div>
-
-                                        <br>
-
-                                                                                 <div style="height: 250px; overflow: auto;" id="details-participations" class="d-none">
-
-                                             <div class="row mb-2">
-                                                 <div class="col-12">
-                                                     <button class="btn btn-sm btn-outline-secondary back-to-books" style="padding: 4px 8px; font-size: 11px;">
-                                                         <i class="ri-arrow-left-line"></i>
-                                                     </button>
-                                                 </div>
-                                             </div>
-
-                                             <div class="row">
-                                                 <div class="col-10 offset-2">
-                                                    <table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">
-
-                                                        <thead>
-                                                            <tr style="font-size: 10px;">
-                                                                <th rowspan="2" style="border-color: transparent; width: 100px">
-                                                                    <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
-                                                                        <img src="{{url('assets/ticket.svg')}}" alt="" width="50px">
-                                                                    </div>
-                                                                </th>
-                                                                <th>Nº Participación</th>
-                                                                <th>Estado</th>
-                                                                <th>Vendedor</th>
-                                                                <th>Fecha Venta</th>
-                                                                <th>Hora Venta</th>
-                                                                <th></th>
-                                                            </tr>
-                                                            <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                                                <td>1/0001</td>
-                                                                <td><label class="badge bg-success">Vendida</label></td>
-                                                                <td>Jorge Ruiz Ortega</td>
-                                                                <td>20/10/2025</td>
-                                                                <td>21:00h</td>
-                                                                <td>
-                                                                    <a href="{{url('participations/view',1)}}" class="btn btn-sm btn-light" target="_blank"><img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12"></a>
-                                                                </td>
-                                                            </tr>
-                                                        </thead>
-                                                        
-                                                    </table>
-                                                    <table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">
-
-                                                        <thead>
-                                                            <tr style="font-size: 10px;">
-                                                                <th rowspan="2" style="border-color: transparent; width: 100px">
-                                                                    <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
-                                                                        <img src="{{url('assets/ticket.svg')}}" alt="" width="50px">
-                                                                    </div>
-                                                                </th>
-                                                                <th>Nº Participación</th>
-                                                                <th>Estado</th>
-                                                                <th>Vendedor</th>
-                                                                <th>Fecha Venta</th>
-                                                                <th>Hora Venta</th>
-                                                                <th></th>
-                                                            </tr>
-                                                            <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                                                <td>1/0001</td>
-                                                                <td><label class="badge bg-success">Vendida</label></td>
-                                                                <td>Jorge Ruiz Ortega</td>
-                                                                <td>20/10/2025</td>
-                                                                <td>21:00h</td>
-                                                                <td>
-                                                                    <a href="{{url('participations/view',1)}}" class="btn btn-sm btn-light" target="_blank"><img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12"></a>
-                                                                </td>
-                                                            </tr>
-                                                        </thead>
-                                                        
-                                                    </table>
-                                                    <table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">
-
-                                                        <thead>
-                                                            <tr style="font-size: 10px;">
-                                                                <th rowspan="2" style="border-color: transparent; width: 100px">
-                                                                    <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
-                                                                        <img src="{{url('assets/ticket.svg')}}" alt="" width="50px">
-                                                                    </div>
-                                                                </th>
-                                                                <th>Nº Participación</th>
-                                                                <th>Estado</th>
-                                                                <th>Vendedor</th>
-                                                                <th>Fecha Venta</th>
-                                                                <th>Hora Venta</th>
-                                                                <th></th>
-                                                            </tr>
-                                                            <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                                                <td>1/0001</td>
-                                                                <td><label class="badge bg-success">Vendida</label></td>
-                                                                <td>Jorge Ruiz Ortega</td>
-                                                                <td>20/10/2025</td>
-                                                                <td>21:00h</td>
-                                                                <td>
-                                                                    <a href="{{url('participations/view',1)}}" class="btn btn-sm btn-light" target="_blank"><img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12"></a>
-                                                                </td>
-                                                            </tr>
-                                                        </thead>
-                                                        
-                                                    </table>
-                                                </div>
-                                            </div>
-
-                                        </div>
-
-                                                                                 <div style="height: 250px; overflow: auto;" id="list-participations" class="">
-                                             
-                                             @php
-                                                 $isDigitalSet = $designFormat->set && $designFormat->set->digital_participations > 0 && (int)($designFormat->set->physical_participations ?? 0) === 0;
-                                             @endphp
-                                             @if($isDigitalSet)
-                                                 {{-- Set digital: solo lista de participaciones (taco implícito) --}}
-                                                 @if(!empty($designFormat->digital_participations_list))
-                                                     <div class="row"><div class="col-10 offset-2">
-                                                     @foreach($designFormat->digital_participations_list as $participation)
-                                                         <table class="table table-striped table-condensed table nowrap w-100 mb-0">
-                                                             <thead>
-                                                                 <tr style="font-size: 10px;">
-                                                                     <th rowspan="2" style="border-color: transparent; width: 100px">
-                                                                         <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
-                                                                             <img src="{{ url('assets/ticket.svg') }}" alt="" width="50px">
-                                                                         </div>
-                                                                     </th>
-                                                                     <th>Nº Participación</th>
-                                                                     <th>Estado</th>
-                                                                     <th>Vendedor</th>
-                                                                     <th>Fecha Venta</th>
-                                                                     <th>Hora Venta</th>
-                                                                     <th></th>
-                                                                 </tr>
-                                                                 <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                                                     <td>{{ $participation['participation_number'] }}</td>
-                                                                     <td><label class="badge {{ $participation['status_badge'] ?? 'bg-secondary' }}">{{ $participation['status'] }}</label></td>
-                                                                     <td>{{ $participation['seller'] }}</td>
-                                                                     <td>{{ $participation['sale_date'] }}</td>
-                                                                     <td>{{ $participation['sale_time'] }}</td>
-                                                                     <td>
-                                                                         <a target="_blank" href="{{ url('participations/view/' . $participation['id']) }}" class="btn btn-sm btn-light" title="Ver detalle"><img src="{{ url('assets/form-groups/eye.svg') }}" alt="" width="12"></a>
-                                                                     </td>
-                                                                 </tr>
-                                                             </thead>
-                                                         </table>
-                                                     @endforeach
-                                                     </div></div>
-                                                 @else
-                                                     <div class="text-center p-4">
-                                                         <p class="text-muted mb-0"><i>Set digital. Aún no hay participaciones generadas.</i></p>
-                                                     </div>
-                                                 @endif
-                                             @elseif(isset($designFormat->books) && count($designFormat->books) > 0)
-                                                 @foreach($designFormat->books as $book)
-                                                     <table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">
-                                                         <thead>
-                                                             <tr style="font-size: 10px;">
-                                                                 <th rowspan="2" style="border-color: transparent;">
-                                                                     <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
-                                                                         <img src="{{url('assets/rectangulo.svg')}}" alt="" width="50px">
-                                                                     </div>
-                                                                 </th>
-                                                                 <th>Nº Taco</th>
-                                                                 <th>Participaciones</th>
-                                                                 <th>Nº Participaciones</th>
-                                                                 <th>Ventas Registradas</th>
-                                                                 <th>Participaciones Devueltas</th>
-                                                                 <th>Participaciones Disponibles</th>
-                                                                 <th>Estado</th>
-                                                                 <th>Vendedor</th>
-                                                                 <th></th>
-                                                             </tr>
-                                                             <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
-                                                                 <td>{{$book['set_number']}}/{{str_pad($book['book_number'], 4, '0', STR_PAD_LEFT)}}</td>
-                                                                 <td>{{$book['total_participations']}}</td>
-                                                                 <td>{{$book['participations_range']}}</td>
-                                                                 <td>{{$book['sales_registered']}}</td>
-                                                                 <td>{{$book['returned_participations']}}</td>
-                                                                 <td>{{$book['available_participations']}}</td>
-                                                                 <td><label class="badge bg-success">{{$book['status']}}</label></td>
-                                                                 <td>{{$book['seller']}}</td>
-                                                                 <td>
-                                                                     <a class="btn btn-sm btn-light show-details" data-book="{{$book['book_number']}}" data-set="{{$designFormat->set->id}}"><img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12"></a>
-                                                                 </td>
-                                                             </tr>
-                                                         </thead>
-                                                     </table>
-                                                 @endforeach
-                                             @else
-                                                 <div class="text-center p-4">
-                                                     <p>No hay tacos disponibles para este diseño</p>
-                                                 </div>
-                                             @endif
-
-                                         </div>
-
+                                <div class="part-information pl-part-set-body">
+                                    <div class="pl-part-scroll">
+                                        <table class="table table-striped table-condensed table nowrap w-100 mb-0 pl-part-classic">
+                                            <thead>
+                                                <tr style="font-size: 10px;">
+                                                    <th rowspan="2" style="width: 182px; border-color: transparent;"></th>
+                                                    <th>Participaciones Vendidas</th>
+                                                    <th>Participaciones Devueltas</th>
+                                                    <th>Participaciones Anuladas</th>
+                                                    <th>Participaciones Disponibles</th>
+                                                    <th>Importe Lotería Total</th>
+                                                    <th>Importe Donativo Total</th>
+                                                    <th>Lotería + Donativo Total</th>
+                                                </tr>
+                                                <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
+                                                    @php
+                                                        $stats = $designFormat->set_stats ?? ['total' => 0, 'sold' => 0, 'returned' => 0, 'cancelled' => 0, 'available' => 0];
+                                                        $totalForAmounts = (int) ($stats['total'] ?? 0);
+                                                        $playedAmount = $designFormat->set ? (float) $designFormat->set->played_amount : 0;
+                                                        $donation = $designFormat->set ? (float) $designFormat->set->donation_amount : 0;
+                                                    @endphp
+                                                    <td>{{ $stats['sold'] ?? 0 }}</td>
+                                                    <td>{{ $stats['returned'] ?? 0 }}</td>
+                                                    <td>{{ $stats['cancelled'] ?? 0 }}</td>
+                                                    <td>{{ $stats['available'] ?? 0 }}</td>
+                                                    <td>{{ number_format($totalForAmounts * $playedAmount, 2) }}€</td>
+                                                    <td>{{ number_format($totalForAmounts * $donation, 2) }}€</td>
+                                                    <td>{{ number_format(($totalForAmounts * $playedAmount) + ($totalForAmounts * $donation), 2) }}€</td>
+                                                </tr>
+                                            </thead>
+                                        </table>
                                     </div>
-                                    
+
+                                    <hr class="my-2">
+
+                                    <div class="p-3 pt-0 pb-2">
+                                        <div class="pl-part-scroll d-none" id="details-participations" style="max-height: 250px;"></div>
+
+                                        <div class="pl-part-scroll" id="list-participations" style="max-height: 250px;">
+                                            @php
+                                                $isDigitalSet = $designFormat->set && $designFormat->set->digital_participations > 0 && (int)($designFormat->set->physical_participations ?? 0) === 0;
+                                            @endphp
+                                            @if($isDigitalSet)
+                                                @if(!empty($designFormat->digital_participations_list))
+                                                    @foreach($designFormat->digital_participations_list as $participation)
+                                                        <table class="table table-striped table-condensed table nowrap w-100 mb-0 pl-part-classic">
+                                                            <thead>
+                                                                <tr style="font-size: 10px;">
+                                                                    <th rowspan="2" style="border-color: transparent; width: 100px">
+                                                                        <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
+                                                                            <img src="{{ url('assets/ticket.svg') }}" alt="" width="50px">
+                                                                        </div>
+                                                                    </th>
+                                                                    <th>Nº Participación</th>
+                                                                    <th>Estado</th>
+                                                                    <th>Vendedor</th>
+                                                                    <th>Fecha Venta</th>
+                                                                    <th>Hora Venta</th>
+                                                                    <th class="pl-part-actions"></th>
+                                                                </tr>
+                                                                <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
+                                                                    <td>{{ $participation['participation_number'] }}</td>
+                                                                    <td><label class="badge {{ $participation['status_badge'] ?? 'bg-secondary' }}">{{ $participation['status'] }}</label></td>
+                                                                    <td>{{ $participation['seller'] }}</td>
+                                                                    <td>{{ $participation['sale_date'] }}</td>
+                                                                    <td>{{ $participation['sale_time'] }}</td>
+                                                                    <td class="pl-part-actions">
+                                                                        <a target="_blank" href="{{ url('participations/view/' . $participation['id']) }}" class="btn btn-sm btn-light" title="Ver detalle">
+                                                                            <img src="{{ url('assets/form-groups/eye.svg') }}" alt="" width="12">
+                                                                        </a>
+                                                                    </td>
+                                                                </tr>
+                                                            </thead>
+                                                        </table>
+                                                    @endforeach
+                                                @else
+                                                    <div class="text-center p-4">
+                                                        <p class="text-muted mb-0"><i>Set digital. Aún no hay participaciones generadas.</i></p>
+                                                    </div>
+                                                @endif
+                                            @elseif(isset($designFormat->books) && count($designFormat->books) > 0)
+                                                @foreach($designFormat->books as $book)
+                                                    <table class="table table-striped table-condensed table nowrap w-100 mb-0 pl-part-classic">
+                                                        <thead>
+                                                            <tr style="font-size: 10px;">
+                                                                <th rowspan="2" style="border-color: transparent;">
+                                                                    <div style="background-color: #333; padding: 20px 10px; border-radius: 12px; text-align: center;">
+                                                                        <img src="{{url('assets/rectangulo.svg')}}" alt="" width="50px">
+                                                                    </div>
+                                                                </th>
+                                                                <th>Nº Taco</th>
+                                                                <th>Participaciones</th>
+                                                                <th>Nº Participaciones</th>
+                                                                <th>Ventas Registradas</th>
+                                                                <th>Participaciones Devueltas</th>
+                                                                <th>Participaciones Disponibles</th>
+                                                                <th>Estado</th>
+                                                                <th>Vendedor</th>
+                                                                <th class="pl-part-actions"></th>
+                                                            </tr>
+                                                            <tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">
+                                                                <td>{{$book['set_number']}}/{{str_pad($book['book_number'], 4, '0', STR_PAD_LEFT)}}</td>
+                                                                <td>{{$book['total_participations']}}</td>
+                                                                <td>{{$book['participations_range']}}</td>
+                                                                <td>{{$book['sales_registered']}}</td>
+                                                                <td>{{$book['returned_participations']}}</td>
+                                                                <td>{{$book['available_participations']}}</td>
+                                                                <td><label class="badge bg-success">{{$book['status']}}</label></td>
+                                                                <td>{{$book['seller']}}</td>
+                                                                <td class="pl-part-actions">
+                                                                    <a href="javascript:void(0)" class="btn btn-sm btn-light show-details" data-book="{{$book['book_number']}}" data-set="{{$designFormat->set->id}}" title="Ver participaciones">
+                                                                        <img src="{{url('assets/form-groups/eye.svg')}}" alt="" width="12">
+                                                                    </a>
+                                                                </td>
+                                                            </tr>
+                                                        </thead>
+                                                    </table>
+                                                @endforeach
+                                            @else
+                                                <div class="text-center p-4">
+                                                    <p>No hay tacos disponibles para este diseño</p>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                                 @endforeach
@@ -581,17 +461,15 @@
 
   $('.show-information').click(function (e) {
       e.preventDefault();
-
-      if ($(this).parents('.form-card').find('.part-information').css('height') == '0px') {
-        $(this).parents('.form-card').find('.part-information').css('height', '462px');
-      }else{
-        $(this).parents('.form-card').find('.part-information').css('height', '0px');
-        setTimeout(()=>{
-            $(this).parents('.form-card').find('#details-participations').addClass('d-none');
-            $(this).parents('.form-card').find('#list-participations').removeClass('d-none');
-        },500);
+      var $card = $(this).closest('.form-card');
+      var $body = $card.find('.part-information');
+      $body.toggleClass('is-open');
+      if (!$body.hasClass('is-open')) {
+        setTimeout(function () {
+          $card.find('#details-participations').addClass('d-none').empty();
+          $card.find('#list-participations').removeClass('d-none');
+        }, 420);
       }
-
   });
 
      $('.show-details').click(function(event) {
@@ -599,10 +477,11 @@
        
        var bookNumber = $(this).data('book');
        var setId = $(this).data('set');
-       var $formCard = $(this).parents('.form-card');
+       var $formCard = $(this).closest('.form-card');
+       $formCard.find('.part-information').addClass('is-open');
        
        // Mostrar loading
-       $formCard.find('#details-participations').html('<div class="text-center p-4"><p>Cargando participaciones...</p></div>');
+       $formCard.find('#details-participations').html('<div class="pl-part-empty">Cargando participaciones...</div>');
        $formCard.find('#details-participations').removeClass('d-none');
        $formCard.find('#list-participations').addClass('d-none');
        
@@ -611,21 +490,16 @@
            url: '{{url('/')}}/participations/book/' + setId + '/' + bookNumber + '/participations',
            method: 'GET',
            success: function(response) {
-               var participationsHtml = '';
-               
-                               // Agregar botón de volver
-                participationsHtml += '<div class="row mb-2">' +
-                    '<div class="col-12">' +
-                        '<button class="btn btn-sm btn-outline-secondary back-to-books" style="padding: 4px 8px; font-size: 11px;">' +
-                            '<i class="ri-arrow-left-line"></i>' +
-                        '</button>' +
-                    '</div>' +
-                '</div>';
-               
+               var participationsHtml = '' +
+                   '<div class="p-2">' +
+                       '<button class="btn btn-sm btn-outline-secondary back-to-books" style="padding: 4px 8px; font-size: 11px;">' +
+                           '<i class="ri-arrow-left-line"></i> Volver a tacos' +
+                       '</button>' +
+                   '</div>';
+
                if (response.participations && response.participations.length > 0) {
-                   participationsHtml += '<div class="row"><div class="col-10 offset-2">';
                    response.participations.forEach(function(participation) {
-                       participationsHtml += '<table id="" class="table table-striped table-condensed table nowrap w-100 mb-0">' +
+                       participationsHtml += '<table class="table table-striped table-condensed table nowrap w-100 mb-0 pl-part-classic">' +
                            '<thead>' +
                                '<tr style="font-size: 10px;">' +
                                    '<th rowspan="2" style="border-color: transparent; width: 100px">' +
@@ -638,7 +512,7 @@
                                    '<th>Vendedor</th>' +
                                    '<th>Fecha Venta</th>' +
                                    '<th>Hora Venta</th>' +
-                                   '<th></th>' +
+                                   '<th class="pl-part-actions"></th>' +
                                '</tr>' +
                                '<tr style="font-size: 12px; font-weight: bolder; border-color: transparent;">' +
                                    '<td>' + participation.participation_number + '</td>' +
@@ -646,18 +520,19 @@
                                    '<td>' + participation.seller + '</td>' +
                                    '<td>' + participation.sale_date + '</td>' +
                                    '<td>' + participation.sale_time + '</td>' +
-                                   '<td>' +
-                                       '<a href="{{url('/')}}/participations/view/' + participation.id + '" class="btn btn-sm btn-light" target="_blank"><img src="{{url('/')}}/assets/form-groups/eye.svg" alt="" width="12"></a>' +
+                                   '<td class="pl-part-actions">' +
+                                       '<a href="{{url('/')}}/participations/view/' + participation.id + '" class="btn btn-sm btn-light" target="_blank" title="Ver detalle">' +
+                                           '<img src="{{url('/')}}/assets/form-groups/eye.svg" alt="" width="12">' +
+                                       '</a>' +
                                    '</td>' +
                                '</tr>' +
                            '</thead>' +
                        '</table>';
                    });
-                   participationsHtml += '</div></div>';
                } else {
                    participationsHtml += '<div class="text-center p-4"><p>No hay participaciones en este taco</p></div>';
                }
-               
+
                $formCard.find('#details-participations').html(participationsHtml);
            },
            error: function(xhr) {
