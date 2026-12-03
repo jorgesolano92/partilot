@@ -320,7 +320,7 @@ class PrizePaymentQaRunner
             'D.3.1',
             'D',
             'Nativa digital rechazada en presencial',
-            $presencialGate['allowed'] === false && $presencialGate['reason'] === 'native_digital',
+            $presencialGate['allowed'] === false && $presencialGate['reason'] === 'online_only',
             $presencialGate['message'] ?? 'OK'
         );
 

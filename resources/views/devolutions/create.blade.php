@@ -1649,7 +1649,7 @@ $(document).ready(function() {
                 <li class="nav-item">
                     <div class="form-wizard-element" id="step-5">
                         <span>&nbsp;&nbsp;</span>
-                        <img src="{{url('icons_/usuarios.svg')}}" alt="">
+                        <img src="{{url('icons_/dinero.svg')}}" alt="">
                         <label>Liquidación</label>
                     </div>
                 </li>

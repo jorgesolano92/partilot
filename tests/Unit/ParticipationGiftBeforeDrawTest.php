@@ -24,10 +24,12 @@ class ParticipationGiftBeforeDrawTest extends TestCase
         $lottery = new Lottery(['draw_date' => Carbon::yesterday()->toDateString()]);
         $reserve = new Reserve();
         $reserve->setRelation('lottery', $lottery);
-        $set = new Set();
+        // Digital pura (FIN-09): never physical/digitalized paper.
+        $set = new Set(['physical_participations' => 0, 'digital_participations' => 5]);
         $set->setRelation('reserve', $reserve);
 
         $participation = Mockery::mock(Participation::class)->makePartial();
+        $participation->participation_code = '1D/GIFT01';
         $participation->shouldReceive('loadMissing')->andReturnSelf();
         $participation->setRelation('set', $set);
 
@@ -45,10 +47,11 @@ class ParticipationGiftBeforeDrawTest extends TestCase
         $lottery = new Lottery(['draw_date' => Carbon::tomorrow()->toDateString()]);
         $reserve = new Reserve();
         $reserve->setRelation('lottery', $lottery);
-        $set = new Set();
+        $set = new Set(['physical_participations' => 0, 'digital_participations' => 5]);
         $set->setRelation('reserve', $reserve);
 
         $participation = Mockery::mock(Participation::class)->makePartial();
+        $participation->participation_code = '1D/GIFT02';
         $participation->shouldReceive('loadMissing')->andReturnSelf();
         $participation->setRelation('set', $set);
 

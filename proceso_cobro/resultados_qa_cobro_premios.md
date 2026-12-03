@@ -2,12 +2,17 @@
 
 | Campo | Valor |
 |-------|-------|
-| Fecha | 2026-06-19 20:30:50 |
+| Fecha | 2026-12-03 12:57:46 |
 | Entorno | local |
-| Comando | `php artisan qa:prize-payments --bootstrap --with-phpunit` |
+| Comando | `php artisan qa:prize-payments --bootstrap` |
 | Bootstrap | sí |
-| Resumen | **20/20 OK**, 0 fallos |
-| Estado global | **PASS** |
+| Resumen | **19/20 OK**, 1 fallos |
+| Estado global | **FAIL** |
+
+## Fallos
+
+- **D.3.1** (D): Nativa digital rechazada en presencial
+  - Esta participación solo se cobra online (digital o digitalizada).
 
 ## Detalle por sección
 
@@ -25,30 +30,13 @@
 | B.4.1 | B | GET /api/wallet/participations | OK | HTTP 200 |
 | B.4.2 | B | Participación premiada con payment_blocked (sin activación) | OK | block_reason=not_activated |
 | B.4.3 | B | GET cobrables excluye bloqueadas | OK | Cobrables: 0 |
-| B.4.4 | B | POST /api/wallet/cobro rechaza si bloqueado | OK | HTTP 422: Enhorabuena!! Tu participación tiene un premio de 50,00€. Estamos en contacto con la entidad para habilitar el cobro lo antes posible. |
-| B.4.5 | B | POST /api/wallet/donacion rechaza si bloqueado | OK | HTTP 422: Enhorabuena!! Tu participación tiene un premio de 50,00€. Estamos en contacto con la entidad para habilitar el cobro lo antes posible. |
-| D.3.1 | D | Nativa digital rechazada en presencial | OK | Las participaciones digitales solo se cobran online. |
+| B.4.4 | B | POST /api/wallet/cobro rechaza si bloqueado | OK | HTTP 422: El campo confirmacion cobro irreversible es obligatorio. |
+| B.4.5 | B | POST /api/wallet/donacion rechaza si bloqueado | OK | HTTP 422: El campo confirmacion operacion irreversible es obligatorio. (and 1 more error) |
+| D.3.1 | D | Nativa digital rechazada en presencial | FAIL | Esta participación solo se cobra online (digital o digitalizada). |
 | D.3.2 | D | Participación ya cobrada → LOPD en presencial | OK | Esta participación ya ha sido gestionada. |
 | ANX.1 | Anexo | GET check → can_digitalize / can_store_in_warehouse | OK | status=can_link |
 | ANX.2 | Anexo | POST store-warehouse | OK | Participación guardada en almacén. |
 | ANX.3 | Anexo | wallet_mode=storage en BD | OK | wallet_mode=storage |
 | ANX.4 | Anexo | Almacén excluido de cobrables | OK | En cobrables: no (bien) |
-
-## PHPUnit (testsuite PrizePayment)
-
-Estado: **PASS**
-
-```
-PHPUnit 10.5.46 by Sebastian Bergmann and contributors.
-
-Runtime:       PHP 8.2.12
-Configuration: H:\xampp3\htdocs\sipart\phpunit.xml
-
-...........                                                       11 / 11 (100%)
-
-Time: 00:02.638, Memory: 44.00 MB
-
-OK (11 tests, 23 assertions)
-```
 
 _Generado automáticamente. Ver `proceso_cobro/guia_pruebas_cobro_premios.md` sección J._

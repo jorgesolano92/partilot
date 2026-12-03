@@ -8,6 +8,7 @@
 | **[PENDIENTES_DESARROLLO.md](PENDIENTES_DESARROLLO.md)** | **Única lista activa de tareas por hacer** |
 | **[TAREAS_REALIZADAS.md](../TAREAS_REALIZADAS.md)** | Histórico de lo ya cerrado |
 | **[especificacion.md](../especificacion.md)** | Especificación funcional original |
+| **[PLAN_QA_SMOKE_PANEL_APP_USUARIO.md](PLAN_QA_SMOKE_PANEL_APP_USUARIO.md)** | Plan smoke + automatización panel / app / SPA usuario |
 
 ## Por módulo
 
