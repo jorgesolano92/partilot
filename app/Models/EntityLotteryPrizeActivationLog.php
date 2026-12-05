@@ -46,6 +46,7 @@ class EntityLotteryPrizeActivationLog extends Model
             'messages_updated' => 'Mensajes actualizados',
             'presencial_contact_updated' => 'Contacto presencial actualizado',
             'sync_after_scrutiny' => 'Sincronización tras escrutinio',
+            'scrutiny_emails_sent' => 'Correos post-escrutinio enviados',
             'payment_registered_presencial' => 'Pago presencial registrado',
             default => $this->event,
         };

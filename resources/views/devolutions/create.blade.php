@@ -106,6 +106,23 @@
         display: inline-block;
     }
 
+    @media (min-width: 992px) {
+        .devolucion-wizard-content > .tab-pane > .form-card {
+            height: calc(100vh - 245px) !important;
+            min-height: 500px !important;
+            max-height: calc(100vh - 245px) !important;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+    }
+
+    .form-wizard-element i {
+        width: 24px;
+        text-align: center;
+        font-size: 18px;
+        margin-right: 10px;
+    }
+
     .btn-eliminar-participacion {
         background: #dc3545;
         color: white;
@@ -339,15 +356,35 @@
                                 </div>
                             </div>
 
-                            <a href="{{ route('devolutions.index') }}" style="border-radius: 30px; width: 200px; background-color: #333; color: #fff; padding: 8px; font-weight: bolder; position: absolute; bottom: 16px;" class="btn btn-md btn-light mt-2">
-                                <i style="top: 6px; left: 32%; font-size: 18px; position: absolute;" class="ri-arrow-left-circle-line"></i> 
-                                <span style="display: block; margin-left: 16px;">Atrás</span>
+                            <!-- Información básica de la participación -->
+                            <div class="form-card bs mb-3" id="participation-info" style="display: none;">
+                                <div class="row align-items-center g-2">
+                                    <div class="col-5">
+                                        <div class="overflow-hidden d-flex align-items-center justify-content-center" style="width: 100%; aspect-ratio: 2 / 1; border-radius: 8px; background: #f5f6f8; border: 1px solid #eceef2;">
+                                            <img id="participation-info-image" src="{{ url('icons_/participaciones.svg') }}" alt="" style="width: 100%; height: 100%; object-fit: contain;">
+                                        </div>
+                                    </div>
+                                    <div class="col-7">
+                                        <div class="fw-bold text-dark" style="font-size: 0.9rem;">Nº <span id="part-info-numero">—</span></div>
+                                        <div class="small text-muted text-truncate" id="part-info-sorteo">—</div>
+                                        <div class="small text-muted"><i class="ri-calendar-line me-1"></i><span id="part-info-fecha">—</span></div>
+                                        <div class="d-flex flex-wrap gap-2 mt-1" style="font-size: 0.78rem;">
+                                            <span>Juega: <strong id="part-info-juega">0,00€</strong></span>
+                                            <span>Donativo: <strong id="part-info-donativo">0,00€</strong></span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <a href="{{ route('devolutions.index', !empty($liquidateBootstrap['tipo']) ? ['tipo' => $liquidateBootstrap['tipo']] : []) }}" style="border-radius: 30px; background-color: #333; color: #fff; padding: 10px 16px; font-weight: bolder;" class="btn btn-md btn-dark w-100 mt-2 d-flex align-items-center justify-content-center gap-2">
+                                <i class="ri-arrow-left-circle-line" style="font-size: 18px;"></i>
+                                <span>Atrás</span>
                             </a>
                         </div>
 
                         <div class="col-md-9">
                             <div class="tabbable">
-                                <div class="tab-content p-0">
+                                <div class="tab-content p-0 devolucion-wizard-content">
                                     
                                     <!-- Paso 1: Selección de Entidad -->
                                     <div class="tab-pane fade active show" id="paso-entidad">
@@ -571,6 +608,45 @@
                                             <br>
 
                                             <div class="row">
+                                                <!-- Contenedor Resumen del Vendedor (caja blanca redondeada estilo tabla resumen) -->
+                                                <div class="col-md-12 mb-3" id="bloque-resumen-vendedor" style="display: none;">
+                                                    <div style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 12px 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
+                                                        <div class="table-responsive">
+                                                            <table class="table pl-table mb-0 w-100">
+                                                                <thead>
+                                                                    <tr>
+                                                                        <th id="resumen-sujeto-col">Vendedor</th>
+                                                                        <th>Sorteo</th>
+                                                                        <th>Número</th>
+                                                                        <th id="resumen-entregadas-col">Entregadas</th>
+                                                                        <th>Vendidas</th>
+                                                                        <th>Disponibles</th>
+                                                                        <th>Devueltas</th>
+                                                                        <th>Anuladas</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    <tr>
+                                                                        <td class="fw-semibold" id="resumen-vendedor-nombre">—</td>
+                                                                        <td id="seller-sum-sorteo">—</td>
+                                                                        <td id="seller-sum-numero">—</td>
+                                                                        <td id="seller-sum-entregadas">0</td>
+                                                                        <td id="seller-sum-vendidas">0</td>
+                                                                        <td class="fw-bold text-primary" id="seller-sum-disponibles">0</td>
+                                                                        <td class="fw-bold text-success" id="seller-sum-devueltas">0</td>
+                                                                        <td class="fw-bold text-danger" id="seller-sum-anuladas">0</td>
+                                                                    </tr>
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                        <div class="mt-2 d-flex justify-content-end" id="btn-digitales-info-wrap" style="display: none !important;">
+                                                            <button type="button" class="btn btn-sm btn-outline-info rounded-pill px-3 fw-semibold" id="btn-info-digitales-entidad">
+                                                                <i class="ri-information-line me-1"></i> Participaciones digitales
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
                                                 <!-- Sección: Selección de Reserva (si hay más de una se muestra el selector) -->
                                                 <div class="col-md-12 mb-3" id="wrapper-seleccion-reserva">
                                                     <div class="form-card bs">
@@ -679,7 +755,7 @@
                                                                 </div>
                                                                 <div style="width: 50%;">
                                                                     <button type="button" class="btn btn-warning w-100" id="btn-asignar-participacion" style="border-radius: 30px; background-color: #e78307; color: #333; font-weight: bold;">
-                                                                        Asignar
+                                                                        Añadir
                                                                     </button>
                                                                 </div>
                                                             </div>
@@ -691,8 +767,8 @@
                                             <div id="resumen-asignacion" style="display: block;">
                                                 <div class="d-flex justify-content-between align-items-center">
                                                     <div>
-                                                        <h4 class="mb-0 mt-1">Resumen Asignación</h4>
-                                                        <small><i>comprueba que la asignación sea la correcta</i></small>
+                                                        <h4 class="mb-0 mt-1">Resumen de Devolución</h4>
+                                                        <small><i>Comprueba las participaciones a devolver</i></small>
                                                     </div>
                                                 </div>
                                                 
@@ -705,7 +781,7 @@
                                                             <img src="{{url('icons_/participaciones.svg')}}" alt="" width="80px" style="margin-top: 10px;">
                                                         </div>
                                                         <h3 class="mb-0">No hay Participaciones</h3>
-                                                        <small>Asigna Participaciones</small>
+                                                        <small>Añade las participaciones a devolver</small>
                                                     </div>
                                                 </div>
 
@@ -719,7 +795,7 @@
                                                     
                                     <div class="d-flex justify-content-between align-items-center mt-3">
                                         <div class="d-flex align-items-center gap-3">
-                                            <span class="fw-bold">Total Asignadas:</span>
+                                            <span class="fw-bold">Total a devolver:</span>
                                             <div class="form-card bs px-3 py-2">
                                                 <span id="total-asignadas" class="fw-bold fs-4">0</span>
                                             </div>
@@ -729,21 +805,19 @@
                                                 <span id="total-sets" class="fw-bold fs-4">0</span>
                                             </div>
                                         </div>
-                                        <div class="d-flex gap-2">
-                                            <button type="button" class="btn" id="btn-aceptar-solo-devolucion" style="border-radius: 30px; background-color: #333; color: #fff; font-weight: bold; padding: 10px 30px;">
-                                                Aceptar
-                                            </button>
-                                            <button type="button" class="btn btn-warning" id="btn-terminar-asignacion" style="border-radius: 30px; background-color: #e78307; color: #333; font-weight: bold; padding: 10px 30px;">
-                                                Siguiente
-                                            </button>
-                                        </div>
                                     </div>
                                                 </div>
 
-                                                <!-- Botón para continuar sin participaciones -->
-                                                <div id="btn-continuar-sin-participaciones-container" class="text-end mt-3" style="display: none;">
-                                                    <button type="button" class="btn btn-info" id="btn-continuar-sin-participaciones" style="border-radius: 30px; font-weight: bold; padding: 10px 30px;">
-                                                        <i class="ri-arrow-right-line"></i> Continuar sin participaciones
+                                                <!-- Barra unificada de acciones: Vender disponibles, Guardar, Guardar / Liquidar -->
+                                                <div id="btn-continuar-sin-participaciones-container" class="d-flex flex-wrap justify-content-end gap-2 mt-3" style="display: none;">
+                                                    <button type="button" class="btn" id="btn-vender-disponibles" style="display: none; border-radius: 30px; background-color: #e78307; color: #333; font-weight: bold; padding: 10px 26px;">
+                                                        <i class="ri-shopping-bag-3-line me-1"></i> Vender disponibles
+                                                    </button>
+                                                    <button type="button" class="btn" id="btn-aceptar-solo-devolucion" disabled style="border-radius: 30px; background-color: #333; color: #fff; font-weight: bold; padding: 10px 28px;">
+                                                        Guardar
+                                                    </button>
+                                                    <button type="button" class="btn btn-warning" id="btn-terminar-asignacion" disabled style="border-radius: 30px; background-color: #e78307; color: #333; font-weight: bold; padding: 10px 28px;">
+                                                        Guardar / Liquidar
                                                     </button>
                                                 </div>
                                             </div>
@@ -978,8 +1052,42 @@
 
                                             <!-- Contenedor para liquidación de ADMINISTRACIÓN -->
                                             <div id="liquidacion-administracion-container" style="display: none;">
+                                                    <!-- Resumen del Vendedor en Liquidación (idéntico al de Indica las participaciones) -->
+                                                    <div id="bloque-resumen-vendedor-liquidacion" class="mb-3" style="display: none;">
+                                                        <div style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 12px 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
+                                                            <div class="table-responsive">
+                                                                <table class="table pl-table mb-0 w-100">
+                                                                    <thead>
+                                                                        <tr>
+                                                                            <th id="liq-resumen-sujeto-col">Vendedor</th>
+                                                                            <th>Sorteo</th>
+                                                                            <th>Número</th>
+                                                                            <th id="liq-resumen-entregadas-col">Entregadas</th>
+                                                                            <th>Vendidas</th>
+                                                                            <th>Disponibles</th>
+                                                                            <th>Devueltas</th>
+                                                                            <th>Anuladas</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody>
+                                                                        <tr>
+                                                                            <td class="fw-semibold" id="liq-resumen-vendedor-nombre">—</td>
+                                                                            <td id="liq-seller-sum-sorteo">—</td>
+                                                                            <td id="liq-seller-sum-numero">—</td>
+                                                                            <td id="liq-seller-sum-entregadas">0</td>
+                                                                            <td id="liq-seller-sum-vendidas">0</td>
+                                                                            <td class="fw-bold text-primary" id="liq-seller-sum-disponibles">0</td>
+                                                                            <td class="fw-bold text-success" id="liq-seller-sum-devueltas">0</td>
+                                                                            <td class="fw-bold text-danger" id="liq-seller-sum-anuladas">0</td>
+                                                                        </tr>
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
                                                     <!-- Resumen Devolución -->
-                                                    <div class="card mb-3">
+                                                    <div class="card mb-3" id="card-resumen-devolucion-admin">
                                                         <div class="card-body">
                                                             <h5 class="card-title mb-1">Resumen Devolución</h5>
                                                             <small class="text-muted d-block mb-2" id="liquidacion-resumen-subtitulo">Resumen Devolución Administración</small>
@@ -1016,29 +1124,29 @@
                                                     </div>
 
                                                     <!-- Liquidación Actual -->
-                                                    <div class="card mb-3">
-                                                        <div class="card-body">
-                                                            <h5 class="card-title">Liquidación Actual</h5>
-                                                            <div class="row">
-                                                                <div class="col-4">
-                                                                    <div class="mb-2">
-                                                                        <strong>Total Liquidación (sorteo):</strong>
-                                                                        <span id="liquidacion-total-liquidacion">0,00€</span>
-                                                                    </div>
-                                                                </div>
-                                                                <div class="col-4">
-                                                                    <div class="mb-2">
-                                                                        <strong>Pagos Registrados (sorteo):</strong>
-                                                                        <span id="liquidacion-pagos-registrados">0,00€</span>
-                                                                    </div>
-                                                                </div>
-                                                                <div class="col-4">
-                                                                    <div class="mb-2">
-                                                                        <strong id="liquidacion-total-pagar-label">Total a Pagar:</strong>
-                                                                        <span id="liquidacion-total-pagar">0,00€</span>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
+                                                    <div id="liquidacion-actual-section" class="mb-3" style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 14px 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
+                                                        <h5 class="card-title mb-2">Liquidación Actual</h5>
+                                                        <div class="table-responsive">
+                                                            <table class="table pl-table mb-0 w-100">
+                                                                <thead>
+                                                                    <tr>
+                                                                        <th>Físicas Vendidas</th>
+                                                                        <th>Digitales Vendidas</th>
+                                                                        <th>Total Liquidación</th>
+                                                                        <th>Pagos Registrados</th>
+                                                                        <th id="liquidacion-total-pagar-label">Pendiente de Abonar</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    <tr>
+                                                                        <td class="fw-semibold" id="liquidacion-part-vendidas">0</td>
+                                                                        <td class="fw-semibold" id="liquidacion-dig-vendidas">0</td>
+                                                                        <td class="fw-semibold" id="liquidacion-total-liquidacion">0,00€</td>
+                                                                        <td class="fw-semibold text-success" id="liquidacion-pagos-registrados">0,00€</td>
+                                                                        <td class="fw-bold text-danger" id="liquidacion-total-pagar">0,00€</td>
+                                                                    </tr>
+                                                                </tbody>
+                                                            </table>
                                                         </div>
                                                     </div>
 
@@ -1188,76 +1296,69 @@
                                                     </div>
 
                                                     <!-- Forma de Pago -->
-                                                    <div class="card">
-                                                        <div class="card-body">
-                                                            <h5 class="card-title">Formas de Pago</h5>
-                                                            <small class="text-muted">Puedes registrar múltiples formas de pago</small>
-                                                            
-                                                            <div class="row mt-3">
-                                                                <div class="col-8">
-                                                                    <!-- Pago en Efectivo -->
-                                                                    <div class="d-flex align-items-center mb-3 p-2 border rounded">
-                                                                        <div class="me-3">
-                                                                            <i class="ri-wallet-line text-success" style="font-size: 24px;"></i>
-                                                                        </div>
-                                                                        <div class="flex-grow-1">
-                                                                            <strong>Pago en Efectivo</strong>
-                                                                        </div>
-                                                                        <div class="col-3">
-                                                                            <input type="number" step="0.01" class="form-control payment-input" placeholder="0.00€" id="pago-efectivo-monto">
-                                                                        </div>
+                                                    <div id="forma-pago-section">
+                                                    <div class="mb-2">
+                                                        <h5 class="fw-bold mb-0">Forma de Pago</h5>
+                                                        <small class="text-muted"><i>Registra una forma de pago</i></small>
+                                                    </div>
+                                                    <div style="background: #ffffff; border: 1px solid #eceef2; border-radius: 20px; padding: 20px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);">
+                                                        <div class="row g-3 align-items-stretch">
+                                                            <div class="col-md-8 d-flex flex-column gap-3">
+                                                                <!-- Pago en Efectivo -->
+                                                                <div class="d-flex align-items-center justify-content-between gap-3" style="background: #f5f6f8; border-radius: 14px; padding: 14px 20px;">
+                                                                    <div class="d-flex align-items-center gap-3">
+                                                                        <i class="ri-money-euro-box-line text-dark" style="font-size: 26px;"></i>
+                                                                        <div class="fw-bold" style="line-height: 1.2;">Pago<br>en Efectivo</div>
                                                                     </div>
-
-                                                                    <!-- Pago por Bizum -->
-                                                                    <div class="d-flex align-items-center mb-3 p-2 border rounded">
-                                                                        <div class="me-3">
-                                                                            <i class="ri-percent-line text-info" style="font-size: 24px;"></i>
-                                                                        </div>
-                                                                        <div class="flex-grow-1">
-                                                                            <strong>Pago por Bizum</strong>
-                                                                        </div>
-                                                                        <div class="col-3">
-                                                                            <input type="number" step="0.01" class="form-control payment-input" placeholder="0.00€" id="pago-bizum-monto">
-                                                                        </div>
-                                                                    </div>
-
-                                                                    <!-- Pago por Transferencia -->
-                                                                    <div class="d-flex align-items-center mb-3 p-2 border rounded">
-                                                                        <div class="me-3">
-                                                                            <i class="ri-building-line text-primary" style="font-size: 24px;"></i>
-                                                                        </div>
-                                                                        <div class="flex-grow-1">
-                                                                            <strong>Pago por Transferencia</strong>
-                                                                        </div>
-                                                                        <div class="col-3">
-                                                                            <input type="number" step="0.01" class="form-control payment-input" placeholder="0.00€" id="pago-transferencia-monto">
-                                                                        </div>
+                                                                    <div style="width: 55%;">
+                                                                        <label class="form-label small text-muted mb-1" for="pago-efectivo-monto">Importe</label>
+                                                                        <input type="number" step="0.01" class="form-control payment-input border-0 bg-white" placeholder="0.00€" id="pago-efectivo-monto" style="border-radius: 999px; height: 42px; padding: 0 16px;">
                                                                     </div>
                                                                 </div>
 
-                                                                <div class="col-4">
-                                                                    <div class="text-center">
-                                                                        <div class="border rounded p-3 mb-3 bg-light">
-                                                                            <small class="text-muted">Total a Pagar</small>
-                                                                            <div class="text-danger h4" id="liquidacion-importe-total">0,00€</div>
-                                                                        </div>
-                                                                        <div class="border rounded p-3 mb-3 bg-success bg-opacity-10">
-                                                                            <small class="text-muted">Total Pagado</small>
-                                                                            <div class="text-success h4" id="total-pagado">0,00€</div>
-                                                                        </div>
-                                                                        <div class="border rounded p-3 mb-3" id="pendiente-container" style="display: none;">
-                                                                            <small class="text-muted">Pendiente</small>
-                                                                            <div class="h5" id="total-pendiente">0,00€</div>
-                                                                        </div>
-                                                                        <div class="d-flex gap-2 justify-content-center flex-wrap">
-                                                                            <button type="button" class="btn btn-warning" id="btn-aceptar-liquidacion" style="border-radius: 30px;">
-                                                                                Aceptar Liquidación
-                                                                            </button>
-                                                                        </div>
+                                                                <!-- Pago por Bizum -->
+                                                                <div class="d-flex align-items-center justify-content-between gap-3" style="background: #f5f6f8; border-radius: 14px; padding: 14px 20px;">
+                                                                    <div class="d-flex align-items-center gap-3">
+                                                                        <i class="ri-percent-line text-dark" style="font-size: 26px;"></i>
+                                                                        <div class="fw-bold" style="line-height: 1.2;">Pago<br>por Bizum</div>
+                                                                    </div>
+                                                                    <div style="width: 55%;">
+                                                                        <label class="form-label small text-muted mb-1" for="pago-bizum-monto">Importe</label>
+                                                                        <input type="number" step="0.01" class="form-control payment-input border-0 bg-white" placeholder="0.00€" id="pago-bizum-monto" style="border-radius: 999px; height: 42px; padding: 0 16px;">
+                                                                    </div>
+                                                                </div>
+
+                                                                <!-- Pago por Transferencia -->
+                                                                <div class="d-flex align-items-center justify-content-between gap-3" style="background: #f5f6f8; border-radius: 14px; padding: 14px 20px;">
+                                                                    <div class="d-flex align-items-center gap-3">
+                                                                        <i class="ri-bank-line text-dark" style="font-size: 26px;"></i>
+                                                                        <div class="fw-bold" style="line-height: 1.2;">Pago<br>por Transferencia</div>
+                                                                    </div>
+                                                                    <div style="width: 55%;">
+                                                                        <label class="form-label small text-muted mb-1" for="pago-transferencia-monto">Importe</label>
+                                                                        <input type="number" step="0.01" class="form-control payment-input border-0 bg-white" placeholder="0.00€" id="pago-transferencia-monto" style="border-radius: 999px; height: 42px; padding: 0 16px;">
                                                                     </div>
                                                                 </div>
                                                             </div>
+
+                                                            <div class="col-md-4 d-flex flex-column justify-content-between gap-3">
+                                                                <div class="d-flex flex-column justify-content-center align-items-center text-center flex-grow-1" style="background: #f5f6f8; border-radius: 16px; padding: 24px 16px;">
+                                                                    <div class="fw-bold text-dark mb-2" style="font-size: 1rem;">Importe total</div>
+                                                                    <div class="fw-bold text-success" id="liquidacion-importe-total" style="font-size: 1.9rem; line-height: 1.1;">0,00€</div>
+                                                                    <div class="mt-3 small text-muted">
+                                                                        Pagado ahora: <span class="fw-bold text-dark" id="total-pagado">0,00€</span>
+                                                                    </div>
+                                                                    <div class="mt-1 small text-danger" id="pendiente-container" style="display: none;">
+                                                                        Pendiente: <span class="fw-bold" id="total-pendiente">0,00€</span>
+                                                                    </div>
+                                                                </div>
+
+                                                                <button type="button" class="btn w-100" id="btn-aceptar-liquidacion" style="border-radius: 999px; background-color: #e78307; color: #111827; font-weight: 700; padding: 12px 20px;">
+                                                                    Aceptar
+                                                                </button>
+                                                            </div>
                                                         </div>
+                                                    </div>
                                                     </div>
                                         </div>
                                     </div>
@@ -1480,11 +1581,185 @@
     </div>
 </div>
 
+<!-- Modal información: Participaciones digitales autogestionadas -->
+<div class="modal fade" id="modal-info-digitales" tabindex="-1" aria-labelledby="modalInfoDigitalesLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 18px; border: 1px solid #e5e7eb;">
+            <div class="modal-header border-0 pb-1">
+                <h5 class="modal-title fw-bold" id="modalInfoDigitalesLabel">
+                    <i class="ri-information-line text-info me-1"></i> Participaciones digitales
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <div class="alert alert-info mb-3" style="border-radius: 12px;">
+                    Las participaciones digitales se <strong>autogestionan</strong> en el sistema: al cerrar la devolución y proceder a liquidar, todas las participaciones digitales disponibles pasarán automáticamente a <strong>devueltas</strong> y se sumará el importe de las <strong>vendidas</strong> a la hora de la liquidación.
+                </div>
+                <div class="row g-2 text-center">
+                    <div class="col-4">
+                        <div class="p-2 rounded-3 bg-light border">
+                            <div class="small text-muted">Emitidas</div>
+                            <div class="fw-bold fs-5" id="modal-dig-total">0</div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="p-2 rounded-3 bg-light border">
+                            <div class="small text-muted">Vendidas</div>
+                            <div class="fw-bold fs-5 text-success" id="modal-dig-vendidas">0</div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="p-2 rounded-3 bg-light border">
+                            <div class="small text-muted">Disponibles</div>
+                            <div class="fw-bold fs-5 text-primary" id="modal-dig-disponibles">0</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-dark rounded-pill px-4" data-bs-dismiss="modal">Entendido</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal confirmación: Guardar / Liquidar -->
+<div class="modal fade" id="modal-guardar-liquidar" tabindex="-1" aria-labelledby="modalGuardarLiquidarLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 20px; border: 1px solid #e5e7eb; box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);">
+            <div class="modal-header border-0 pb-2 pt-4 px-4">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="d-flex align-items-center justify-content-center flex-shrink-0" style="width: 42px; height: 42px; border-radius: 12px; background: #fef3c7; color: #d97706;">
+                        <i class="ri-alert-line fs-4"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0 text-dark" id="modalGuardarLiquidarLabel">Confirmar cierre y liquidación</h5>
+                        <div class="small text-muted">Revisa el resumen antes de confirmar</div>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body px-4 pt-2 pb-3">
+                <div id="guardar-liquidar-warning-text" class="p-3 mb-3" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; font-size: 0.9rem; color: #334155;">
+                    Se guardará la devolución de las participaciones indicadas y las disponibles restantes pasarán automáticamente a estado <strong>vendida</strong> para proceder a la liquidación.
+                </div>
+                <div class="p-3" style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; font-size: 0.85rem; color: #991b1b;">
+                    <strong>Cierre definitivo e irreversible:</strong> una vez confirmado, el botón de devolución quedará deshabilitado y <strong>no podrá modificarse ni admitirse devoluciones posteriores de participaciones bajo ningún concepto</strong>. ¿Está seguro?
+                </div>
+                <div class="text-danger small mt-2 d-none" id="guardar-liquidar-error"></div>
+            </div>
+            <div class="modal-footer border-0 px-4 pb-4 pt-1">
+                <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn rounded-pill px-4 fw-bold" id="btn-confirm-guardar-liquidar" style="background-color: #e78307; color: #111827;">Aceptar y Liquidar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal confirmación genérica irreversible (Guardar devolución / Liquidar vendedor) -->
+<div class="modal fade" id="modal-confirm-irreversible" tabindex="-1" aria-labelledby="modalConfirmIrreversibleLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 20px; border: 1px solid #e5e7eb; box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);">
+            <div class="modal-header border-0 pb-2 pt-4 px-4">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="d-flex align-items-center justify-content-center flex-shrink-0" style="width: 42px; height: 42px; border-radius: 12px; background: #fee2e2; color: #dc2626;">
+                        <i class="ri-shield-check-line fs-4"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0 text-dark" id="modalConfirmIrreversibleLabel">
+                            <span id="confirm-irreversible-title">Confirmar acción definitiva</span>
+                        </h5>
+                        <div class="small text-muted">Operación irreversible</div>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body px-4 pt-2 pb-3">
+                <div id="confirm-irreversible-body" class="p-3 mb-3" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; font-size: 0.9rem; color: #334155;"></div>
+                <div class="p-3" style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; font-size: 0.85rem; color: #991b1b;">
+                    <strong>Acción definitiva:</strong> esta operación no podrá modificarse ni deshacerse bajo ningún concepto. ¿Está seguro de continuar?
+                </div>
+            </div>
+            <div class="modal-footer border-0 px-4 pb-4 pt-1">
+                <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn rounded-pill px-4 fw-bold" id="btn-confirm-irreversible-accept" style="background-color: #e78307; color: #111827;">Sí, confirmar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal opcional: enviar firma de vendedor offline a la App -->
+<div class="modal fade" id="modal-offline-sign-to-app" tabindex="-1" aria-labelledby="modalOfflineSignToAppLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 20px; border: 1px solid #e5e7eb; box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);">
+            <div class="modal-header border-0 pb-2 pt-4 px-4">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="d-flex align-items-center justify-content-center flex-shrink-0" style="width: 42px; height: 42px; border-radius: 12px; background: #e0f2fe; color: #0284c7;">
+                        <i class="ri-smartphone-line fs-4"></i>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0 text-dark" id="modalOfflineSignToAppLabel">Firma del vendedor offline</h5>
+                        <div class="small text-muted">Notificación opcional a tu aplicación</div>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body px-4 pt-2 pb-3">
+                <div class="p-3" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; font-size: 0.9rem; color: #334155;">
+                    El vendedor seleccionado es <strong>offline</strong>. ¿Quieres enviar una notificación a tu aplicación móvil para que el vendedor firme en el momento, o prefieres no enviarla (podrás imprimir el PDF o recoger la firma desde el panel)?
+                </div>
+            </div>
+            <div class="modal-footer border-0 px-4 pb-4 pt-1">
+                <button type="button" class="btn btn-light rounded-pill px-4" id="btn-offline-sign-no">No enviar, solo guardar</button>
+                <button type="button" class="btn rounded-pill px-4 fw-bold" id="btn-offline-sign-yes" style="background-color: #e78307; color: #111827;">Sí, enviar a mi App</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal confirmación: Vender todas las disponibles -->
+<div class="modal fade" id="modal-sell-available" tabindex="-1" aria-labelledby="modalSellAvailableLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 16px;">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="modalSellAvailableLabel">
+                    <i class="ri-alert-line text-warning me-1"></i> Confirmar venta de disponibles
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning mb-3" id="sell-available-warning-text" style="border-radius: 12px;">
+                    Esta acción es <strong>irreversible</strong>: todas las participaciones disponibles de la reserva seleccionada pasarán a estado <strong>vendida</strong> (devolución = 0) para poder terminar y transmitir el cierre a la administración.
+                </div>
+                <label for="sell-available-confirm-word" class="form-label fw-semibold">
+                    Para confirmar, escribe exactamente la palabra <code>vender</code>:
+                </label>
+                <input type="text" class="form-control" id="sell-available-confirm-word" placeholder="vender" autocomplete="off" style="border-radius: 30px;">
+                <div class="text-danger small mt-2 d-none" id="sell-available-error"></div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal" style="border-radius: 30px;">Cancelar</button>
+                <button type="button" class="btn btn-dark" id="btn-confirm-sell-available" disabled style="border-radius: 30px;">Aceptar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @section('scripts')
 
+<script id="devolution-create-config" type="application/json">
+{!! json_encode([
+    'autoSelectEntityId' => $autoSelectEntityId ?? null,
+    'liquidateBootstrap' => $liquidateBootstrap ?? null,
+    'confirmationPhrase' => config('legal_prizes.definitive_liquidation.confirmation_phrase'),
+    'doubleConfirmMessage' => config('legal_prizes.payment_mode.double_confirm_message'),
+]) !!}
+</script>
+
 <script>
+const DEVOLUTION_CONFIG = JSON.parse(document.getElementById('devolution-create-config')?.textContent || '{}');
 function manejarAdvertenciaLiquidacionVendedores(xhr, payload, reenviarFn) {
     var data = xhr.responseJSON;
     if (!data) return false;
@@ -1589,6 +1864,8 @@ $(document).ready(function() {
     // Variable global para rastrear el paso actual
     let pasoActualGlobal = 'paso-entidad';
     
+    const IS_ADMIN_PANEL_USER = @json(Auth::user()->isSuperAdmin() || Auth::user()->isAdministration());
+
     // Función para construir dinámicamente los pasos del wizard
     function construirWizardPasos() {
         const wizardSteps = $('#wizard-steps');
@@ -1624,7 +1901,7 @@ $(document).ready(function() {
                 <li class="nav-item">
                     <div class="form-wizard-element" id="step-6">
                         <span>&nbsp;&nbsp;</span>
-                        <img src="{{url('icons_/dinero.svg')}}" alt="">
+                        <i class="ri-money-euro-circle-line"></i>
                         <label>Liquidación</label>
                     </div>
                 </li>
@@ -1646,13 +1923,14 @@ $(document).ready(function() {
                         <label>Seleccionar Participaciones</label>
                     </div>
                 </li>
+                ${IS_ADMIN_PANEL_USER ? `
                 <li class="nav-item">
                     <div class="form-wizard-element" id="step-5">
                         <span>&nbsp;&nbsp;</span>
-                        <img src="{{url('icons_/dinero.svg')}}" alt="">
+                        <i class="ri-money-euro-circle-line"></i>
                         <label>Liquidación</label>
                     </div>
-                </li>
+                </li>` : ''}
             `);
         } else if (tipoDevolucion === 'anulacion') {
             // Flujo: Entidad -> Opción -> Sorteo -> Participaciones -> Confirmar Anulación
@@ -1735,14 +2013,10 @@ $(document).ready(function() {
                 'paso-liquidacion'
             ];
         } else if (tipoDevolucion === 'administracion') {
-            // Flujo sin vendedor: Entidad -> Opción -> Sorteo -> Participaciones -> Liquidación
-            pasosOrden = [
-                'paso-entidad',
-                'paso-opcion',
-                'paso-sorteo',
-                'paso-participaciones',
-                'paso-liquidacion'
-            ];
+            // Flujo sin vendedor: Entidad -> Opción -> Sorteo -> Participaciones (-> Liquidación solo Admin)
+            pasosOrden = IS_ADMIN_PANEL_USER
+                ? ['paso-entidad', 'paso-opcion', 'paso-sorteo', 'paso-participaciones', 'paso-liquidacion']
+                : ['paso-entidad', 'paso-opcion', 'paso-sorteo', 'paso-participaciones'];
         } else if (tipoDevolucion === 'anulacion') {
             // Flujo anulación: Entidad -> Opción -> Sorteo -> Participaciones -> Confirmar Anulación
             pasosOrden = [
@@ -1861,16 +2135,14 @@ $(document).ready(function() {
             },
             "drawCallback": function(settings) {
                 actualizarIndicadoresPasos(pasoActualGlobal);
-                @if(!empty($autoSelectEntityId))
-                if (!entidadSeleccionada && tablaEntidades) {
-                    const $radio = $('#tabla-entidades .seleccionar-entidad[value="{{ (int) $autoSelectEntityId }}"]:not(:disabled)').first();
+                if (DEVOLUTION_CONFIG.autoSelectEntityId && !entidadSeleccionada && tablaEntidades) {
+                    const $radio = $('#tabla-entidades .seleccionar-entidad[value="' + Number(DEVOLUTION_CONFIG.autoSelectEntityId) + '"]:not(:disabled)').first();
                     if ($radio.length) {
                         $radio.prop('checked', true).trigger('change');
                         $('#btn-siguiente-entidad').prop('disabled', false);
                         setTimeout(function() { $('#btn-siguiente-entidad').trigger('click'); }, 150);
                     }
                 }
-                @endif
             }
         });
     }
@@ -2210,17 +2482,41 @@ $(document).ready(function() {
         if (participacionesAsignadas.length === 0) {
             $('#estado-vacio-resumen').removeClass('d-none');
             $('#lista-participaciones-asignadas').hide();
-            // Mostrar botón para continuar sin participaciones si hay reserva o set seleccionado
+            $('#btn-aceptar-solo-devolucion').prop('disabled', true);
+            $('#btn-terminar-asignacion').prop('disabled', true);
             if (reservaSeleccionada || setSeleccionado) {
+                const fisicasDisp = window.sellerSummaryBase
+                    ? (parseInt(window.sellerSummaryBase.disponibles, 10) || 0)
+                    : 0;
+                const digitalesDisp = (tipoDevolucion === 'administracion' && window.sellerSummaryBase)
+                    ? (parseInt(window.sellerSummaryBase.digitales_disponibles || 0, 10) || 0)
+                    : 0;
+                const hayDisponiblesParaVender = (fisicasDisp + digitalesDisp) > 0;
+
                 $('#btn-continuar-sin-participaciones-container').show();
+                if ((tipoDevolucion === 'vendedor' || tipoDevolucion === 'administracion') && hayDisponiblesParaVender) {
+                    $('#btn-vender-disponibles').show().prop('disabled', false);
+                } else {
+                    $('#btn-vender-disponibles').hide().prop('disabled', true);
+                }
             } else {
                 $('#btn-continuar-sin-participaciones-container').hide();
+                $('#btn-vender-disponibles').hide().prop('disabled', true);
             }
+            actualizarResumenVendedorTiempoReal();
             actualizarResumenLiquidacion();
         } else {
             $('#lista-participaciones-asignadas').show();
-            $('#btn-continuar-sin-participaciones-container').hide();
+            $('#btn-continuar-sin-participaciones-container').show();
+            if (tipoDevolucion === 'vendedor' || tipoDevolucion === 'administracion') {
+                $('#btn-vender-disponibles').show().prop('disabled', true);
+            } else {
+                $('#btn-vender-disponibles').hide().prop('disabled', true);
+            }
+            $('#btn-aceptar-solo-devolucion').prop('disabled', false);
+            $('#btn-terminar-asignacion').prop('disabled', false);
             $('#total-asignadas').text(participacionesAsignadas.length);
+            actualizarResumenVendedorTiempoReal();
             
             // Calcular cuántos sets diferentes se han seleccionado
             const setsUnicos = [...new Set(participacionesAsignadas.map(p => p.set_id))];
@@ -2332,6 +2628,16 @@ $(document).ready(function() {
                     console.log('Resumen calculado:', summary);
                     
                     $('#liquidacion-total-participaciones').text(summary.total_participations);
+                    if (summary.participation_info) {
+                        actualizarCajaParticipacionSidebar(summary.participation_info);
+                    }
+                    if (tipoDevolucion === 'vendedor' && summary.seller_summary) {
+                        window.sellerSummaryBase = summary.seller_summary;
+                        actualizarResumenVendedorTiempoReal();
+                    } else if (tipoDevolucion !== 'vendedor' && summary.entity_summary) {
+                        window.sellerSummaryBase = summary.entity_summary;
+                        actualizarResumenVendedorTiempoReal();
+                    }
                     $('#liquidacion-ventas-registradas').text(summary.ventas_registradas !== undefined ? summary.ventas_registradas : summary.sold_participations);
                     $('#liquidacion-participaciones-devueltas').text(summary.returned_participations);
                     $('#liquidacion-disponibles').text(summary.available_participations);
@@ -2347,6 +2653,8 @@ $(document).ready(function() {
                     } else {
                         $('#liquidacion-devueltas-detalle').text('');
                     }
+                    $('#liquidacion-part-vendidas').text(summary.fisicas_vendidas ?? 0);
+                    $('#liquidacion-dig-vendidas').text(summary.digitales_vendidas ?? 0);
                     $('#liquidacion-total-liquidacion').text(summary.total_liquidation.toFixed(2) + '€');
                     $('#liquidacion-pagos-registrados').text(summary.registered_payments.toFixed(2) + '€');
                     const refundToSeller = parseFloat(summary.refund_to_seller || 0) || 0;
@@ -2453,6 +2761,12 @@ $(document).ready(function() {
 
         $('#wrapper-seleccion-reserva').removeClass('d-none');
 
+        const bootCfg = DEVOLUTION_CONFIG.liquidateBootstrap || {};
+        const bootReserveId = bootCfg.reserve_id ? Number(bootCfg.reserve_id) : null;
+        const matchedBootReserve = bootReserveId
+            ? (reserves.find(r => Number(r.id) === bootReserveId) || (bootCfg.from_liquidate ? reserves[0] : null))
+            : null;
+
         if (reserves.length === 1) {
             // Una sola opción: se selecciona sola y el selector no se muestra
             reservaSeleccionada = {
@@ -2465,6 +2779,15 @@ $(document).ready(function() {
             $('#contenedor-selector-reserva').addClass('d-none');
         } else {
             $('#contenedor-selector-reserva').removeClass('d-none');
+            if (matchedBootReserve) {
+                reservaSeleccionada = {
+                    id: matchedBootReserve.id,
+                    display_label: matchedBootReserve.display_label,
+                    pool_count: matchedBootReserve.pool_count || 1,
+                    reservation_numbers: matchedBootReserve.reservation_numbers || []
+                };
+                selector.val(String(reservaSeleccionada.id));
+            }
         }
 
         actualizarVistaReservaSeleccionada();
@@ -2553,18 +2876,24 @@ $(document).ready(function() {
     // Actualizar bloque "Participaciones disponibles para devolver" (entidad o vendedor en la reserva)
     function actualizarDisponiblesParaDevolver() {
         const $bloque = $('#bloque-disponibles-devolver');
-        if (!reservaSeleccionada || !entidadSeleccionada || !sorteoSeleccionado) {
+        const fallbackReserveId = (tipoDevolucion === 'vendedor' && DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.reserve_id)
+            ? DEVOLUTION_CONFIG.liquidateBootstrap.reserve_id
+            : null;
+        const effectiveReserveId = reservaSeleccionada ? reservaSeleccionada.id : fallbackReserveId;
+        if (!effectiveReserveId || !entidadSeleccionada || !sorteoSeleccionado) {
+            $('#bloque-resumen-vendedor').hide();
             $bloque.hide();
             return;
         }
         if (tipoDevolucion === 'vendedor' && !vendedorSeleccionado) {
+            $('#bloque-resumen-vendedor').hide();
             $bloque.hide();
             return;
         }
         const datos = {
             entity_id: entidadSeleccionada.id,
             lottery_id: sorteoSeleccionado.id,
-            reserve_id: reservaSeleccionada.id,
+            reserve_id: effectiveReserveId,
             participations: []
         };
         if (tipoDevolucion === 'vendedor' && vendedorSeleccionado) {
@@ -2584,6 +2913,9 @@ $(document).ready(function() {
             success: function(response) {
                 if (response.success && response.summary) {
                     const s = response.summary;
+                    if (s.participation_info) {
+                        actualizarCajaParticipacionSidebar(s.participation_info);
+                    }
                     const total = s.available_to_return !== undefined ? s.available_to_return : s.available_participations;
                     const fisicas = s.available_to_return_fisicas !== undefined ? s.available_to_return_fisicas : (s.total_fisicas || 0);
                     const digitales = s.available_to_return_digitales !== undefined ? s.available_to_return_digitales : (s.total_digitales || 0);
@@ -2591,22 +2923,128 @@ $(document).ready(function() {
                         $('#disponibles-devolver-total').text(fisicas);
                         $('#disponibles-devolver-desglose').hide();
                         $('#mensaje-digitales-entidad').hide();
+                        $bloque.hide();
+                        if (reservaSeleccionada) {
+                            $('#wrapper-seleccion-reserva').addClass('d-none');
+                        }
+                        if (s.seller_summary) {
+                            window.sellerSummaryBase = s.seller_summary;
+                            if (vendedorSeleccionado && vendedorSeleccionado.name) {
+                                $('#resumen-vendedor-nombre').text(vendedorSeleccionado.name);
+                            }
+                            $('#bloque-resumen-vendedor').show();
+                            actualizarResumenVendedorTiempoReal();
+                            if (participacionesAsignadas.length === 0) {
+                                const hayDisp = (parseInt(s.seller_summary.disponibles, 10) || 0) > 0;
+                                $('#btn-continuar-sin-participaciones-container').toggle(hayDisp);
+                                $('#btn-vender-disponibles').toggle(hayDisp);
+                            }
+                        } else {
+                            window.sellerSummaryBase = null;
+                            $('#bloque-resumen-vendedor').hide();
+                        }
                     } else {
                         $('#disponibles-devolver-total').text(total);
                         $('#disponibles-devolver-fisicas').text(fisicas);
                         $('#disponibles-devolver-digitales').text(digitales);
                         $('#disponibles-devolver-desglose').show();
-                        $('#mensaje-digitales-entidad').show();
+                        $('#mensaje-digitales-entidad').hide();
+                        $bloque.hide();
+                        if (reservaSeleccionada) {
+                            $('#wrapper-seleccion-reserva').addClass('d-none');
+                        }
+                        if (s.entity_summary) {
+                            window.sellerSummaryBase = s.entity_summary;
+                            $('#bloque-resumen-vendedor').show();
+                            actualizarResumenVendedorTiempoReal();
+                            if (participacionesAsignadas.length === 0) {
+                                const hayDispEnt = ((parseInt(s.entity_summary.disponibles, 10) || 0) + (parseInt(s.entity_summary.digitales_disponibles, 10) || 0)) > 0;
+                                $('#btn-continuar-sin-participaciones-container').show();
+                                $('#btn-vender-disponibles').toggle(hayDispEnt).prop('disabled', !hayDispEnt);
+                            }
+                        } else {
+                            window.sellerSummaryBase = null;
+                            $('#bloque-resumen-vendedor').hide();
+                        }
                     }
-                    $bloque.show();
                 } else {
+                    window.sellerSummaryBase = null;
+                    $('#bloque-resumen-vendedor').hide();
                     $bloque.hide();
                 }
             },
             error: function() {
+                window.sellerSummaryBase = null;
+                $('#bloque-resumen-vendedor').hide();
                 $bloque.hide();
             }
         });
+    }
+
+    $(document).on('click', '#btn-info-digitales-entidad', function() {
+        const base = window.sellerSummaryBase || {};
+        $('#modal-dig-total').text(parseInt(base.total_digitales || 0, 10));
+        $('#modal-dig-vendidas').text(parseInt(base.digitales_vendidas || 0, 10));
+        $('#modal-dig-disponibles').text(parseInt(base.digitales_disponibles || 0, 10));
+        const modalEl = document.getElementById('modal-info-digitales');
+        if (modalEl && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    });
+
+    function actualizarCajaParticipacionSidebar(info) {
+        if (!info) return;
+        $('#participation-info-image').attr('src', info.image_url || "{{ url('icons_/participaciones.svg') }}");
+        $('#part-info-numero').text(info.numero_label || '—');
+        $('#part-info-sorteo').text(info.lottery_name || '—');
+        $('#part-info-fecha').text(info.draw_date || '—');
+        $('#part-info-juega').text((parseFloat(info.played_amount || 0)).toFixed(2).replace('.', ',') + '€');
+        $('#part-info-donativo').text((parseFloat(info.donation_amount || 0)).toFixed(2).replace('.', ',') + '€');
+        $('#participation-info').show();
+    }
+
+    function actualizarResumenVendedorTiempoReal() {
+        const base = window.sellerSummaryBase;
+        if (!base) {
+            return;
+        }
+        const seleccionadas = Array.isArray(participacionesAsignadas) ? participacionesAsignadas.length : 0;
+        const disponiblesActuales = Math.max(0, (parseInt(base.disponibles, 10) || 0) - seleccionadas);
+        const devueltasActuales = (parseInt(base.devueltas, 10) || 0) + seleccionadas;
+
+        const esVendedor = tipoDevolucion === 'vendedor';
+        $('#resumen-sujeto-col').text(esVendedor ? 'Vendedor' : 'Entidad');
+        $('#liq-resumen-sujeto-col').text(esVendedor ? 'Vendedor' : 'Entidad');
+        $('#resumen-entregadas-col').text(esVendedor ? 'Entregadas' : 'Generadas');
+        $('#liq-resumen-entregadas-col').text(esVendedor ? 'Entregadas' : 'Generadas');
+
+        if (!esVendedor && parseInt(base.total_digitales || 0, 10) > 0) {
+            $('#btn-digitales-info-wrap').attr('style', 'display: flex !important;');
+        } else {
+            $('#btn-digitales-info-wrap').attr('style', 'display: none !important;');
+        }
+
+        const sujetoNombre = esVendedor
+            ? ((vendedorSeleccionado && vendedorSeleccionado.name) ? vendedorSeleccionado.name : ($('#resumen-vendedor-nombre').text() || '—'))
+            : (base.entity_name || (entidadSeleccionada && entidadSeleccionada.name) || '—');
+
+        $('#resumen-vendedor-nombre').text(sujetoNombre);
+        $('#seller-sum-sorteo').text(base.lottery_name || (sorteoSeleccionado ? sorteoSeleccionado.name : '—'));
+        $('#seller-sum-numero').text(base.numero_label || '—');
+        $('#seller-sum-entregadas').text(parseInt(base.entregadas, 10) || 0);
+        $('#seller-sum-vendidas').text(parseInt(base.vendidas, 10) || 0);
+        $('#seller-sum-disponibles').text(disponiblesActuales);
+        $('#seller-sum-devueltas').text(devueltasActuales);
+        $('#seller-sum-anuladas').text(parseInt(base.anuladas, 10) || 0);
+
+        $('#liq-resumen-vendedor-nombre').text(sujetoNombre);
+        $('#liq-seller-sum-sorteo').text(base.lottery_name || (sorteoSeleccionado ? sorteoSeleccionado.name : '—'));
+        $('#liq-seller-sum-numero').text(base.numero_label || '—');
+        $('#liq-seller-sum-entregadas').text(parseInt(base.entregadas, 10) || 0);
+        $('#liq-seller-sum-vendidas').text(parseInt(base.vendidas, 10) || 0);
+        $('#liq-seller-sum-disponibles').text(disponiblesActuales);
+        $('#liq-seller-sum-devueltas').text(devueltasActuales);
+        $('#liq-seller-sum-anuladas').text(parseInt(base.anuladas, 10) || 0);
     }
 
     // Función para validar participaciones (por reserva o por set legacy)
@@ -2737,37 +3175,136 @@ $(document).ready(function() {
         }
     });
 
-    // Event listener para terminar asignación (ir directo a liquidación)
+    // Event listener para Guardar / Liquidar (guarda devueltas + pasa disponibles restantes a vendidas tras aviso)
     $('#btn-terminar-asignacion').click(function() {
-        // Para anulación, ir al paso de anulación
         if (tipoDevolucion === 'anulacion') {
             mostrarPaso('paso-anulacion');
             return;
         }
-        
-        // Para devolución de vendedor, no se requieren participaciones específicas
-        if (tipoDevolucion === 'vendedor') {
-            mostrarPaso('paso-liquidacion');
-            configurarLiquidacionPorTipo();
+        if (participacionesAsignadas.length === 0) {
+            mostrarMensaje('Añade al menos una participación para devolver antes de guardar y liquidar.', 'warning');
             return;
         }
 
-        // Para devolución de administración, permitir continuar sin participaciones
-        if (participacionesAsignadas.length === 0) {
-            const confirmContinue = confirm('No has seleccionado participaciones para devolver. ¿Deseas continuar solo para registrar una liquidación?');
-            if (!confirmContinue) {
-                return;
-            }
+        const devCount = participacionesAsignadas.length;
+        const base = window.sellerSummaryBase || {};
+        const baseDisp = parseInt(base.disponibles || 0, 10) || 0;
+        const fisicasRestantes = Math.max(0, baseDisp - devCount);
+        const digitalesRestantes = (tipoDevolucion === 'administracion') ? (parseInt(base.digitales_disponibles || 0, 10) || 0) : 0;
+
+        const lineas = [`Se guardará la devolución de <strong>${devCount}</strong> participación(es).`];
+        if (fisicasRestantes > 0) {
+            lineas.push(`Las <strong>${fisicasRestantes}</strong> participaciones físicas disponibles restantes pasarán automáticamente a estado <strong>vendida</strong>.`);
+        }
+        if (digitalesRestantes > 0) {
+            lineas.push(`Las <strong>${digitalesRestantes}</strong> participaciones digitales disponibles pasarán automáticamente a estado <strong>devuelta</strong>.`);
         }
 
-        // Ir directo a liquidación
-        mostrarPaso('paso-liquidacion');
-        configurarLiquidacionPorTipo();
+        $('#guardar-liquidar-warning-text').html(
+            `<ul class="mb-0 ps-3">${lineas.map(l => `<li class="mb-1">${l}</li>`).join('')}</ul>`
+        );
+        $('#guardar-liquidar-error').addClass('d-none').text('');
+        const modalEl = document.getElementById('modal-guardar-liquidar');
+        if (modalEl && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    });
+
+    $('#btn-confirm-guardar-liquidar').on('click', function() {
+        const $btn = $(this);
+        $('#guardar-liquidar-error').addClass('d-none').text('');
+
+        const payload = {
+            entity_id: entidadSeleccionada.id,
+            lottery_id: sorteoSeleccionado.id,
+            return_reason: tipoDevolucion === 'vendedor' ? 'Devolución de vendedor a entidad' : 'Devolución de entidad a administración',
+            tipo_devolucion: tipoDevolucion,
+            solo_devolucion: true,
+            liquidacion: {
+                devolver: participacionesAsignadas.map(p => p.id),
+                vender: [],
+                pagos: []
+            },
+            _token: '{{ csrf_token() }}'
+        };
+        if (tipoDevolucion === 'vendedor' && vendedorSeleccionado) {
+            payload.seller_id = vendedorSeleccionado.id;
+        }
+
+        const ejecutarGuardarLiquidar = async (finalPayload) => {
+            $btn.prop('disabled', true).text('Procesando...');
+            const payload = finalPayload;
+
+        try {
+            const storeRes = await fetch("{{ route('devolutions.store') }}", {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            });
+            const storeData = await storeRes.json().catch(() => ({}));
+            if (!storeRes.ok || !storeData.success) {
+                throw new Error(storeData.message || 'Error al guardar la devolución.');
+            }
+
+            if (reservaSeleccionada) {
+                const sellRes = await fetch('{{ route("devolutions.sell-available") }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        entity_id: entidadSeleccionada.id,
+                        lottery_id: sorteoSeleccionado.id,
+                        reserve_id: reservaSeleccionada.id,
+                        seller_id: (tipoDevolucion === 'vendedor' && vendedorSeleccionado) ? vendedorSeleccionado.id : null,
+                        tipo_devolucion: tipoDevolucion,
+                        confirm_word: 'vender'
+                    })
+                });
+                const sellData = await sellRes.json().catch(() => ({}));
+                if (!sellRes.ok || !sellData.success) {
+                    throw new Error(sellData.message || 'Se guardó la devolución pero falló el paso de disponibles a vendidas.');
+                }
+            }
+
+            const modalEl = document.getElementById('modal-guardar-liquidar');
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+            participacionesAsignadas = [];
+            if (reservaSeleccionada) {
+                reservaSeleccionada.all_sold = true;
+            }
+            actualizarResumenAsignacion();
+            actualizarDisponiblesParaDevolver();
+            mostrarPaso('paso-liquidacion');
+            configurarLiquidacionPorTipo();
+        } catch (err) {
+            $('#guardar-liquidar-error').removeClass('d-none').text(err.message || 'Error al procesar Guardar / Liquidar.');
+        } finally {
+            $btn.prop('disabled', false).text('Aceptar y Liquidar');
+        }
+        };
+
+        const isOfflineSeller = tipoDevolucion === 'vendedor' && vendedorSeleccionado && vendedorSeleccionado.seller_type === 'externo';
+        if (isOfflineSeller) {
+            const modalEl = document.getElementById('modal-guardar-liquidar');
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+        }
+        preguntarFirmaOfflineEnApp(payload, ejecutarGuardarLiquidar);
     });
 
     // Event listener para continuar sin participaciones (ir directo a liquidación)
     $('#btn-continuar-sin-participaciones').click(function() {
-        if (tipoDevolucion === 'vendedor') {
+        if (tipoDevolucion === 'vendedor' || (tipoDevolucion === 'administracion' && reservaSeleccionada && reservaSeleccionada.all_sold)) {
             mostrarPaso('paso-liquidacion');
             configurarLiquidacionPorTipo();
             return;
@@ -2783,6 +3320,97 @@ $(document).ready(function() {
         configurarLiquidacionPorTipo();
     });
 
+    // Vender todas las participaciones disponibles (con confirmación "vender")
+    $('#btn-vender-disponibles').on('click', function() {
+        if (!entidadSeleccionada || !sorteoSeleccionado || !reservaSeleccionada) {
+            return;
+        }
+        const base = window.sellerSummaryBase || {};
+        const fisicasDisp = parseInt(base.disponibles || 0, 10) || 0;
+        const digitalesDisp = (tipoDevolucion === 'administracion') ? (parseInt(base.digitales_disponibles || 0, 10) || 0) : 0;
+
+        const lineas = [];
+        if (fisicasDisp > 0) {
+            lineas.push(`Las <strong>${fisicasDisp}</strong> participaciones físicas disponibles pasarán automáticamente a estado <strong>vendida</strong>.`);
+        }
+        if (digitalesDisp > 0) {
+            lineas.push(`Las <strong>${digitalesDisp}</strong> participaciones digitales disponibles (al venderse exclusivamente por la app) pasarán automáticamente a estado <strong>devuelta</strong> para no incrementar la deuda.`);
+        }
+        const warningMsg = lineas.length > 0
+            ? `Esta acción es <strong>definitiva e irreversible</strong>:<br><ul class="mb-2 mt-1 ps-3"><li>${lineas.join('</li><li>')}</li></ul><div class="small fw-bold text-danger mt-2 pt-2 border-top border-warning">El bloque quedará cerrado, el botón de devolución se deshabilitará y no podrá modificarse ni admitirse devoluciones posteriores de participaciones bajo ningún concepto.</div>`
+            : 'No hay participaciones disponibles para procesar.';
+
+        $('#sell-available-warning-text').html(warningMsg);
+        $('#sell-available-confirm-word').val('');
+        $('#btn-confirm-sell-available').prop('disabled', true);
+        $('#sell-available-error').addClass('d-none').text('');
+        const modalEl = document.getElementById('modal-sell-available');
+        if (modalEl && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    });
+
+    $('#sell-available-confirm-word').on('input', function() {
+        const ok = $(this).val().trim().toLowerCase() === 'vender';
+        $('#btn-confirm-sell-available').prop('disabled', !ok);
+    });
+
+    $('#btn-confirm-sell-available').on('click', function() {
+        const btn = $(this);
+        const word = $('#sell-available-confirm-word').val().trim();
+        if (word.toLowerCase() !== 'vender') {
+            return;
+        }
+        btn.prop('disabled', true).text('Procesando...');
+        $('#sell-available-error').addClass('d-none').text('');
+
+        fetch('{{ route("devolutions.sell-available") }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+                entity_id: entidadSeleccionada.id,
+                lottery_id: sorteoSeleccionado.id,
+                reserve_id: reservaSeleccionada.id,
+                seller_id: (tipoDevolucion === 'vendedor' && vendedorSeleccionado) ? vendedorSeleccionado.id : null,
+                tipo_devolucion: tipoDevolucion,
+                confirm_word: word
+            })
+        })
+        .then(async function(r) {
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok || !data.success) {
+                throw new Error(data.message || 'No se pudieron marcar como vendidas.');
+            }
+            return data;
+        })
+        .then(function(data) {
+            const modalEl = document.getElementById('modal-sell-available');
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+            participacionesAsignadas = [];
+            if (reservaSeleccionada) {
+                reservaSeleccionada.all_sold = true;
+            }
+            actualizarResumenAsignacion();
+            if (typeof window.partilotNotify === 'function') {
+                window.partilotNotify('success', data.message || 'Disponibles marcadas como vendidas.');
+            }
+            mostrarPaso('paso-liquidacion');
+            configurarLiquidacionPorTipo();
+        })
+        .catch(function(err) {
+            $('#sell-available-error').removeClass('d-none').text(err.message || 'Error al procesar.');
+        })
+        .finally(function() {
+            btn.prop('disabled', false).text('Aceptar');
+        });
+    });
+
     // Función para configurar la liquidación según el tipo
     function configurarLiquidacionPorTipo() {
         if (tipoDevolucion === 'vendedor') {
@@ -2791,20 +3419,32 @@ $(document).ready(function() {
             $('#liquidacion-subtitulo').html('<i>Registra pagos por las participaciones que siguen asignadas al vendedor</i>');
             $('#liquidacion-resumen-subtitulo').text('Resumen Devolución Vendedor');
             $('#liquidacion-resumen-aviso-digitales').hide();
+            $('#card-resumen-devolucion-admin').hide();
+            $('#bloque-resumen-vendedor-liquidacion').show();
+            actualizarResumenVendedorTiempoReal();
             $('#btn-volver-text').text('Volver a Participaciones');
             $('#liquidacion-vendedor-container').hide();
             $('#liquidacion-administracion-container').show();
+            $('#liquidacion-actual-section, #forma-pago-section').show();
             cargarParticipacionesParaLiquidacion();
             actualizarResumenLiquidacion();
         } else {
-            // Liquidación de administración: volver a participaciones (igual que vendedor)
-            $('#liquidacion-titulo').text('Liquidación de Administración');
-            $('#liquidacion-subtitulo').html('<i>Procesa la liquidación de participaciones</i>');
+            // Liquidación de administración: la entidad no puede hacerse apuntes económicos a sí misma
+            $('#liquidacion-titulo').text(IS_ADMIN_PANEL_USER ? 'Liquidación de Administración' : 'Devolución a Administración');
+            $('#liquidacion-subtitulo').html(IS_ADMIN_PANEL_USER ? '<i>Procesa la liquidación de participaciones</i>' : '<i>Confirma el cierre de participaciones</i>');
             $('#liquidacion-resumen-subtitulo').text('Resumen Devolución Administración');
             $('#liquidacion-resumen-aviso-digitales').show();
+            $('#card-resumen-devolucion-admin').hide();
+            $('#bloque-resumen-vendedor-liquidacion').show();
+            actualizarResumenVendedorTiempoReal();
             $('#btn-volver-text').text('Volver a Participaciones');
             $('#liquidacion-vendedor-container').hide();
             $('#liquidacion-administracion-container').show();
+            if (IS_ADMIN_PANEL_USER) {
+                $('#liquidacion-actual-section, #forma-pago-section').show();
+            } else {
+                $('#liquidacion-actual-section, #forma-pago-section').hide();
+            }
             cargarParticipacionesParaLiquidacion();
             actualizarResumenLiquidacion();
         }
@@ -2815,10 +3455,13 @@ $(document).ready(function() {
         let html = '';
         
         if (participacionesAsignadas.length === 0) {
+            const isTodoVendido = tipoDevolucion === 'administracion';
             html = `
-                <div class="alert alert-info" role="alert">
-                    <i class="ri-information-line me-2"></i>
-                    No hay participaciones seleccionadas. Puedes continuar para registrar solo un pago de liquidación.
+                <div class="alert ${isTodoVendido ? 'alert-warning' : 'alert-info'}" role="alert" style="border-radius: 12px;">
+                    <i class="${isTodoVendido ? 'ri-checkbox-circle-line' : 'ri-information-line'} me-2"></i>
+                    ${isTodoVendido
+                        ? '<strong>Devolución = 0 (Todo vendido / Sin participaciones a devolver).</strong> Confirma el cierre del juego y selecciona la modalidad de pago de premios para dejarlo listo para el pago a la administración (se informará por email al gestor y a la administración).'
+                        : 'No hay participaciones seleccionadas. Puedes continuar para registrar solo un pago de liquidación.'}
                 </div>
             `;
         } else {
@@ -3357,29 +4000,97 @@ $(document).ready(function() {
         $('html, body').animate({ scrollTop: $('#bloque-premio-especial').offset().top - 120 }, 250);
     });
 
+    let pendingOfflineSignCallback = null;
+    let pendingOfflineSignPayload = null;
+    function preguntarFirmaOfflineEnApp(payloadData, onSend) {
+        const isOfflineSeller = tipoDevolucion === 'vendedor'
+            && vendedorSeleccionado
+            && vendedorSeleccionado.seller_type === 'externo';
+        if (!isOfflineSeller) {
+            onSend(payloadData);
+            return;
+        }
+        pendingOfflineSignPayload = payloadData;
+        pendingOfflineSignCallback = onSend;
+        const modalEl = document.getElementById('modal-offline-sign-to-app');
+        if (modalEl && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        } else {
+            payloadData.send_offline_sign_to_app = false;
+            onSend(payloadData);
+        }
+    }
+    function resolverModalFirmaOffline(sendToApp) {
+        const modalEl = document.getElementById('modal-offline-sign-to-app');
+        if (modalEl && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+        }
+        if (pendingOfflineSignPayload && typeof pendingOfflineSignCallback === 'function') {
+            pendingOfflineSignPayload.send_offline_sign_to_app = !!sendToApp;
+            const p = pendingOfflineSignPayload;
+            const cb = pendingOfflineSignCallback;
+            pendingOfflineSignPayload = null;
+            pendingOfflineSignCallback = null;
+            cb(p);
+        }
+    }
+    $('#btn-offline-sign-no').on('click', function() { resolverModalFirmaOffline(false); });
+    $('#btn-offline-sign-yes').on('click', function() { resolverModalFirmaOffline(true); });
+
+    let pendingIrreversibleAction = null;
+    function pedirConfirmacionIrreversible(titulo, cuerpoHtml, onConfirm) {
+        $('#confirm-irreversible-title').text(titulo);
+        $('#confirm-irreversible-body').html(cuerpoHtml);
+        pendingIrreversibleAction = onConfirm;
+        const modalEl = document.getElementById('modal-confirm-irreversible');
+        if (modalEl && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        } else if (typeof onConfirm === 'function') {
+            onConfirm();
+        }
+    }
+    $('#btn-confirm-irreversible-accept').on('click', function() {
+        const modalEl = document.getElementById('modal-confirm-irreversible');
+        if (modalEl && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+        }
+        if (typeof pendingIrreversibleAction === 'function') {
+            const fn = pendingIrreversibleAction;
+            pendingIrreversibleAction = null;
+            fn();
+        }
+    });
+
     // Event listener para solo devolución (sin liquidar) € botón "Aceptar" #333
     $('#btn-aceptar-solo-devolucion').click(function() {
         if (participacionesAsignadas.length === 0) {
             mostrarMensaje('Selecciona al menos una participación para devolver', 'warning');
             return;
         }
-        const liquidacionData = {
-            entity_id: entidadSeleccionada.id,
-            lottery_id: sorteoSeleccionado.id,
-            return_reason: tipoDevolucion === 'vendedor' ? 'Devolución de vendedor a entidad' : 'Devolución de entidad a administración',
-            tipo_devolucion: tipoDevolucion,
-            solo_devolucion: true,
-            liquidacion: {
-                devolver: participacionesAsignadas.map(p => p.id),
-                vender: [],
-                pagos: []
-            },
-            _token: '{{ csrf_token() }}'
-        };
-        if (tipoDevolucion === 'vendedor' && vendedorSeleccionado) {
-            liquidacionData.seller_id = vendedorSeleccionado.id;
-        }
-        $(this).prop('disabled', true).text('Procesando...');
+        const $btnSave = $(this);
+        const countDev = participacionesAsignadas.length;
+        const destinoLabel = tipoDevolucion === 'vendedor' ? 'de vendedor a entidad' : 'de entidad a administración';
+        pedirConfirmacionIrreversible(
+            'Confirmar devolución de participaciones',
+            `Se va a registrar la devolución ${destinoLabel} de <strong>${countDev}</strong> participación(es). Las participaciones devueltas quedarán registradas y no podrán revertirse.`,
+            function() {
+                const liquidacionData = {
+                    entity_id: entidadSeleccionada.id,
+                    lottery_id: sorteoSeleccionado.id,
+                    return_reason: tipoDevolucion === 'vendedor' ? 'Devolución de vendedor a entidad' : 'Devolución de entidad a administración',
+                    tipo_devolucion: tipoDevolucion,
+                    solo_devolucion: true,
+                    liquidacion: {
+                        devolver: participacionesAsignadas.map(p => p.id),
+                        vender: [],
+                        pagos: []
+                    },
+                    _token: '{{ csrf_token() }}'
+                };
+                if (tipoDevolucion === 'vendedor' && vendedorSeleccionado) {
+                    liquidacionData.seller_id = vendedorSeleccionado.id;
+                }
+                $btnSave.prop('disabled', true).text('Procesando...');
         function enviarSoloDevolucion(payloadData) {
             $.ajax({
                 url: "{{ route('devolutions.store') }}",
@@ -3421,11 +4132,13 @@ $(document).ready(function() {
                     mostrarMensaje(xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : 'Error al registrar la devolución', 'error');
                 },
                 complete: function() {
-                    $('#btn-aceptar-solo-devolucion').prop('disabled', false).text('Aceptar');
+                    $('#btn-aceptar-solo-devolucion').prop('disabled', participacionesAsignadas.length === 0).text('Guardar');
                 }
             });
         }
-        enviarSoloDevolucion(liquidacionData);
+                preguntarFirmaOfflineEnApp(liquidacionData, enviarSoloDevolucion);
+            }
+        );
     });
 
     // Event listener para aceptar liquidación
@@ -3554,8 +4267,21 @@ $(document).ready(function() {
             return;
         }
 
-        $(this).prop('disabled', true).text('Procesando...');
-        enviarLiquidacionCompleta(liquidacionData, $(this));
+        const $btnLiq = $(this);
+        const totalPagosConfirm = pagos.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+        const devCountConfirm = participacionesAsignadas.length;
+        pedirConfirmacionIrreversible(
+            'Confirmar liquidación de vendedor',
+            `Se va a registrar la liquidación del vendedor` +
+            (devCountConfirm > 0 ? ` con <strong>${devCountConfirm}</strong> participación(es) devuelta(s)` : '') +
+            ` y un pago total de <strong>${totalPagosConfirm.toFixed(2)} €</strong>.`,
+            function() {
+                preguntarFirmaOfflineEnApp(liquidacionData, function(finalPayload) {
+                    $btnLiq.prop('disabled', true).text('Procesando...');
+                    enviarLiquidacionCompleta(finalPayload, $btnLiq);
+                });
+            }
+        );
     });
 
     $('#btn-continuar-desde-disponibles').on('click', function() {
@@ -3569,7 +4295,7 @@ $(document).ready(function() {
         }
     });
 
-    const expectedLiquidacionPhrase = @json(config('legal_prizes.definitive_liquidation.confirmation_phrase'));
+    const expectedLiquidacionPhrase = DEVOLUTION_CONFIG.confirmationPhrase || '';
 
     $('#confirmacion-liquidacion-definitiva').on('input', function() {
         const matches = $(this).val().trim() === expectedLiquidacionPhrase;
@@ -3743,7 +4469,7 @@ $(document).ready(function() {
                 notes: ($('#presencial-notes').val() || '').trim() || null,
             };
         }
-        const confirmMsg = @json(config('legal_prizes.payment_mode.double_confirm_message'));
+        const confirmMsg = DEVOLUTION_CONFIG.doubleConfirmMessage || '';
         if (!window.confirm(confirmMsg)) {
             return;
         }
@@ -4339,10 +5065,10 @@ $(document).ready(function() {
         return mostrarPasoOriginal(pasoId);
     };
 
-    // Atajo desde /devolutions/liquidate: preselecciona entidad/tipo/sorteo (no cambia Aceptar / Aceptar y liquidar)
-    @if(!empty($liquidateBootstrap) && !empty($liquidateBootstrap['from_liquidate']) && !empty($liquidateBootstrap['entity_id']))
+    // Atajo desde /devolutions y /devolutions/liquidate: preselecciona entidad/tipo/sorteo (no cambia Aceptar / Aceptar y liquidar)
+    if (DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.from_liquidate && DEVOLUTION_CONFIG.liquidateBootstrap.entity_id) {
     (function bootstrapDesdeLiquidar() {
-        const boot = @json($liquidateBootstrap);
+        const boot = DEVOLUTION_CONFIG.liquidateBootstrap;
         const waitFor = function(check, done, tries) {
             tries = tries || 0;
             if (check()) {
@@ -4406,17 +5132,44 @@ $(document).ready(function() {
                 $('#btn-siguiente-sorteo').prop('disabled', false);
                 setTimeout(function() {
                     $('#btn-siguiente-sorteo').trigger('click');
-                    if (bootCfg.reserve_id && bootCfg.tipo === 'administracion') {
+                    if (bootCfg.reserve_id) {
                         waitFor(function() {
                             return $('#selector-reserva option[value="' + bootCfg.reserve_id + '"]').length > 0;
                         }, function() {
                             $('#selector-reserva').val(String(bootCfg.reserve_id)).trigger('change');
+                            if (bootCfg.step === 'liquidacion') {
+                                setTimeout(function() {
+                                    mostrarPaso('paso-liquidacion');
+                                    configurarLiquidacionPorTipo();
+                                }, 200);
+                            }
                         });
+                    } else if (bootCfg.step === 'liquidacion') {
+                        setTimeout(function() {
+                            mostrarPaso('paso-liquidacion');
+                            configurarLiquidacionPorTipo();
+                        }, 250);
                     }
                 }, 150);
             });
         }
     })();
+    }
+
+    @if(app()->environment('local') && request()->query('preview_modal') === 'guardar_liquidar')
+    setTimeout(function() {
+        $('#guardar-liquidar-warning-text').html(
+            `<ul class="mb-0 ps-3">` +
+            `<li class="mb-1">Se guardará la devolución de <strong>120</strong> participación(es).</li>` +
+            `<li class="mb-1">Las <strong>380</strong> participaciones físicas disponibles restantes pasarán automáticamente a estado <strong>vendida</strong>.</li>` +
+            `<li>Las <strong>50</strong> participaciones digitales disponibles pasarán automáticamente a estado <strong>devuelta</strong>.</li>` +
+            `</ul>`
+        );
+        const modalEl = document.getElementById('modal-guardar-liquidar');
+        if (modalEl && window.bootstrap) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    }, 350);
     @endif
 });
 

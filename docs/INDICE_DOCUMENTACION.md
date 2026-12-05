@@ -8,7 +8,6 @@
 | **[PENDIENTES_DESARROLLO.md](PENDIENTES_DESARROLLO.md)** | **Única lista activa de tareas por hacer** |
 | **[TAREAS_REALIZADAS.md](../TAREAS_REALIZADAS.md)** | Histórico de lo ya cerrado |
 | **[especificacion.md](../especificacion.md)** | Especificación funcional original |
-| **[PLAN_QA_SMOKE_PANEL_APP_USUARIO.md](PLAN_QA_SMOKE_PANEL_APP_USUARIO.md)** | Plan smoke + automatización panel / app / SPA usuario |
 
 ## Por módulo
 
@@ -16,7 +15,7 @@
 |--------|------------|
 | Diseño / impresión | `resumen_estado_impresion_diseno.md`, `plan_operativo_impresion.md`, `impresion.md`, `cambios dedign.md` |
 | Spec vs gaps | `especificacion-vs-desarrollo.md` |
-| Devoluciones | `devoluciones-flujo-para-app.md`, `devoluciones-participaciones-digitales.md` |
+| Devoluciones | `devoluciones-flujo-para-app.md`, `devoluciones-participaciones-digitales.md`, `devoluciones-informes-liquidacion-comunicaciones.md` |
 | Notificaciones / cron | `SCHEDULER_AND_KIND_LABELS.md` |
 | Alta admin / magic link | `nuevo desarrollo magic links.md`, `PRESUPUESTO_ALTA_ADMIN_ENTIDADES.md`, `cuentas-panel-administracion-entidad.md` |
 | App venta / tacos | `tacos.md` (repo raíz) |

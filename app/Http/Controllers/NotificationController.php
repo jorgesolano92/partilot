@@ -1435,6 +1435,33 @@ class NotificationController extends Controller
             $actionable = true;
         }
 
+        $devolutionId = isset($meta['devolution_id']) ? (int) $meta['devolution_id'] : null;
+        $devolutionCompleted = false;
+        $devolutionPdfUrl = null;
+        if ($devolutionId && in_array($kind, ['devolution_seller_confirm', 'devolution_offline_sign'], true)) {
+            $devObj = \App\Models\Devolution::find($devolutionId, ['id', 'seller_accepted_at', 'seller_signed_at']);
+            if ($devObj) {
+                $devolutionCompleted = ($kind === 'devolution_seller_confirm' && $devObj->seller_accepted_at !== null)
+                    || ($kind === 'devolution_offline_sign' && $devObj->seller_signed_at !== null);
+                if ($devolutionCompleted) {
+                    $devolutionPdfUrl = \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.devolution', ['id' => $devObj->id]);
+                }
+            }
+        }
+
+        $sellerSettlementId = isset($meta['seller_settlement_id']) ? (int) $meta['seller_settlement_id'] : null;
+        if ($sellerSettlementId && in_array($kind, ['liquidacion_vendedor', 'seller_settlement_offline_sign'], true)) {
+            $ssObj = \App\Models\SellerSettlement::with('payments')->find($sellerSettlementId);
+            if ($ssObj) {
+                $devolutionCompleted = ($kind === 'liquidacion_vendedor' && $ssObj->seller_accepted_at !== null)
+                    || ($kind === 'seller_settlement_offline_sign' && $ssObj->seller_signed_at !== null);
+                $lastPay = $ssObj->payments->sortByDesc('id')->first();
+                if ($devolutionCompleted && $lastPay) {
+                    $devolutionPdfUrl = \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.seller-payment', ['settlementPaymentId' => $lastPay->id]);
+                }
+            }
+        }
+
         return [
             'id' => $n->id,
             'tipo' => $kind,
@@ -1451,6 +1478,12 @@ class NotificationController extends Controller
             'assignmentState' => $meta['assignment_state'] ?? null,
             'actionable' => $actionable,
             'proposalId' => isset($meta['proposal_id']) ? (int) $meta['proposal_id'] : null,
+            'devolutionId' => $devolutionId,
+            'sellerSettlementId' => $sellerSettlementId,
+            'devolutionCompleted' => $devolutionCompleted,
+            'devolutionPdfUrl' => $devolutionPdfUrl,
+            'sellerName' => $meta['seller_name'] ?? null,
+            'sellerEmail' => $meta['seller_email'] ?? null,
             'deepLink' => $meta['deep_link'] ?? null,
         ];
     }

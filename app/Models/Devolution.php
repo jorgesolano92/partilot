@@ -27,7 +27,13 @@ class Devolution extends Model
         'devolution_time',
         'status',
         'notes',
-        'special_prize_settlement'
+        'special_prize_settlement',
+        'seller_accepted_at',
+        'seller_accepted_by_user_id',
+        'seller_signature_path',
+        'seller_signed_at',
+        'manager_signature_path',
+        'manager_signed_at',
     ];
 
     protected $casts = [
@@ -35,6 +41,9 @@ class Devolution extends Model
         'devolution_time' => 'datetime:H:i:s',
         'total_liquidation' => 'decimal:2',
         'special_prize_settlement' => 'array',
+        'seller_accepted_at' => 'datetime',
+        'seller_signed_at' => 'datetime',
+        'manager_signed_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

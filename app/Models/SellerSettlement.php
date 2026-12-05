@@ -16,6 +16,7 @@ class SellerSettlement extends Model
     protected $fillable = [
         'seller_id',
         'lottery_id',
+        'reserve_id',
         'user_id',
         'total_amount',
         'paid_amount',
@@ -25,6 +26,10 @@ class SellerSettlement extends Model
         'settlement_date',
         'settlement_time',
         'notes',
+        'seller_accepted_at',
+        'seller_accepted_by_user_id',
+        'seller_signature_path',
+        'seller_signed_at',
     ];
 
     protected $casts = [
@@ -33,6 +38,8 @@ class SellerSettlement extends Model
         'pending_amount' => 'decimal:2',
         'calculated_participations' => 'decimal:2',
         'settlement_date' => 'date',
+        'seller_accepted_at' => 'datetime',
+        'seller_signed_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
@@ -43,6 +50,11 @@ class SellerSettlement extends Model
     public function seller(): BelongsTo
     {
         return $this->belongsTo(Seller::class);
+    }
+
+    public function reserve(): BelongsTo
+    {
+        return $this->belongsTo(Reserve::class);
     }
 
     /**

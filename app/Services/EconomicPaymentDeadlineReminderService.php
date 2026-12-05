@@ -114,6 +114,13 @@ class EconomicPaymentDeadlineReminderService
             ->sum('amount');
 
         $expected = round($expected, 2);
+        if ($expected > 0.009) {
+            $ticketPrice = (float) ($lottery->ticket_price ?? 0);
+            if ($ticketPrice <= 0) {
+                $ticketPrice = 20.0;
+            }
+            $expected = round(ceil(($expected - 0.0001) / $ticketPrice) * $ticketPrice, 2);
+        }
         $paid = round($paid, 2);
         $pending = max(0.0, round($expected - $paid, 2));
 

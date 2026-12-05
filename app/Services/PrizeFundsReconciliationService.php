@@ -232,6 +232,11 @@ class PrizeFundsReconciliationService
     public function buildEntitySummaryForSetting(EntityLotteryPrizeSetting $setting): array
     {
         $full = $this->buildForSetting($setting, false);
+        $lifecycle = $this->resolveEntityLifecycleStatus($setting, $full);
+
+        $transfersCount = (int) $full['transfers_paid_count'] + (int) $full['transfers_verified_count'];
+        $directPaymentsCount = (int) $full['codes_count'];
+        $donationsCount = (int) $full['donations_count'];
 
         return [
             'setting_id' => (int) $setting->id,
@@ -241,11 +246,87 @@ class PrizeFundsReconciliationService
             'expiry_date_label' => $full['expiry_date_label'],
             'is_expired_for_settlement' => $full['is_expired_for_settlement'],
             'mode_label' => $full['mode_label'],
+            'lifecycle_code' => $lifecycle['code'],
+            'lifecycle_label' => $lifecycle['label'],
+            'lifecycle_badge' => $lifecycle['badge'],
+            'funds_required_amount' => $full['funds_required_amount'],
             'initial_deposited_amount' => $full['initial_deposited_amount'],
-            'total_paid_out' => $full['total_paid_out'],
+            'transfers_count' => $transfersCount,
+            'transfers_amount' => $full['transfers_committed_amount'],
+            'direct_payments_count' => $directPaymentsCount,
+            'direct_payments_amount' => $full['codes_amount'],
+            'donations_count' => $donationsCount,
             'donations_amount' => $full['donations_amount'],
+            'total_movements_count' => $transfersCount + $directPaymentsCount + $donationsCount,
+            'total_paid_out' => $full['total_paid_out'],
             'remaining_unclaimed' => $full['remaining_unclaimed'],
             'total_to_return_to_entity' => $full['total_to_return_to_entity'],
+            'settlement_paid_at_label' => $setting->settlement_paid_at?->format('d/m/Y H:i'),
+        ];
+    }
+
+    /**
+     * Resuelve el estado real del ciclo de pagos para la Entidad.
+     *
+     * @param  array<string, mixed>  $full
+     * @return array{code: string, label: string, badge: string}
+     */
+    public function resolveEntityLifecycleStatus(EntityLotteryPrizeSetting $setting, array $full): array
+    {
+        $settlementStatus = (string) ($setting->settlement_status ?: 'pending');
+
+        if ($settlementStatus === 'paid') {
+            return [
+                'code' => 'paid_completed',
+                'label' => 'Liquidado · Todo terminado',
+                'badge' => 'bg-success',
+            ];
+        }
+
+        if ($settlementStatus === 'emitted') {
+            return [
+                'code' => 'settlement_emitted',
+                'label' => 'Liquidación en curso',
+                'badge' => 'bg-primary',
+            ];
+        }
+
+        if ($setting->is_unilaterally_blocked) {
+            return [
+                'code' => 'blocked',
+                'label' => 'Pagos bloqueados',
+                'badge' => 'bg-danger',
+            ];
+        }
+
+        if ($setting->funds_status === EntityLotteryPrizeSetting::FUNDS_PENDING && (float) ($setting->funds_required_amount ?? 0) > 0) {
+            return [
+                'code' => 'pending_deposit',
+                'label' => 'Pendiente de pago a PARTILOT',
+                'badge' => 'bg-warning text-dark',
+            ];
+        }
+
+        if (! $setting->online_payments_enabled && ! $setting->presencial_payments_enabled) {
+            return [
+                'code' => 'pending_activation',
+                'label' => 'Pendiente de activación',
+                'badge' => 'bg-secondary',
+            ];
+        }
+
+        if (! empty($full['is_expired_for_settlement'])) {
+            return [
+                'code' => 'expired_pending_settlement',
+                'label' => 'Plazo finalizado · Pendiente liquidación',
+                'badge' => 'bg-warning text-dark',
+            ];
+        }
+
+        return [
+            'code' => 'in_collection',
+            'label' => 'En plazo de cobro',
+            'badge' => 'bg-info text-dark',
         ];
     }
 

@@ -1213,6 +1213,76 @@ table.pl-table .pl-id-link:hover {
     object-fit: contain;
 }
 
+.pl-row-action-btn.is-disabled {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #cbd5e1;
+    cursor: default;
+    pointer-events: none;
+}
+
+.pl-row-action-btn.is-disabled svg {
+    opacity: 0.45;
+}
+
+.pl-table tbody tr.pl-row-attention>td {
+    background-color: #fef2f2 !important;
+}
+
+.pl-table tbody tr.pl-row-attention:hover>td {
+    background-color: #fee2e2 !important;
+}
+
+.pl-liq-debt {
+    color: #dc2626;
+    font-weight: 700;
+}
+
+.pl-liq-zero {
+    color: #111827;
+    font-weight: 700;
+}
+
+.pl-liq-surplus {
+    color: #16a34a;
+    font-weight: 700;
+}
+
+.pl-type-card {
+    width: 190px;
+    min-height: 175px;
+    background: #ffffff;
+    border: 1px solid #eceef2;
+    border-radius: 18px;
+    padding: 24px 16px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: #1e293b;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.pl-type-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09);
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+.pl-type-card-icon {
+    color: #1e293b;
+    margin-bottom: 12px;
+}
+
+.pl-type-card-title {
+    font-weight: 700;
+    font-size: 0.98rem;
+    line-height: 1.28;
+}
+
 .pl-row-delete-btn {
     width: 35px;
     height: 35px;
@@ -2128,7 +2198,7 @@ table.pl-table thead th:not(.no-sort) {
         border-radius: 999px;
     }
 
-    .pl-detail-row > .col-md-9 > .pl-select-entity-card {
+    .pl-detail-row>.col-md-9>.pl-select-entity-card {
         height: calc(100vh - 315px) !important;
         max-height: calc(100vh - 315px) !important;
         min-height: 400px !important;
@@ -2151,11 +2221,11 @@ table.pl-table thead th:not(.no-sort) {
     }
 }
 
-.pl-table tbody tr.selectable-row.is-selected-row > td {
+.pl-table tbody tr.selectable-row.is-selected-row>td {
     background-color: #fff7ed !important;
 }
 
-.pl-table tbody tr.entity-inactive > td {
+.pl-table tbody tr.entity-inactive>td {
     opacity: 0.6;
 }
 
@@ -2247,31 +2317,6 @@ table.pl-table thead th:not(.no-sort) {
     margin-top: 2px;
 }
 
-/* ==========================================================================
-   Participaciones board (sets / tacos / detalle)
-   ========================================================================== */
-
-/* Classic participations tables (entrega design) + horizontal scroll / sticky eye */
-.content-page .pl-participations-page .card-body,
-.content-page .pl-participations-page .pl-part-board {
-    overflow-x: visible !important;
-    min-width: 0;
-}
-
-.pl-part-set-card {
-    overflow: hidden;
-}
-
-.pl-part-set-body.part-information {
-    max-height: 0;
-    overflow: hidden;
-    transition: max-height 420ms ease;
-}
-
-.pl-part-set-body.part-information.is-open {
-    max-height: 72vh;
-}
-
 .pl-part-scroll {
     width: 100%;
     max-width: 100%;
@@ -2316,3 +2361,4 @@ table.pl-part-classic td.pl-part-actions {
 table.pl-part-classic thead th.pl-part-actions {
     z-index: 5;
 }
+

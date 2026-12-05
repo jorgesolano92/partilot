@@ -28,21 +28,33 @@ class SellerSettlementRegistrationService
     /**
      * @return Collection<int, Participation>
      */
-    public function eligibleParticipations(int $sellerId, int $lotteryId): Collection
+    public function eligibleParticipations(int $sellerId, int $lotteryId, ?array $reserveIds = null): Collection
     {
-        return Participation::query()
+        $q = Participation::query()
             ->eligibleForSellerSettlement($sellerId)
             ->whereHas('set.reserve', fn ($q) => $q->where('lottery_id', $lotteryId))
-            ->with('set')
-            ->get();
+            ->with('set');
+
+        if ($reserveIds !== null && $reserveIds !== []) {
+            $q->whereHas('set', fn ($sub) => $sub->whereIn('reserve_id', $reserveIds));
+        }
+
+        return $q->get();
     }
 
-    public function previousPaid(int $sellerId, int $lotteryId): float
+    public function previousPaid(int $sellerId, int $lotteryId, ?array $reserveIds = null): float
     {
-        return (float) SellerSettlement::query()
+        $q = SellerSettlement::query()
             ->where('seller_id', $sellerId)
-            ->where('lottery_id', $lotteryId)
-            ->sum('paid_amount');
+            ->where('lottery_id', $lotteryId);
+
+        if ($reserveIds !== null && $reserveIds !== []) {
+            $q->where(function ($sub) use ($reserveIds) {
+                $sub->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            });
+        }
+
+        return (float) $q->sum('paid_amount');
     }
 
     public static function participationPrice(Participation $participation): float
@@ -181,16 +193,18 @@ class SellerSettlementRegistrationService
         array $payments,
         ?string $concept,
         User $actingUser,
-        string $defaultNotes = 'Liquidación de vendedor'
+        string $defaultNotes = 'Liquidación de vendedor',
+        ?int $reserveId = null
     ): SellerSettlement {
         $payments = array_values(array_filter($payments, fn ($p) => (float) ($p['amount'] ?? 0) > 0));
         $newPayment = round((float) collect($payments)->sum(fn ($p) => (float) $p['amount']), 2);
         $concept = trim((string) $concept);
+        $reserveIds = $reserveId ? [$reserveId] : null;
 
         $entityId = 0;
-        $settlement = DB::transaction(function () use ($seller, $lotteryId, $payments, $newPayment, $concept, $actingUser, $defaultNotes, &$entityId) {
-            $participations = $this->eligibleParticipations((int) $seller->id, $lotteryId);
-            $previousPaid = $this->previousPaid((int) $seller->id, $lotteryId);
+        $settlement = DB::transaction(function () use ($seller, $lotteryId, $payments, $newPayment, $concept, $actingUser, $defaultNotes, $reserveId, $reserveIds, &$entityId) {
+            $participations = $this->eligibleParticipations((int) $seller->id, $lotteryId, $reserveIds);
+            $previousPaid = $this->previousPaid((int) $seller->id, $lotteryId, $reserveIds);
 
             if ($reason = $this->blockReason($participations, $previousPaid, $newPayment)) {
                 throw new \InvalidArgumentException($reason);
@@ -199,10 +213,12 @@ class SellerSettlementRegistrationService
             $totalAmount = (float) $participations->sum(fn ($p) => self::participationPrice($p));
             $pricePerParticipation = self::participationPrice($participations->first());
             $now = now();
+            $resolvedReserveId = $reserveId ?: ($participations->first()?->set?->reserve_id ? (int) $participations->first()->set->reserve_id : null);
 
             $settlement = SellerSettlement::create([
                 'seller_id' => $seller->id,
                 'lottery_id' => $lotteryId,
+                'reserve_id' => $resolvedReserveId,
                 'user_id' => $actingUser->id,
                 'total_amount' => $totalAmount,
                 'paid_amount' => $newPayment,
@@ -237,7 +253,7 @@ class SellerSettlementRegistrationService
     /**
      * Aviso al vendedor por email y en la app (buzón + push), con copia por email al gestor responsable.
      */
-    public function notifySeller(Seller $seller, SellerSettlement $settlement, User $actingUser, ?Entity $entity = null): void
+    public function notifySeller(Seller $seller, SellerSettlement $settlement, User $actingUser, ?Entity $entity = null, bool $sendOfflineSignToApp = false): void
     {
         $seller->loadMissing(['user', 'entities.manager.user']);
         $settlement->loadMissing('payments');
@@ -297,6 +313,28 @@ class SellerSettlementRegistrationService
         }
 
         $managerUser = $entity?->manager?->user;
+        if ($seller->seller_type === 'externo' && $sendOfflineSignToApp && $managerUser) {
+            try {
+                $sellerName = trim(implode(' ', array_filter([$seller->name, $seller->last_name, $seller->last_name2]))) ?: 'Vendedor';
+                app(AppInboxNotificationService::class)->notifyUser(
+                    recipientUserId: (int) $managerUser->id,
+                    entityId: $entity?->id,
+                    administrationId: $entity?->administration_id ? (int) $entity->administration_id : null,
+                    senderId: (int) $actingUser->id,
+                    kind: 'seller_settlement_offline_sign',
+                    title: '✍️ Recoger firma · Entrega '.$this->money((float) $settlement->paid_amount),
+                    message: "Ingreso de {$sellerName} por ".$this->money((float) $settlement->paid_amount).($lottery ? " ({$lottery->name})" : '').'. Pulsa para recoger su firma en pantalla.',
+                    meta: [
+                        'seller_settlement_id' => $settlement->id,
+                        'lottery_id' => $settlement->lottery_id,
+                        'seller_name' => $sellerName,
+                        'seller_email' => $seller->email,
+                    ],
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Fallo enviando aviso de firma offline de liquidación: '.$e->getMessage());
+            }
+        }
         if ($managerUser && ! empty($managerUser->email) && (int) $managerUser->id !== (int) $actingUser->id) {
             try {
                 $communication->sendAndLog(

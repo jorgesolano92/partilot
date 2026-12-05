@@ -336,7 +336,7 @@ class LotteryDeadlineClosureService
         }
 
         $total = 0.0;
-        $sets = Set::query()->whereIn('id', $setIds)->get();
+        $sets = Set::query()->with('reserve.lottery:id,ticket_price')->whereIn('id', $setIds)->get();
         foreach ($sets as $set) {
             $fisicasNoDev = Participation::query()
                 ->where('set_id', $set->id)
@@ -352,7 +352,7 @@ class LotteryDeadlineClosureService
             $total += ($fisicasNoDev + $digVendidas) * $this->administrationLiquidationUnitPrice($set);
         }
 
-        return round($total, 2);
+        return $this->roundUpToDecimo(round($total, 2), $sets->first()?->reserve?->lottery);
     }
 
     /**
@@ -1163,7 +1163,7 @@ class LotteryDeadlineClosureService
     private function calculateLiquidation(array $setIds, array $physicalToSellIds): float
     {
         $total = 0.0;
-        $sets = Set::query()->whereIn('id', $setIds)->get()->keyBy('id');
+        $sets = Set::query()->with('reserve.lottery:id,ticket_price')->whereIn('id', $setIds)->get()->keyBy('id');
         $sellCounts = Participation::query()
             ->whereIn('id', $physicalToSellIds)
             ->get()
@@ -1188,7 +1188,20 @@ class LotteryDeadlineClosureService
             $total += ($physicalCount + $digitalesVendidas) * $price;
         }
 
-        return round($total, 2);
+        return $this->roundUpToDecimo(round($total, 2), $sets->first()?->reserve?->lottery);
+    }
+
+    private function roundUpToDecimo(float $amount, ?Lottery $lottery): float
+    {
+        if ($amount <= 0.009) {
+            return 0.0;
+        }
+        $ticketPrice = (float) ($lottery?->ticket_price ?? 0);
+        if ($ticketPrice <= 0) {
+            $ticketPrice = 20.0;
+        }
+
+        return round(ceil(($amount - 0.0001) / $ticketPrice) * $ticketPrice, 2);
     }
 
     private function pricePerParticipationSet(Set $set): float

@@ -151,17 +151,25 @@ class SellerLiquidationService
     /**
      * @return array<int, float> seller_id => importe pendiente del sorteo
      */
-    public function getPendingLiquidationBySellerLottery(array $sellerIds, int $lotteryId): array
+    public function getPendingLiquidationBySellerLottery(array $sellerIds, int $lotteryId, ?array $reserveIds = null): array
     {
         if ($sellerIds === []) {
             return [];
         }
 
-        $totalsBySellerLottery = $this->computeTotalsBySellerLottery($sellerIds, $lotteryId);
+        $totalsBySellerLottery = $this->computeTotalsBySellerLottery($sellerIds, $lotteryId, $reserveIds);
 
-        $paidBySellerLottery = SellerSettlement::query()
+        $paidQuery = SellerSettlement::query()
             ->whereIn('seller_id', $sellerIds)
-            ->where('lottery_id', $lotteryId)
+            ->where('lottery_id', $lotteryId);
+
+        if ($reserveIds !== null && $reserveIds !== []) {
+            $paidQuery->where(function ($q) use ($reserveIds) {
+                $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            });
+        }
+
+        $paidBySellerLottery = $paidQuery
             ->selectRaw('seller_id, lottery_id, SUM(paid_amount) as total_paid')
             ->groupBy('seller_id', 'lottery_id')
             ->get()
@@ -184,12 +192,12 @@ class SellerLiquidationService
     /**
      * @return array<string, float> clave "sellerId:lotteryId" => importe a liquidar
      */
-    private function computeTotalsBySellerLottery(array $sellerIds, ?int $lotteryId = null): array
+    private function computeTotalsBySellerLottery(array $sellerIds, ?int $lotteryId = null, ?array $reserveIds = null): array
     {
         $totalsBySellerLottery = [];
 
         foreach ($sellerIds as $sellerId) {
-            $participations = $this->settlementEligibleParticipationsQuery((int) $sellerId, $lotteryId)
+            $participations = $this->settlementEligibleParticipationsQuery((int) $sellerId, $lotteryId, $reserveIds)
                 ->with(['set.reserve', 'pendingDigitalSales'])
                 ->get();
 
@@ -212,7 +220,7 @@ class SellerLiquidationService
         return $totalsBySellerLottery;
     }
 
-    private function settlementEligibleParticipationsQuery(int $sellerId, ?int $lotteryId = null)
+    private function settlementEligibleParticipationsQuery(int $sellerId, ?int $lotteryId = null, ?array $reserveIds = null)
     {
         $query = Participation::query()
             ->eligibleForSellerSettlement($sellerId)
@@ -220,6 +228,9 @@ class SellerLiquidationService
 
         if ($lotteryId) {
             $query->whereHas('set.reserve', fn ($q) => $q->where('lottery_id', $lotteryId));
+        }
+        if ($reserveIds !== null && $reserveIds !== []) {
+            $query->whereHas('set', fn ($q) => $q->whereIn('reserve_id', $reserveIds));
         }
 
         return $query;

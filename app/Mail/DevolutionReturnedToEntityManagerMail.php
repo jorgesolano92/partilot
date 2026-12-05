@@ -39,6 +39,32 @@ class DevolutionReturnedToEntityManagerMail extends Mailable
 
     public float $pendingAmount = 0.0;
 
+    public float $liquidationAmount = 0.0;
+
+    public int $fullDecimosCount = 0;
+
+    public float $playedAmount = 0.0;
+
+    public string $devolutionCode = '';
+
+    public string $downloadPdfUrl = '';
+
+    public float $donationAmount = 0.0;
+
+    public float $lotteryAmount = 0.0;
+
+    public int $reserveTotal = 0;
+
+    public int $reserveSold = 0;
+
+    public int $reserveReturned = 0;
+
+    public int $reserveAvailable = 0;
+
+    public int $reserveAnnulled = 0;
+
+    public string $reservationNumbers = '—';
+
     public function __construct(Devolution $devolution)
     {
         $this->devolution = $devolution->loadMissing([
@@ -92,12 +118,86 @@ class DevolutionReturnedToEntityManagerMail extends Mailable
             // Sin apunte de settlement: pendiente ≈ liquidación pedida − pagado en esta operación
             $this->pendingAmount = round(max(0, (float) $this->devolution->total_liquidation - $this->paidAmount), 2);
         }
+
+        $this->liquidationAmount = round((float) ($this->devolution->total_liquidation ?? 0), 2);
+        $this->playedAmount = round((float) $this->soldParticipations->sum(function ($p) {
+            return (float) ($p?->set?->played_amount ?? 0);
+        }), 2);
+        if ($this->playedAmount <= 0 && $this->liquidationAmount > 0 && ! $this->devolution->seller_id && $this->devolution->entity_id && $this->devolution->lottery_id) {
+            $sets = \App\Models\Set::query()
+                ->where('entity_id', $this->devolution->entity_id)
+                ->whereHas('reserve', fn ($q) => $q->where('lottery_id', $this->devolution->lottery_id))
+                ->get();
+            foreach ($sets as $set) {
+                $soldInSet = \App\Models\Participation::query()
+                    ->where('set_id', $set->id)
+                    ->where('status', '!=', 'anulada')
+                    ->where('status', '!=', 'devuelta')
+                    ->where(function ($q) {
+                        $q->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                          ->orWhere('status', 'vendida');
+                    })
+                    ->count();
+                $this->playedAmount += $soldInSet * (float) ($set->played_amount ?? 0);
+            }
+            $this->playedAmount = round($this->playedAmount, 2);
+        }
+        $ticketPrice = (float) ($this->devolution->lottery?->ticket_price ?? 0);
+        if ($ticketPrice <= 0) {
+            $ticketPrice = 20.0;
+        }
+        $this->fullDecimosCount = $this->playedAmount > 0 ? (int) ceil($this->playedAmount / $ticketPrice) : 0;
+        $this->lotteryAmount = $this->playedAmount > 0.009
+            ? round(ceil(($this->playedAmount - 0.0001) / $ticketPrice) * $ticketPrice, 2)
+            : 0.0;
+
+        $this->devolutionCode = 'DEV-'.str_pad((string) $this->devolution->id, 4, '0', STR_PAD_LEFT);
+        $this->downloadPdfUrl = \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.devolution', [
+            'id' => $this->devolution->id,
+        ]);
+
+        $reserveId = $this->devolution->resolvedReserveId();
+        $reserveObj = $reserveId ? \App\Models\Reserve::find($reserveId, ['id', 'reservation_numbers']) : null;
+        $nums = is_array($reserveObj?->reservation_numbers)
+            ? array_values(array_filter($reserveObj->reservation_numbers, fn ($n) => trim((string) $n) !== ''))
+            : [];
+        $this->reservationNumbers = ! empty($nums) ? implode(' · ', $nums) : '—';
+
+        $setIds = $reserveId
+            ? \App\Models\Set::where('reserve_id', $reserveId)->pluck('id')->all()
+            : $details->pluck('participation.set_id')->filter()->unique()->values()->all();
+        if (! empty($setIds)) {
+            $baseQ = \App\Models\Participation::whereIn('set_id', $setIds);
+            if ($this->devolution->seller_id) {
+                $baseQ->where('seller_id', $this->devolution->seller_id);
+            }
+            $this->reserveTotal = (clone $baseQ)->count();
+            $this->reserveSold = (clone $baseQ)->sold()->count();
+            $this->reserveReturned = (clone $baseQ)->where('status', 'devuelta')->count();
+            $this->reserveAvailable = (clone $baseQ)->whereIn('status', ['disponible', 'asignada'])->count();
+            $this->reserveAnnulled = (clone $baseQ)->where('status', 'anulada')->count();
+
+            $setsList = \App\Models\Set::whereIn('id', $setIds)->get(['id', 'donation_amount']);
+            $soldQ = \App\Models\Participation::whereIn('set_id', $setIds)->sold();
+            if ($this->devolution->seller_id) {
+                $soldQ->where('seller_id', $this->devolution->seller_id);
+            }
+            $soldBySet = $soldQ->selectRaw('set_id, COUNT(*) as c')->groupBy('set_id')->pluck('c', 'set_id');
+            foreach ($setsList as $st) {
+                $this->donationAmount += (int) ($soldBySet[$st->id] ?? 0) * round((float) ($st->donation_amount ?? 0), 2);
+            }
+            $this->donationAmount = round($this->donationAmount, 2);
+        }
     }
 
     public function envelope(): Envelope
     {
+        $subject = ($this->returnedCount === 0 && ! $this->devolution->seller_id)
+            ? 'Cierre de sorteo (Devolución 0 - Todo vendido) - Partilot'
+            : 'Devolución procesada - Partilot';
+
         return new Envelope(
-            subject: 'Devolución procesada - Partilot',
+            subject: $subject,
         );
     }
 
@@ -106,5 +206,24 @@ class DevolutionReturnedToEntityManagerMail extends Mailable
         return new Content(
             view: 'emails.devolution-transmission-to-entity-manager',
         );
+    }
+
+    /**
+     * @return array<int, \Illuminate\Mail\Mailables\Attachment>
+     */
+    public function attachments(): array
+    {
+        try {
+            $built = app(\App\Services\DevolutionSinglePdfService::class)->build((int) $this->devolution->id);
+
+            return [
+                \Illuminate\Mail\Mailables\Attachment::fromData(
+                    fn () => $built['binary'],
+                    $built['filename']
+                )->withMime('application/pdf'),
+            ];
+        } catch (\Throwable) {
+            return [];
+        }
     }
 }

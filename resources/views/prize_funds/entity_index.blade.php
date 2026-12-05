@@ -89,17 +89,55 @@
         </div>
     @endif
 
+    @php
+        $kpiDeposited = round((float) $items->sum('initial_deposited_amount'), 2);
+        $kpiPaid = round((float) $items->sum('total_paid_out'), 2);
+        $kpiDonations = round((float) $items->sum('donations_amount'), 2);
+        $kpiAvailable = round((float) $items->sum('remaining_unclaimed'), 2);
+    @endphp
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-3 col-6">
+            <div class="pl-page-card p-3 h-100">
+                <div class="text-muted small fw-semibold mb-1">Ingresado en PARTILOT</div>
+                <div class="fs-4 fw-bold text-dark pl-tabular">{{ number_format($kpiDeposited, 2, ',', '.') }} €</div>
+                <small class="text-muted">Total depositado para pagos</small>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="pl-page-card p-3 h-100">
+                <div class="text-muted small fw-semibold mb-1">Pagado a premiados</div>
+                <div class="fs-4 fw-bold text-danger pl-tabular">{{ number_format($kpiPaid, 2, ',', '.') }} €</div>
+                <small class="text-muted">Importe total abonado</small>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="pl-page-card p-3 h-100">
+                <div class="text-muted small fw-semibold mb-1">Donado a la entidad</div>
+                <div class="fs-4 fw-bold text-primary pl-tabular">{{ number_format($kpiDonations, 2, ',', '.') }} €</div>
+                <small class="text-muted">Importe total donado</small>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="pl-page-card p-3 h-100">
+                <div class="text-muted small fw-semibold mb-1">Saldo pendiente</div>
+                <div class="fs-4 fw-bold text-success pl-tabular">{{ number_format($kpiAvailable, 2, ',', '.') }} €</div>
+                <small class="text-muted">Pendiente en tiempo real</small>
+            </div>
+        </div>
+    </div>
+
     <div class="pl-page-card p-3 p-md-4">
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
                         <th>Sorteo</th>
-                        <th>Caducidad cobro (3m)</th>
+                        <th>Estado y caducidad (3m)</th>
                         <th class="text-end">Ingresado</th>
-                        <th class="text-end">Pagado</th>
-                        <th class="text-end">Donado a la entidad</th>
-                        <th class="text-end">Sobrante</th>
+                        <th class="text-end">Pagado (tiempo real)</th>
+                        <th class="text-end">Donado</th>
+                        <th class="text-end">Saldo pendiente</th>
                         <th class="text-end">Total a recuperar</th>
                         <th class="text-end">Informe</th>
                     </tr>
@@ -112,16 +150,24 @@
                                 <small class="text-muted">{{ $row['entity_name'] }} · {{ $row['mode_label'] }}</small>
                             </td>
                             <td class="pl-tabular">
-                                {{ $row['expiry_date_label'] }}
-                                @if($row['is_expired_for_settlement'])
-                                    <br><span class="badge bg-success">Plazo finalizado</span>
-                                @else
-                                    <br><span class="badge bg-info text-dark">En plazo de cobro</span>
+                                <span class="badge {{ $row['lifecycle_badge'] }}">{{ $row['lifecycle_label'] }}</span><br>
+                                <small class="text-muted">Caducidad: {{ $row['expiry_date_label'] }}</small>
+                                @if(!empty($row['settlement_paid_at_label']))
+                                    <br><small class="text-success fw-semibold">Abonado: {{ $row['settlement_paid_at_label'] }}</small>
                                 @endif
                             </td>
-                            <td class="text-end fw-semibold pl-tabular">{{ number_format($row['initial_deposited_amount'], 2, ',', '.') }} €</td>
-                            <td class="text-end pl-tabular">{{ number_format($row['total_paid_out'], 2, ',', '.') }} €</td>
-                            <td class="text-end text-primary fw-semibold pl-tabular">{{ number_format($row['donations_amount'], 2, ',', '.') }} €</td>
+                            <td class="text-end fw-semibold pl-tabular">
+                                {{ number_format($row['initial_deposited_amount'], 2, ',', '.') }} €
+                                @if($row['lifecycle_code'] === 'pending_deposit' && $row['funds_required_amount'] > 0)
+                                    <br><small class="text-warning fw-semibold">Pendiente: {{ number_format($row['funds_required_amount'], 2, ',', '.') }} €</small>
+                                @endif
+                            </td>
+                            <td class="text-end fw-semibold pl-tabular">
+                                {{ number_format($row['total_paid_out'], 2, ',', '.') }} €
+                            </td>
+                            <td class="text-end text-primary fw-semibold pl-tabular">
+                                {{ number_format($row['donations_amount'], 2, ',', '.') }} €
+                            </td>
                             <td class="text-end pl-tabular">{{ number_format($row['remaining_unclaimed'], 2, ',', '.') }} €</td>
                             <td class="text-end fw-bold text-success pl-tabular">{{ number_format($row['total_to_return_to_entity'], 2, ',', '.') }} €</td>
                             <td class="text-end">

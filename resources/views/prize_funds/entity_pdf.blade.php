@@ -24,6 +24,7 @@
         <strong>Entidad:</strong> {{ $summary['entity_name'] }}<br>
         <strong>Sorteo:</strong> {{ $summary['lottery_name'] }} ({{ $summary['draw_date_label'] }})<br>
         <strong>Modalidad:</strong> {{ $summary['mode_label'] }}<br>
+        <strong>Estado actual:</strong> {{ $summary['lifecycle_label'] ?? '—' }}<br>
         <strong>Fecha límite oficial de cobro (3 meses):</strong> {{ $summary['expiry_date_label'] }}
     </p>
 

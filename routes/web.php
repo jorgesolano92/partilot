@@ -88,6 +88,118 @@ Route::get('/storage/{path}', function ($path) {
 Route::get('comprobar-participacion', [App\Http\Controllers\ApiController::class, 'showParticipationTicket']);
 Route::get('comprobar-participaciones', [App\Http\Controllers\ApiController::class, 'showParticipationTicket']);
 Route::get('comprobar-participaciones/imagen', [App\Http\Controllers\ApiController::class, 'showParticipationCheckImage']);
+
+// Descarga pública firmada de documentos PDF desde código QR impreso
+Route::middleware('signed')->prefix('devolutions/qr')->group(function () {
+    Route::get('devolution/{id}', [DevolutionsController::class, 'qrDownloadDevolution'])->name('devolutions.qr.devolution');
+    Route::get('economic-entry/{paymentId}', [DevolutionsController::class, 'qrDownloadEconomicEntry'])->name('devolutions.qr.economic-entry');
+    Route::get('final-settlement/{entityId}/{lotteryId}/{reserveId}/{tipo}', [DevolutionsController::class, 'qrDownloadFinalSettlement'])->name('devolutions.qr.final-settlement');
+    Route::get('seller-payment/{settlementPaymentId}', [DevolutionsController::class, 'qrDownloadSellerPayment'])->name('devolutions.qr.seller-payment');
+});
+
+if (app()->environment('local')) {
+    Route::get('dev-mail-preview/devolution/{type}/{id?}', function (string $type, ?int $id = null) {
+        $dev = $id
+            ? \App\Models\Devolution::findOrFail($id)
+            : \App\Models\Devolution::orderByDesc('id')->firstOrFail();
+
+        return $type === 'admin'
+            ? new \App\Mail\DevolutionReturnedToAdministrationMail($dev)
+            : new \App\Mail\DevolutionReturnedToEntityManagerMail($dev);
+    });
+
+    Route::get('dev-mail-preview/scrutiny/{type}/{scenario?}', function (string $type, string $scenario = 'presencial_with_digital') {
+        $scrutiny = new \App\Models\AdministrationLotteryScrutiny(['id' => 14, 'saved_at' => now()]);
+        $admin = new \App\Models\Administration(['id' => 1, 'name' => 'Administración La Suerte Nº 7']);
+        $lottery = new \App\Models\Lottery(['id' => 100, 'name' => 'Sorteo Extraordinario de Navidad', 'draw_date' => '2026-12-22']);
+        $entity = new \App\Models\Entity(['id' => 45, 'name' => 'Asociación Cultural El Búho', 'nif_cif' => 'G12345678']);
+
+        if ($type === 'admin') {
+            return new \App\Mail\ScrutinyPrizeSummaryToAdministrationMail(
+                scrutiny: $scrutiny,
+                administration: $admin,
+                lottery: $lottery,
+                recipientName: 'Carlos Martínez',
+                entitySummaries: [
+                    [
+                        'entity_name' => 'Asociación Cultural El Búho',
+                        'entity_nif' => 'G12345678',
+                        'mode_label' => 'Presencial (digitales vía PARTILOT)',
+                        'total_prize' => 1850.00,
+                    ],
+                    [
+                        'entity_name' => 'Club Deportivo Norte',
+                        'entity_nif' => 'G87654321',
+                        'mode_label' => 'Online completo vía PARTILOT',
+                        'total_prize' => 4200.00,
+                    ],
+                ],
+                grandTotalPrize: 6050.00,
+                panelUrl: url('/lottery/100/scrutiny/administration/1'),
+            );
+        }
+
+        $setting = new \App\Models\EntityLotteryPrizeSetting([
+            'id' => 1,
+            'prize_payment_mode' => $scenario === 'online_partilot' ? 'online' : 'presencial',
+            'has_sold_digital_participations' => $scenario !== 'presencial_only',
+        ]);
+
+        $totalPartilot = match ($scenario) {
+            'presencial_only' => 0.00,
+            'online_partilot' => 1850.00,
+            default => 450.00,
+        };
+
+        $billing = \App\Models\PartilotBillingSetting::current();
+
+        return new \App\Mail\ScrutinyPrizeSummaryToEntityMail(
+            scrutiny: $scrutiny,
+            entity: $entity,
+            administration: $admin,
+            lottery: $lottery,
+            setting: $setting,
+            recipientName: 'Laura Gómez',
+            scenarioCode: $scenario,
+            breakdown: [
+                'total_scrutiny_prize' => 1850.00,
+                'total_partilot_required' => $totalPartilot,
+                'lines' => [
+                    [
+                        'set_name' => 'Taco Físico Reserva 1',
+                        'type_label' => 'Físico',
+                        'winning_number' => '45821',
+                        'participations' => 140,
+                        'subtotal' => 1400.00,
+                    ],
+                    [
+                        'set_name' => 'Participaciones Digitales Web',
+                        'type_label' => 'Digital',
+                        'winning_number' => '45821',
+                        'participations' => 45,
+                        'subtotal' => 450.00,
+                    ],
+                ],
+            ],
+            partilotBank: [
+                'holder' => trim((string) ($billing->company_name ?? '')) ?: 'PARTILOT S.L.',
+                'nif_cif' => trim((string) ($billing->nif_cif ?? '')) ?: 'B12345678',
+                'iban' => trim((string) ($billing->bank_account ?? '')) ?: 'ES9121000418450200051332',
+            ],
+            depositConcept: 'PREMIOS-S100-E45',
+            presencialContact: [],
+            panelUrl: url('/entity-prize-funds'),
+        );
+    });
+
+    Route::get('dev-switch-user/{userId}', function (int $userId) {
+        $user = \App\Models\User::findOrFail($userId);
+        auth()->login($user);
+        session(['provisional_password_skipped' => true]);
+
+        return redirect()->route('devolutions.index');
+    });
+}
 Route::get('/participation-ticket', [ApiController::class, 'showParticipationTicket']);
 
 // Rutas de autenticación
@@ -718,6 +830,14 @@ Route::get('devolutions/sellers', [DevolutionsController::class, 'getSellersByEn
 Route::get('devolutions/sets', [DevolutionsController::class, 'getSetsBySellerAndLottery'])->name('devolutions.sets');
 Route::get('devolutions/sets-by-entity', [DevolutionsController::class, 'getSetsByEntityAndLottery'])->name('devolutions.sets-by-entity');
 Route::get('devolutions/reserves-by-entity', [DevolutionsController::class, 'getReservesByEntityAndLottery'])->name('devolutions.reserves-by-entity');
+Route::post('devolutions/sell-available', [DevolutionsController::class, 'sellAvailableForReserve'])->name('devolutions.sell-available');
+Route::get('devolutions/economic-entries', [DevolutionsController::class, 'getEconomicEntries'])->name('devolutions.economic-entries');
+Route::post('devolutions/economic-entries', [DevolutionsController::class, 'storeEconomicEntry'])->name('devolutions.economic-entries.store');
+Route::get('devolutions/economic-entries/{paymentId}/pdf', [DevolutionsController::class, 'downloadEconomicEntryPdf'])->name('devolutions.economic-entry-pdf');
+Route::get('devolutions/seller-payments/{settlementPaymentId}/pdf', [DevolutionsController::class, 'downloadSellerSettlementPaymentPdf'])->name('devolutions.seller-payment-pdf');
+Route::get('devolutions/documents', [DevolutionsController::class, 'getDocuments'])->name('devolutions.documents');
+Route::get('devolutions/final-settlement-pdf', [DevolutionsController::class, 'downloadFinalSettlementPdf'])->name('devolutions.final-settlement-pdf');
+Route::get('devolutions/entity-sellers-breakdown', [DevolutionsController::class, 'entitySellersBreakdown'])->name('devolutions.entity-sellers-breakdown');
 Route::get('devolutions/participations', [DevolutionsController::class, 'getParticipationsBySellerAndLottery'])->name('devolutions.participations');
 Route::post('devolutions/validate', [DevolutionsController::class, 'validateParticipations'])->name('devolutions.validate');
 Route::get('devolutions/liquidation-summary', [DevolutionsController::class, 'getLiquidationSummary'])->name('devolutions.liquidation-summary');
@@ -731,6 +851,10 @@ Route::post('devolutions/{id}/payments', [DevolutionsController::class, 'addPaym
 Route::put('devolutions/{devolutionId}/payments/{paymentId}', [DevolutionsController::class, 'updatePayment'])->name('devolutions.payments.update');
 Route::delete('devolutions/{devolutionId}/payments/{paymentId}', [DevolutionsController::class, 'deletePayment'])->name('devolutions.payments.delete');
 Route::get('devolutions/{id}/pdf', [DevolutionsController::class, 'downloadPdf'])->name('devolutions.pdf');
+Route::post('devolutions/{id}/sign', [DevolutionsController::class, 'apiSignDevolution'])->name('devolutions.sign');
+Route::post('devolutions/{id}/send-signed-email', [DevolutionsController::class, 'apiSendSignedEmail'])->name('devolutions.send-signed-email');
+Route::post('devolutions/seller-settlements/{id}/sign', [DevolutionsController::class, 'apiSignSellerSettlement'])->name('devolutions.seller-settlements.sign');
+Route::post('devolutions/seller-settlements/{id}/send-signed-email', [DevolutionsController::class, 'apiSendSellerSettlementSignedEmail'])->name('devolutions.seller-settlements.send-signed-email');
 Route::get('devolutions/{id}/reserve-pdf', [DevolutionsController::class, 'downloadReservePdf'])->name('devolutions.reserve-pdf');
 
 // Resource routes (deben ir AL FINAL para evitar conflictos)

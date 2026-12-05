@@ -406,6 +406,12 @@ Route::middleware('auth.api')->group(function () {
 
             Route::get('/', [DevolutionsController::class, 'apiIndex']);
             Route::post('/', [DevolutionsController::class, 'apiStore']);
+            Route::post('/{id}/accept', [DevolutionsController::class, 'apiAcceptDevolution']);
+            Route::post('/{id}/sign', [DevolutionsController::class, 'apiSignDevolution']);
+            Route::post('/{id}/send-signed-email', [DevolutionsController::class, 'apiSendSignedEmail']);
+            Route::post('/seller-settlements/{id}/accept', [DevolutionsController::class, 'apiAcceptSellerSettlement']);
+            Route::post('/seller-settlements/{id}/sign', [DevolutionsController::class, 'apiSignSellerSettlement']);
+            Route::post('/seller-settlements/{id}/send-signed-email', [DevolutionsController::class, 'apiSendSellerSettlementSignedEmail']);
             Route::get('/{id}/payments', [DevolutionsController::class, 'getPayments']);
             Route::post('/{id}/payments', [DevolutionsController::class, 'addPayment']);
             Route::put('/{devolutionId}/payments/{paymentId}', [DevolutionsController::class, 'updatePayment']);

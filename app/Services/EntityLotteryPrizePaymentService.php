@@ -176,6 +176,8 @@ class EntityLotteryPrizePaymentService
             $this->syncSettingAfterScrutiny($setting, $scrutiny);
         }
 
+        app(ScrutinyPrizeNotificationService::class)->sendAfterScrutinySaved($scrutiny);
+
         \App\Jobs\NotifyWalletStorageAfterScrutinyJob::dispatch($scrutiny->id);
     }
 

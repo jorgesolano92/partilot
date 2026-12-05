@@ -29,6 +29,7 @@ use App\Services\LotteryDeadlineClosureService;
 use App\Models\SellerSettlement;
 use App\Models\SellerSettlementPayment;
 use App\Models\LotteryDeadlineAdminDecision;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -37,6 +38,13 @@ use Carbon\Carbon;
 
 class DevolutionsController extends Controller
 {
+    private function currentUser(): ?User
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+
+        return $user;
+    }
     /**
      * Precio unitario vendedor→entidad: PVP (jugado + donación).
      */
@@ -51,6 +59,52 @@ class DevolutionsController extends Controller
     private static function administrationLiquidationUnitPrice(Set $set): float
     {
         return $set->administrationLiquidationUnitPrice();
+    }
+
+    /**
+     * Redondea al alza un importe jugado al múltiplo del valor del décimo del sorteo
+     * (solo aplica a Entidad → Administración; los vendedores no llevan redondeo).
+     */
+    private static function roundUpToDecimo(float $amount, ?Lottery $lottery): float
+    {
+        if ($amount <= 0.009) {
+            return 0.0;
+        }
+        $ticketPrice = (float) ($lottery?->ticket_price ?? 0);
+        if ($ticketPrice <= 0) {
+            $ticketPrice = 20.0;
+        }
+
+        return round(ceil(($amount - 0.0001) / $ticketPrice) * $ticketPrice, 2);
+    }
+
+    /**
+     * Pagos netos previos registrados para Entidad → Administración en un sorteo/pool de reservas.
+     */
+    private function entityAdministrationNetPaid(int $entityId, int $lotteryId, array $reserveIds = []): float
+    {
+        if ($entityId <= 0 || $lotteryId <= 0) {
+            return 0.0;
+        }
+
+        $q = Devolution::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->whereNull('seller_id')
+            ->with('payments');
+
+        if (! empty($reserveIds)) {
+            $q->where(function ($sub) use ($reserveIds) {
+                $sub->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            });
+        }
+
+        $paid = 0.0;
+        foreach ($q->get() as $dev) {
+            $paid += (float) $dev->payments->sum('amount');
+        }
+
+        return round($paid, 2);
     }
 
     /**
@@ -76,7 +130,8 @@ class DevolutionsController extends Controller
         $lotteryId,
         float $totalLiquidation,
         array $returnParticipationIds = [],
-        bool $overwriteLiquidation = false
+        bool $overwriteLiquidation = false,
+        ?array $reserveIds = null
     ): array {
         if ($tipoDevolucion !== 'vendedor' || ! $sellerId || ! $lotteryId) {
             return [
@@ -88,10 +143,10 @@ class DevolutionsController extends Controller
         $settlementService = app(SellerSettlementRegistrationService::class);
         $returnIds = array_values(array_unique(array_map('intval', $returnParticipationIds)));
         $remainingValue = round((float) $settlementService
-            ->eligibleParticipations((int) $sellerId, (int) $lotteryId)
+            ->eligibleParticipations((int) $sellerId, (int) $lotteryId, $reserveIds)
             ->reject(fn ($p) => in_array((int) $p->id, $returnIds, true))
             ->sum(fn ($p) => SellerSettlementRegistrationService::participationPrice($p)), 2);
-        $registeredPayments = round($settlementService->previousPaid((int) $sellerId, (int) $lotteryId), 2);
+        $registeredPayments = round($settlementService->previousPaid((int) $sellerId, (int) $lotteryId, $reserveIds), 2);
 
         $fields = [
             'registered_payments' => $registeredPayments,
@@ -424,7 +479,7 @@ class DevolutionsController extends Controller
      */
     private function devolutionEntityPermissionErrorIfAny(int $entityId): ?\Illuminate\Http\JsonResponse
     {
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user) {
             return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
         }
@@ -454,7 +509,7 @@ class DevolutionsController extends Controller
             return null;
         }
 
-        $user = auth()->user();
+        $user = $this->currentUser();
         if ($user && $user->canLiquidateEntityToAdministration((int) $devolution->entity_id)) {
             return null;
         }
@@ -467,7 +522,7 @@ class DevolutionsController extends Controller
 
     private function redirectUnlessDevolutionsWebAccess(): ?\Illuminate\Http\RedirectResponse
     {
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user || ! $user->hasAccessToDevolutionsModule()) {
             return redirect()->route('dashboard')->with(
                 'error',
@@ -480,7 +535,7 @@ class DevolutionsController extends Controller
 
     private function jsonUnlessDevolutionsWebAccess(): ?\Illuminate\Http\JsonResponse
     {
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user || ! $user->hasAccessToDevolutionsModule()) {
             return response()->json([
                 'success' => false,
@@ -496,7 +551,7 @@ class DevolutionsController extends Controller
      */
     private function scopeDevolutionsToManagedEntities($query): void
     {
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user) {
             $query->whereRaw('1 = 0');
 
@@ -529,44 +584,841 @@ class DevolutionsController extends Controller
             ? (int) $entityFilterIdRaw
             : null;
 
-        $query = Devolution::with([
-            'entity',
-            'lottery',
-            'reserve',
-            'seller',
-            'user',
-            'payments',
-            'details.participation.set.reserve',
-        ])
-            ->forUser(auth()->user());
-
-        if ($entityFilterId !== null) {
-            if (! auth()->user()->canManageEntityDevolutions($entityFilterId)) {
-                abort(403, 'No tienes permisos para gestionar devoluciones de esta entidad.');
-            }
-
-            $query->where('entity_id', $entityFilterId);
+        // La vista consolidada se construye con $consolidatedRows; ya no se cargan todas las devoluciones
+        // con sus participaciones (consumía casi toda la memoria en entidades grandes y no se mostraban).
+        if ($entityFilterId !== null && ! $this->currentUser()->canManageEntityDevolutions($entityFilterId)) {
+            abort(403, 'No tienes permisos para gestionar devoluciones de esta entidad.');
         }
 
-        $this->scopeDevolutionsToManagedEntities($query);
-        $devolutions = $query
-            ->orderBy('devolution_date', 'desc')
-            ->orderBy('devolution_time', 'desc')
-            ->get();
-
+        $devolutions = collect();
         $latestCumulativePdfByReserve = [];
-        foreach ($devolutions as $dev) {
-            $rid = $dev->resolvedReserveId();
-            if (! $rid || isset($latestCumulativePdfByReserve[$rid])) {
+
+        $user = $this->currentUser();
+        $isSuperOrAdmin = $user->isSuperAdmin() || $user->isAdministration();
+        $tipoParam = $request->query('tipo');
+        $selectedTipo = in_array($tipoParam, ['vendedor', 'administracion'], true) ? $tipoParam : null;
+        $selectedReserveId = (int) $request->query('reserve_id', 0) ?: null;
+
+        $entityReserves = [];
+        if (! $isSuperOrAdmin) {
+            $entityReserves = $this->buildEntityReserveOptionsForUser($user, $entityFilterId);
+            if (! $selectedReserveId && count($entityReserves) === 1) {
+                $selectedReserveId = (int) $entityReserves[0]['reserve_id'];
+            }
+        }
+
+        if (! $isSuperOrAdmin && ! $selectedReserveId && count($entityReserves) > 1) {
+            $viewMode = 'choose_reserve';
+        } elseif (! $selectedTipo) {
+            $viewMode = 'choose_type';
+        } else {
+            $viewMode = 'table';
+        }
+
+        $fullySoldPendingClosures = $this->findFullySoldPendingClosuresForUser($user);
+        $isEntitySellerDirectMode = ! $isSuperOrAdmin && $selectedTipo === 'vendedor';
+        $consolidatedRows = [];
+        if ($viewMode === 'table') {
+            if ($isEntitySellerDirectMode) {
+                $consolidatedRows = $this->buildDirectEntitySellerRows($user, $entityFilterId, $selectedReserveId);
+            } else {
+                $consolidatedRows = $selectedTipo === 'vendedor'
+                    ? $this->buildConsolidatedSellerDevolutionRows($user, $entityFilterId, $selectedReserveId)
+                    : $this->buildConsolidatedDevolutionRows($user, $entityFilterId, $selectedReserveId);
+            }
+        }
+        $canManageEconomicEntries = $isSuperOrAdmin;
+
+        return view('devolutions.index', compact(
+            'devolutions',
+            'latestCumulativePdfByReserve',
+            'fullySoldPendingClosures',
+            'consolidatedRows',
+            'canManageEconomicEntries',
+            'isSuperOrAdmin',
+            'isEntitySellerDirectMode',
+            'viewMode',
+            'selectedTipo',
+            'selectedReserveId',
+            'entityReserves'
+        ));
+    }
+
+    /**
+     * Filas directas por vendedor para usuarios de Entidad en "Devolución Vendedor".
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildDirectEntitySellerRows(User $user, ?int $entityFilterId = null, ?int $reserveFilterId = null): array
+    {
+        $reservesQuery = Reserve::forUser($user)
+            ->where('status', 1)
+            ->with(['entity:id,name,province,city', 'lottery:id,name,draw_date,deadline_date,ticket_price'])
+            ->orderBy('id');
+
+        $managedIds = $user->devolutionManagedEntityIds();
+        if ($managedIds !== null) {
+            if ($managedIds === []) {
+                return [];
+            }
+            $reservesQuery->whereIn('entity_id', $managedIds);
+        }
+        if ($entityFilterId !== null) {
+            $reservesQuery->where('entity_id', $entityFilterId);
+        }
+        if ($reserveFilterId !== null) {
+            $reservesQuery->where('id', $reserveFilterId);
+        }
+
+        $reserves = $reservesQuery->get(['id', 'entity_id', 'lottery_id', 'reservation_numbers']);
+        if ($reserves->isEmpty()) {
+            return [];
+        }
+
+        $groups = [];
+        foreach ($reserves as $reserve) {
+            if (! $reserve->entity || ! $reserve->lottery) {
                 continue;
             }
-            $latestId = Devolution::latestIdForReserve($rid);
-            if ($latestId) {
-                $latestCumulativePdfByReserve[$rid] = $latestId;
+            $nums = is_array($reserve->reservation_numbers) ? $reserve->reservation_numbers : [];
+            $numKey = Set::normalizeReservationNumbersKey($nums);
+            if ($numKey === '') {
+                $numKey = 'id:'.$reserve->id;
+            }
+            $fullKey = $reserve->entity_id.':'.$reserve->lottery_id.':'.$numKey;
+            if (! isset($groups[$fullKey])) {
+                $groups[$fullKey] = [
+                    'anchor_id' => (int) $reserve->id,
+                    'reserve_ids' => [],
+                    'entity' => $reserve->entity,
+                    'lottery' => $reserve->lottery,
+                    'numbers' => $nums,
+                ];
+            }
+            $groups[$fullKey]['reserve_ids'][] = (int) $reserve->id;
+        }
+
+        $liquidationService = app(SellerLiquidationService::class);
+        $canReadOnly = $user->isEntityPanelReadOnly();
+        $rows = [];
+
+        foreach ($groups as $group) {
+            $entity = $group['entity'];
+            $lottery = $group['lottery'];
+            $reserveIds = array_values(array_unique($group['reserve_ids']));
+            sort($reserveIds);
+            $anchorId = $reserveIds[0];
+
+            $sets = Set::query()
+                ->whereIn('reserve_id', $reserveIds)
+                ->get(['id', 'played_amount']);
+            if ($sets->isEmpty()) {
+                continue;
+            }
+
+            $setIds = $sets->pluck('id')->all();
+            $importeNum = (float) ($sets->first()->played_amount ?? 0);
+            $nums = array_values(array_filter($group['numbers'], fn ($n) => trim((string) $n) !== ''));
+            $numeroLabel = ! empty($nums) ? implode(' · ', $nums) : '—';
+
+            $sellers = Seller::query()
+                ->whereHas('entities', fn ($q) => $q->where('entities.id', $entity->id))
+                ->with('user:id,name,last_name,last_name2')
+                ->get();
+
+            if ($sellers->isEmpty()) {
+                continue;
+            }
+
+            $sellerIds = $sellers->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $pendingBySeller = $liquidationService->getPendingLiquidationBySellerLottery($sellerIds, (int) $lottery->id, $reserveIds);
+
+            $partStats = [];
+            $statsRows = Participation::query()
+                ->whereIn('set_id', $setIds)
+                ->whereIn('seller_id', $sellerIds)
+                ->selectRaw("seller_id, COUNT(*) as total, SUM(CASE WHEN status IN ('vendida', 'pagada') THEN 1 ELSE 0 END) as vendidas, SUM(CASE WHEN status IN ('disponible', 'asignada') THEN 1 ELSE 0 END) as disponibles, SUM(CASE WHEN status = 'anulada' THEN 1 ELSE 0 END) as anuladas")
+                ->groupBy('seller_id')
+                ->get();
+            foreach ($statsRows as $sr) {
+                $partStats[(int) $sr->seller_id] = [
+                    'asignadas' => (int) $sr->total,
+                    'vendidas' => (int) $sr->vendidas,
+                    'disponibles' => (int) $sr->disponibles,
+                    'anuladas' => (int) $sr->anuladas,
+                ];
+            }
+
+            $returnedBySeller = DevolutionDetail::query()
+                ->selectRaw('devolutions.seller_id, COUNT(devolution_details.id) as total')
+                ->join('devolutions', 'devolutions.id', '=', 'devolution_details.devolution_id')
+                ->where('devolutions.entity_id', $entity->id)
+                ->where('devolutions.lottery_id', $lottery->id)
+                ->whereIn('devolutions.seller_id', $sellerIds)
+                ->whereIn('devolution_details.action', ['devolver', 'devolver_vendedor'])
+                ->where(function ($sub) use ($reserveIds) {
+                    $sub->whereIn('devolutions.reserve_id', $reserveIds)->orWhereNull('devolutions.reserve_id');
+                })
+                ->groupBy('devolutions.seller_id')
+                ->pluck('total', 'devolutions.seller_id');
+
+            $latestDevBySeller = Devolution::query()
+                ->selectRaw('seller_id, MAX(id) as latest_id')
+                ->where('entity_id', $entity->id)
+                ->where('lottery_id', $lottery->id)
+                ->whereIn('seller_id', $sellerIds)
+                ->where(function ($sub) use ($reserveIds) {
+                    $sub->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+                })
+                ->groupBy('seller_id')
+                ->pluck('latest_id', 'seller_id');
+
+            $canManage = ! $canReadOnly && $user->canManageEntityDevolutions((int) $entity->id);
+
+            foreach ($sellers as $seller) {
+                $sid = (int) $seller->id;
+                $stats = $partStats[$sid] ?? ['asignadas' => 0, 'vendidas' => 0, 'disponibles' => 0, 'anuladas' => 0];
+                $devueltas = (int) ($returnedBySeller[$sid] ?? 0);
+                $pending = round((float) ($pendingBySeller[$sid] ?? 0), 2);
+                $totalParticipaciones = $stats['asignadas'] + $devueltas;
+
+                if ($totalParticipaciones === 0 && $pending <= 0) {
+                    continue;
+                }
+
+                $sellerName = trim(implode(' ', array_filter([$seller->name, $seller->last_name, $seller->last_name2])));
+                if ($sellerName === '' && $seller->user) {
+                    $sellerName = trim(implode(' ', array_filter([$seller->user->name, $seller->user->last_name, $seller->user->last_name2])));
+                }
+                if ($sellerName === '') {
+                    $sellerName = 'Vendedor #'.$sid;
+                }
+
+                $isLiquidated = $stats['disponibles'] === 0 && $pending <= 0.009;
+                $estado = $isLiquidated ? 'Liquidado' : 'Pendiente';
+                $estadoClass = $isLiquidated ? 'is-active' : 'is-pending';
+                $latestDevId = isset($latestDevBySeller[$sid]) ? (int) $latestDevBySeller[$sid] : null;
+
+                $rows[] = [
+                    'row_mode' => 'vendedor_directo',
+                    'orden_id' => '#VD'.str_pad((string) $sid, 4, '0', STR_PAD_LEFT),
+                    'anchor_reserve_id' => $anchorId,
+                    'entity_id' => (int) $entity->id,
+                    'entity_name' => $entity->name,
+                    'seller_id' => $sid,
+                    'seller_name' => $sellerName,
+                    'province' => $entity->province ?? 'Sin provincia',
+                    'city' => $entity->city ?? 'Sin localidad',
+                    'lottery_id' => (int) $lottery->id,
+                    'lottery_name' => $lottery->name,
+                    'numero_label' => $numeroLabel,
+                    'importe_num' => round($importeNum, 2),
+                    'total_participaciones' => $totalParticipaciones,
+                    'vendidas' => $stats['vendidas'],
+                    'disponibles' => $stats['disponibles'],
+                    'devueltas' => $devueltas,
+                    'anuladas' => $stats['anuladas'],
+                    'played_expected' => $pending,
+                    'pagos_netos' => 0.0,
+                    'saldo' => $pending,
+                    'saldo_color' => $pending > 0.009 ? 'debt' : 'zero',
+                    'estado' => $estado,
+                    'estado_class' => $estadoClass,
+                    'is_attention' => false,
+                    'can_devolution' => $canManage && $stats['disponibles'] > 0,
+                    'can_liquidate' => $canManage && $pending > 0.009,
+                    'devolution_url' => route('devolutions.create', [
+                        'entity_id' => $entity->id,
+                        'lottery_id' => $lottery->id,
+                        'reserve_id' => $anchorId,
+                        'seller_id' => $sid,
+                        'tipo' => 'vendedor',
+                    ]),
+                    'liquidate_url' => route('devolutions.create', [
+                        'entity_id' => $entity->id,
+                        'lottery_id' => $lottery->id,
+                        'reserve_id' => $anchorId,
+                        'seller_id' => $sid,
+                        'tipo' => 'vendedor',
+                        'from' => 'liquidate',
+                    ]),
+                    'pdf_url' => $latestDevId ? route('devolutions.pdf', $latestDevId) : null,
+                    'can_economic' => false,
+                    'economic_enabled' => $canManage && $pending > 0.009,
+                    'latest_devolution_id' => $latestDevId,
+                ];
             }
         }
 
-        return view('devolutions.index', compact('devolutions', 'latestCumulativePdfByReserve'));
+        usort($rows, function ($a, $b) {
+            if (($a['saldo'] > 0.009) !== ($b['saldo'] > 0.009)) {
+                return ($a['saldo'] > 0.009) ? -1 : 1;
+            }
+            return strcasecmp((string) $a['seller_name'], (string) $b['seller_name']);
+        });
+
+        return $rows;
+    }
+
+    /**
+     * Opciones de sorteo/reserva activas para el selector inicial de Entidades.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildEntityReserveOptionsForUser(User $user, ?int $entityFilterId = null): array
+    {
+        $reservesQuery = Reserve::forUser($user)
+            ->where('status', 1)
+            ->with(['entity:id,name', 'lottery:id,name'])
+            ->orderBy('id');
+
+        $managedIds = $user->devolutionManagedEntityIds();
+        if ($managedIds !== null) {
+            if ($managedIds === []) {
+                return [];
+            }
+            $reservesQuery->whereIn('entity_id', $managedIds);
+        }
+
+        if ($entityFilterId !== null) {
+            $reservesQuery->where('entity_id', $entityFilterId);
+        }
+
+        $reserves = $reservesQuery->get(['id', 'entity_id', 'lottery_id', 'reservation_numbers']);
+        $options = [];
+        foreach ($reserves as $reserve) {
+            if (! $reserve->entity || ! $reserve->lottery) {
+                continue;
+            }
+            $setIds = Set::query()->where('reserve_id', $reserve->id)->pluck('id')->all();
+            if (empty($setIds)) {
+                continue;
+            }
+            $totalPart = Participation::query()->whereIn('set_id', $setIds)->count();
+            if ($totalPart <= 0) {
+                continue;
+            }
+            $disponibles = Participation::query()
+                ->whereIn('set_id', $setIds)
+                ->whereIn('status', ['disponible', 'asignada'])
+                ->count();
+            $nums = is_array($reserve->reservation_numbers) ? array_values(array_filter($reserve->reservation_numbers, fn ($n) => trim((string) $n) !== '')) : [];
+            $options[] = [
+                'reserve_id' => (int) $reserve->id,
+                'entity_id' => (int) $reserve->entity_id,
+                'entity_name' => $reserve->entity->name,
+                'lottery_id' => (int) $reserve->lottery_id,
+                'lottery_name' => $reserve->lottery->name,
+                'numero_label' => ! empty($nums) ? implode(' · ', $nums) : '—',
+                'total_participaciones' => $totalPart,
+                'disponibles' => $disponibles,
+            ];
+        }
+
+        return $options;
+    }
+
+    /**
+     * Situación global consolidada de Entidades respecto a sus Vendedores (foto general).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildConsolidatedSellerDevolutionRows($user, ?int $entityFilterId = null, ?int $reserveFilterId = null): array
+    {
+        if (! $user) {
+            return [];
+        }
+
+        $reservesQuery = Reserve::forUser($user)
+            ->where('status', 1)
+            ->with(['entity:id,name,province,city', 'lottery:id,name,draw_date,deadline_date,ticket_price'])
+            ->orderBy('id');
+
+        $managedIds = $user->devolutionManagedEntityIds();
+        if ($managedIds !== null) {
+            if ($managedIds === []) {
+                return [];
+            }
+            $reservesQuery->whereIn('entity_id', $managedIds);
+        }
+
+        if ($entityFilterId !== null) {
+            $reservesQuery->where('entity_id', $entityFilterId);
+        }
+        if ($reserveFilterId !== null) {
+            $reservesQuery->where('id', $reserveFilterId);
+        }
+        if ($reserveFilterId !== null) {
+            $reservesQuery->where('id', $reserveFilterId);
+        }
+
+        $reserves = $reservesQuery->get(['id', 'entity_id', 'lottery_id', 'reservation_numbers']);
+        if ($reserves->isEmpty()) {
+            return [];
+        }
+
+        $groups = [];
+        foreach ($reserves as $reserve) {
+            if (! $reserve->entity || ! $reserve->lottery) {
+                continue;
+            }
+            $nums = is_array($reserve->reservation_numbers) ? $reserve->reservation_numbers : [];
+            $numKey = Set::normalizeReservationNumbersKey($nums);
+            if ($numKey === '') {
+                $numKey = 'id:'.$reserve->id;
+            }
+            $fullKey = $reserve->entity_id.':'.$reserve->lottery_id.':'.$numKey;
+            if (! isset($groups[$fullKey])) {
+                $groups[$fullKey] = [
+                    'anchor_id' => (int) $reserve->id,
+                    'reserve_ids' => [],
+                    'entity' => $reserve->entity,
+                    'lottery' => $reserve->lottery,
+                    'numbers' => $nums,
+                ];
+            }
+            $groups[$fullKey]['reserve_ids'][] = (int) $reserve->id;
+        }
+
+        $liquidationService = app(SellerLiquidationService::class);
+        $canReadOnly = $user->isEntityPanelReadOnly();
+        $rows = [];
+
+        foreach ($groups as $group) {
+            $entity = $group['entity'];
+            $lottery = $group['lottery'];
+            $reserveIds = array_values(array_unique($group['reserve_ids']));
+            sort($reserveIds);
+            $anchorId = $reserveIds[0];
+
+            $sets = Set::query()
+                ->whereIn('reserve_id', $reserveIds)
+                ->get(['id', 'played_amount', 'donation_amount', 'total_amount']);
+
+            if ($sets->isEmpty()) {
+                continue;
+            }
+
+            $setIds = $sets->pluck('id')->all();
+            $sellerBase = Participation::query()->whereIn('set_id', $setIds)->whereNotNull('seller_id');
+            $asignadasVendedores = (clone $sellerBase)->count();
+            $vendidas = (clone $sellerBase)->sold()->count();
+            $disponibles = (clone $sellerBase)->whereIn('status', ['disponible', 'asignada'])->count();
+            $anuladas = Participation::query()->whereIn('set_id', $setIds)->where('status', 'anulada')->count();
+
+            $devueltasVendedores = DevolutionDetail::query()
+                ->whereIn('action', ['devolver', 'devolver_vendedor'])
+                ->whereHas('devolution', function ($q) use ($entity, $lottery, $reserveIds) {
+                    $q->where('entity_id', $entity->id)
+                        ->where('lottery_id', $lottery->id)
+                        ->whereNotNull('seller_id')
+                        ->where(function ($sub) use ($reserveIds) {
+                            $sub->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+                        });
+                })
+                ->count();
+
+            $totalParticipaciones = $asignadasVendedores + $devueltasVendedores;
+            if ($totalParticipaciones <= 0 && $anuladas <= 0) {
+                continue;
+            }
+
+            $firstSet = $sets->first();
+            $importeNum = (float) ($firstSet->played_amount ?? 0);
+
+            $pendingAmount = round($liquidationService->sumPendingLiquidationForEntityLottery((int) $entity->id, (int) $lottery->id), 2);
+            $saldoColor = $pendingAmount > 0.009 ? 'debt' : 'zero';
+            $isLiquidated = $disponibles === 0 && abs($pendingAmount) <= 0.009;
+            $estado = $isLiquidated ? 'Liquidado' : 'Pendiente';
+            $estadoClass = $isLiquidated ? 'is-active' : 'is-pending';
+
+            $nums = array_values(array_filter($group['numbers'], fn ($n) => trim((string) $n) !== ''));
+            $numeroLabel = ! empty($nums) ? implode(' · ', $nums) : '—';
+            $latestSellerDevId = Devolution::query()
+                ->where('entity_id', $entity->id)
+                ->where('lottery_id', $lottery->id)
+                ->whereNotNull('seller_id')
+                ->where(function ($sub) use ($reserveIds) {
+                    $sub->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+                })
+                ->orderByDesc('id')
+                ->value('id');
+
+            $rows[] = [
+                'row_mode' => 'vendedor',
+                'orden_id' => '#DV'.str_pad((string) $anchorId, 4, '0', STR_PAD_LEFT),
+                'anchor_reserve_id' => $anchorId,
+                'reserve_ids' => $reserveIds,
+                'entity_id' => (int) $entity->id,
+                'entity_name' => $entity->name,
+                'province' => $entity->province ?? 'Sin provincia',
+                'city' => $entity->city ?? 'Sin localidad',
+                'lottery_id' => (int) $lottery->id,
+                'lottery_name' => $lottery->name,
+                'numero_label' => $numeroLabel,
+                'importe_num' => round($importeNum, 2),
+                'total_participaciones' => $totalParticipaciones,
+                'vendidas' => $vendidas,
+                'disponibles' => $disponibles,
+                'devueltas' => $devueltasVendedores,
+                'anuladas' => $anuladas,
+                'played_expected' => $pendingAmount,
+                'pagos_netos' => 0.0,
+                'saldo' => $pendingAmount,
+                'saldo_color' => $saldoColor,
+                'estado' => $estado,
+                'estado_class' => $estadoClass,
+                'is_attention' => false,
+                'can_devolution' => ! $canReadOnly && $disponibles > 0,
+                'devolution_url' => route('devolutions.create', [
+                    'entity_id' => $entity->id,
+                    'lottery_id' => $lottery->id,
+                    'reserve_id' => $anchorId,
+                    'tipo' => 'vendedor',
+                ]),
+                'can_economic' => ! $canReadOnly,
+                'economic_enabled' => ! $isLiquidated,
+                'latest_devolution_id' => $latestSellerDevId ? (int) $latestSellerDevId : null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Construye la tabla consolidada de situación actual por Entidad + Sorteo + Inventario/Número.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildConsolidatedDevolutionRows($user, ?int $entityFilterId = null, ?int $reserveFilterId = null): array
+    {
+        if (! $user) {
+            return [];
+        }
+
+        $reservesQuery = Reserve::forUser($user)
+            ->where('status', 1)
+            ->with(['entity:id,name,province,city', 'lottery:id,name,draw_date,deadline_date,ticket_price'])
+            ->orderBy('id');
+
+        $managedIds = $user->devolutionManagedEntityIds();
+        if ($managedIds !== null) {
+            if ($managedIds === []) {
+                return [];
+            }
+            $reservesQuery->whereIn('entity_id', $managedIds);
+        }
+
+        if ($entityFilterId !== null) {
+            $reservesQuery->where('entity_id', $entityFilterId);
+        }
+        if ($reserveFilterId !== null) {
+            $reservesQuery->where('id', $reserveFilterId);
+        }
+
+        $reserves = $reservesQuery->get(['id', 'entity_id', 'lottery_id', 'reservation_numbers']);
+        if ($reserves->isEmpty()) {
+            return [];
+        }
+
+        $groups = [];
+        $entityLotteryPoolsCount = [];
+        foreach ($reserves as $reserve) {
+            if (! $reserve->entity || ! $reserve->lottery) {
+                continue;
+            }
+            $nums = is_array($reserve->reservation_numbers) ? $reserve->reservation_numbers : [];
+            $numKey = Set::normalizeReservationNumbersKey($nums);
+            if ($numKey === '') {
+                $numKey = 'id:'.$reserve->id;
+            }
+            $elKey = $reserve->entity_id.':'.$reserve->lottery_id;
+            $fullKey = $elKey.':'.$numKey;
+
+            if (! isset($groups[$fullKey])) {
+                $groups[$fullKey] = [
+                    'anchor_id' => (int) $reserve->id,
+                    'reserve_ids' => [],
+                    'entity' => $reserve->entity,
+                    'lottery' => $reserve->lottery,
+                    'numbers' => $nums,
+                    'el_key' => $elKey,
+                ];
+                $entityLotteryPoolsCount[$elKey] = ($entityLotteryPoolsCount[$elKey] ?? 0) + 1;
+            }
+            $groups[$fullKey]['reserve_ids'][] = (int) $reserve->id;
+        }
+
+        $daysBeforeDraw = max(1, (int) config('lottery.economic_payment_deadline.days_before_draw', 7));
+        $today = now()->startOfDay();
+        $decisionsByPair = LotteryDeadlineAdminDecision::query()
+            ->get(['entity_id', 'lottery_id'])
+            ->mapWithKeys(fn ($d) => [$d->entity_id.':'.$d->lottery_id => true])
+            ->all();
+
+        $canManageEconomic = $user->isSuperAdmin() || $user->isAdministration();
+        $rows = [];
+
+        foreach ($groups as $group) {
+            $entity = $group['entity'];
+            $lottery = $group['lottery'];
+            $reserveIds = array_values(array_unique($group['reserve_ids']));
+            sort($reserveIds);
+            $anchorId = $reserveIds[0];
+            $elKey = $group['el_key'];
+
+            $sets = Set::query()
+                ->whereIn('reserve_id', $reserveIds)
+                ->get(['id', 'played_amount', 'deadline_date']);
+
+            if ($sets->isEmpty()) {
+                continue;
+            }
+
+            $setIds = $sets->pluck('id')->all();
+            $base = Participation::query()->whereIn('set_id', $setIds);
+            $totalPart = (clone $base)->count();
+            if ($totalPart <= 0) {
+                continue;
+            }
+
+            $vendidas = (clone $base)->sold()->count();
+            $disponibles = (clone $base)->whereIn('status', ['disponible', 'asignada'])->count();
+            $devueltas = (clone $base)->where('status', 'devuelta')->count();
+            $anuladas = (clone $base)->where('status', 'anulada')->count();
+
+            $playedExpected = 0.0;
+            $importeNum = (float) ($sets->first()->played_amount ?? 0);
+            $effectiveDeadline = $lottery->deadline_date ? $lottery->deadline_date->copy()->startOfDay() : null;
+
+            foreach ($sets as $set) {
+                if ($set->deadline_date) {
+                    $setDeadline = \Carbon\Carbon::parse($set->deadline_date)->startOfDay();
+                    if (! $effectiveDeadline || $setDeadline->lt($effectiveDeadline)) {
+                        $effectiveDeadline = $setDeadline;
+                    }
+                }
+                $fisicasNoDev = Participation::query()
+                    ->where('set_id', $set->id)
+                    ->where('status', '!=', 'anulada')
+                    ->where('status', '!=', 'devuelta')
+                    ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                    ->count();
+                $digVendidas = Participation::query()
+                    ->where('set_id', $set->id)
+                    ->sold()
+                    ->whereRaw("participation_code LIKE '1D/%'")
+                    ->count();
+                $playedExpected += ($fisicasNoDev + $digVendidas) * round((float) ($set->played_amount ?? 0), 2);
+            }
+
+            $playedExact = round($playedExpected, 2);
+            $lotteryExpected = self::roundUpToDecimo($playedExact, $lottery);
+
+            $devQuery = Devolution::query()
+                ->where('entity_id', $entity->id)
+                ->where('lottery_id', $lottery->id)
+                ->whereNull('seller_id')
+                ->with('payments');
+
+            if (($entityLotteryPoolsCount[$elKey] ?? 1) > 1) {
+                $devQuery->whereIn('reserve_id', $reserveIds);
+            } else {
+                $devQuery->where(function ($q) use ($reserveIds) {
+                    $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+                });
+            }
+
+            $poolDevolutions = $devQuery->orderByDesc('id')->get();
+            $pagosNetos = 0.0;
+            foreach ($poolDevolutions as $dev) {
+                $pagosNetos += (float) $dev->payments->sum('amount');
+            }
+
+            $saldo = round($lotteryExpected - $pagosNetos, 2);
+            if ($saldo > 0.009) {
+                $saldoColor = 'debt';
+            } elseif ($saldo < -0.009) {
+                $saldoColor = 'surplus';
+            } else {
+                $saldo = 0.0;
+                $saldoColor = 'zero';
+            }
+
+            $isLiquidated = $disponibles === 0 && abs($saldo) <= 0.009;
+            $hasDecision = isset($decisionsByPair[$elKey]);
+            $isNearDeadline = $effectiveDeadline !== null && $today->copy()->addDays($daysBeforeDraw)->gte($effectiveDeadline);
+
+            if ($isLiquidated) {
+                $estado = 'Liquidado';
+                $estadoClass = 'is-active';
+            } elseif (! $hasDecision && $isNearDeadline) {
+                $estado = 'Atención';
+                $estadoClass = 'is-blocked';
+            } else {
+                $estado = 'Pendiente';
+                $estadoClass = 'is-pending';
+            }
+
+            $nums = array_values(array_filter($group['numbers'], fn ($n) => trim((string) $n) !== ''));
+            $numeroLabel = ! empty($nums) ? implode(' · ', $nums) : '—';
+            $latestDevId = $poolDevolutions->first()?->id;
+
+            $rows[] = [
+                'orden_id' => '#DE'.str_pad((string) $anchorId, 4, '0', STR_PAD_LEFT),
+                'anchor_reserve_id' => $anchorId,
+                'entity_id' => (int) $entity->id,
+                'entity_name' => $entity->name,
+                'province' => $entity->province ?? 'Sin provincia',
+                'city' => $entity->city ?? 'Sin localidad',
+                'lottery_id' => (int) $lottery->id,
+                'lottery_name' => $lottery->name,
+                'numero_label' => $numeroLabel,
+                'importe_num' => round($importeNum, 2),
+                'total_participaciones' => $totalPart,
+                'vendidas' => $vendidas,
+                'disponibles' => $disponibles,
+                'devueltas' => $devueltas,
+                'anuladas' => $anuladas,
+                'played_exact' => $playedExact,
+                'played_expected' => $lotteryExpected,
+                'pagos_netos' => round($pagosNetos, 2),
+                'saldo' => $saldo,
+                'saldo_color' => $saldoColor,
+                'estado' => $estado,
+                'estado_class' => $estadoClass,
+                'is_attention' => $estado === 'Atención',
+                'can_devolution' => $disponibles > 0,
+                'devolution_url' => route('devolutions.create', [
+                    'entity_id' => $entity->id,
+                    'lottery_id' => $lottery->id,
+                    'reserve_id' => $anchorId,
+                    'tipo' => 'administracion',
+                ]),
+                'can_economic' => $canManageEconomic,
+                'economic_enabled' => $canManageEconomic && ! $isLiquidated,
+                'latest_devolution_id' => $latestDevId,
+            ];
+        }
+
+        usort($rows, function ($a, $b) {
+            if ($a['is_attention'] !== $b['is_attention']) {
+                return $a['is_attention'] ? -1 : 1;
+            }
+            return $a['anchor_reserve_id'] <=> $b['anchor_reserve_id'];
+        });
+
+        return $rows;
+    }
+
+    /**
+     * Detecta pares (entidad, sorteo) accesibles por el usuario que tienen el 100% vendido
+     * (0 disponibles/asignadas, >0 vendidas) y aún no han cerrado devolución/liquidación.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function findFullySoldPendingClosuresForUser($user): array
+    {
+        if (! $user) {
+            return [];
+        }
+
+        $reserves = Reserve::forUser($user)
+            ->where('status', 1)
+            ->with(['entity:id,name', 'lottery:id,name,ticket_price,draw_date'])
+            ->get(['id', 'entity_id', 'lottery_id']);
+
+        $pairs = [];
+        foreach ($reserves as $r) {
+            $key = $r->entity_id . ':' . $r->lottery_id;
+            if (! isset($pairs[$key]) && $r->entity && $r->lottery) {
+                $pairs[$key] = [
+                    'entity' => $r->entity,
+                    'lottery' => $r->lottery,
+                ];
+            }
+        }
+
+        $results = [];
+        foreach ($pairs as $pair) {
+            $entity = $pair['entity'];
+            $lottery = $pair['lottery'];
+
+            if (! $user->canManageEntityDevolutions((int) $entity->id)) {
+                continue;
+            }
+
+            $alreadyClosed = EntityLotteryPrizeSetting::query()
+                ->where('entity_id', $entity->id)
+                ->where('lottery_id', $lottery->id)
+                ->whereNotNull('mode_locked_at')
+                ->exists();
+
+            if ($alreadyClosed) {
+                continue;
+            }
+
+            $sets = Set::forUser($user)
+                ->where('entity_id', $entity->id)
+                ->whereHas('reserve', fn ($q) => $q->where('lottery_id', $lottery->id))
+                ->get();
+
+            if ($sets->isEmpty()) {
+                continue;
+            }
+
+            $setIds = $sets->pluck('id')->all();
+            $base = Participation::query()->whereIn('set_id', $setIds)->where('status', '!=', 'anulada');
+            $total = (clone $base)->count();
+            $disponibles = (clone $base)->whereIn('status', ['disponible', 'asignada'])->count();
+            $vendidas = (clone $base)->sold()->count();
+
+            if ($total <= 0 || $disponibles > 0 || $vendidas <= 0) {
+                continue;
+            }
+
+            $playedAmount = 0.0;
+            $liquidationAmount = 0.0;
+            foreach ($sets as $set) {
+                $soldInSet = Participation::query()
+                    ->where('set_id', $set->id)
+                    ->where('status', '!=', 'anulada')
+                    ->where('status', '!=', 'devuelta')
+                    ->where(function ($q) {
+                        $q->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                          ->orWhere('status', 'vendida');
+                    })
+                    ->count();
+                $playedAmount += $soldInSet * round((float) ($set->played_amount ?? 0), 2);
+                $liquidationAmount += $soldInSet * self::administrationLiquidationUnitPrice($set);
+            }
+
+            $liquidationAmount = self::roundUpToDecimo($liquidationAmount, $lottery);
+            $ticketPrice = (float) ($lottery->ticket_price ?? 0);
+            if ($ticketPrice <= 0) {
+                $ticketPrice = 20.0;
+            }
+            $fullDecimos = $playedAmount > 0 ? (int) ceil($playedAmount / $ticketPrice) : 0;
+
+            $results[] = [
+                'entity_id' => (int) $entity->id,
+                'entity_name' => $entity->name,
+                'lottery_id' => (int) $lottery->id,
+                'lottery_name' => $lottery->name,
+                'sold_count' => $vendidas,
+                'played_amount' => round($playedAmount, 2),
+                'liquidation_amount' => round($liquidationAmount, 2),
+                'full_decimos_count' => $fullDecimos,
+                'close_url' => route('devolutions.create', [
+                    'entity_id' => $entity->id,
+                    'lottery_id' => $lottery->id,
+                    'tipo' => 'administracion',
+                    'all_sold' => 1,
+                ]),
+            ];
+        }
+
+        return $results;
     }
 
     /**
@@ -578,33 +1430,34 @@ class DevolutionsController extends Controller
             return $redirect;
         }
 
-        if (auth()->user()->isEntityPanelReadOnly()) {
+        if ($this->currentUser()->isEntityPanelReadOnly()) {
             return redirect()->route('devolutions.index')->with(
                 'error',
                 'La cuenta de panel de la entidad solo puede consultar devoluciones. Para tramitarlas use el usuario del gestor responsable.'
             );
         }
 
-        $autoSelectEntityId = \App\Support\PanelSelectionResolver::implicitEntityId(auth()->user());
-        $user = auth()->user();
-        $canLiquidateToAdministration = $user->isSuperAdmin() || $user->isAdministration();
+        $user = $this->currentUser();
+        $autoSelectEntityId = \App\Support\PanelSelectionResolver::implicitEntityId($user);
+        $canLiquidateToAdministration = ! $user->isEntityPanelReadOnly();
 
-        // Atajo desde /devolutions/liquidate: preselección sin cambiar el comportamiento del wizard
+        // Atajo desde /devolutions y /devolutions/liquidate: preselección sin cambiar el comportamiento del wizard
         $bootstrapEntityId = (int) $request->query('entity_id', 0) ?: null;
         $bootstrapLotteryId = (int) $request->query('lottery_id', 0) ?: null;
         $bootstrapTipo = (string) $request->query('tipo', '');
         $bootstrapSellerId = (int) $request->query('seller_id', 0) ?: null;
         $bootstrapReserveId = (int) $request->query('reserve_id', 0) ?: null;
-        if ($bootstrapEntityId && auth()->user()->canAccessEntity($bootstrapEntityId)) {
+        if ($bootstrapEntityId && $user->canAccessEntity($bootstrapEntityId)) {
             $autoSelectEntityId = $bootstrapEntityId;
         }
         $liquidateBootstrap = [
             'entity_id' => $bootstrapEntityId,
-            'lottery_id' => $bootstrapLotteryId,
+            'lottery_id' => in_array($bootstrapTipo, ['administracion', 'vendedor'], true) ? $bootstrapLotteryId : $bootstrapLotteryId,
             'tipo' => in_array($bootstrapTipo, ['administracion', 'vendedor'], true) ? $bootstrapTipo : null,
             'seller_id' => $bootstrapSellerId,
             'reserve_id' => $bootstrapReserveId,
-            'from_liquidate' => $request->query('from') === 'liquidate',
+            'step' => $request->query('step') === 'liquidacion' ? 'liquidacion' : null,
+            'from_liquidate' => $request->query('from') === 'liquidate' || ($bootstrapEntityId && $bootstrapTipo !== ''),
         ];
 
         return view('devolutions.create', compact(
@@ -624,7 +1477,7 @@ class DevolutionsController extends Controller
             return $redirect;
         }
 
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
             return redirect()->route('devolutions.index')->with(
                 'error',
@@ -693,7 +1546,7 @@ class DevolutionsController extends Controller
             return $resp;
         }
 
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
             return response()->json(['success' => false, 'message' => 'Sin permisos.'], 403);
         }
@@ -725,7 +1578,7 @@ class DevolutionsController extends Controller
             return $redirect;
         }
 
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
             return redirect()->route('devolutions.index')->with('error', 'Sin permisos.');
         }
@@ -897,6 +1750,7 @@ class DevolutionsController extends Controller
                 $pvpAmount += $count * $pvp;
                 $totalLiquidation += $count * $adminUnit;
             }
+            $totalLiquidation = self::roundUpToDecimo($totalLiquidation, $lottery);
         }
 
         $sellerBreakdown = app(SellerLiquidationService::class)
@@ -952,7 +1806,7 @@ class DevolutionsController extends Controller
             'lottery' => [
                 'id' => $lottery->id,
                 'name' => $lottery->name,
-                'draw_date' => $lottery->draw_date ? $lottery->draw_date->format('d/m/Y') : null,
+                'draw_date' => $lottery->draw_date ? Carbon::parse($lottery->draw_date)->format('d/m/Y') : null,
             ],
             'counts' => [
                 'total' => $total,
@@ -1003,6 +1857,18 @@ class DevolutionsController extends Controller
 
         if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
             return $resp;
+        }
+
+        $tipoReq = $request->input('tipo_devolucion', 'administracion');
+        if ($tipoReq !== 'vendedor' && ! $this->currentUser()->isSuperAdmin() && ! $this->currentUser()->isAdministration()) {
+            $pagosReq = collect($request->input('liquidacion.pagos', []))
+                ->filter(fn ($p) => abs((float) ($p['amount'] ?? 0)) > 0.009);
+            if ($pagosReq->isNotEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'La entidad no puede registrar apuntes económicos de entidad a administración.',
+                ], 403);
+            }
         }
 
         $forceSync = $request->boolean('force_sync', false);
@@ -1118,7 +1984,7 @@ class DevolutionsController extends Controller
                 }
             }
 
-            if (!auth()->user()->canAccessEntity((int) $data['entity_id'])) {
+            if (!$this->currentUser()->canAccessEntity((int) $data['entity_id'])) {
                 DB::rollBack();
                 return response()->json([
                     'success' => false,
@@ -1134,7 +2000,7 @@ class DevolutionsController extends Controller
 
             // Entidad→administración: solo superadmin / administración (no gestor de entidad).
             if ($tipoDevolucionEarly !== 'vendedor'
-                && ! auth()->user()->canLiquidateEntityToAdministration((int) $data['entity_id'])) {
+                && ! $this->currentUser()->canLiquidateEntityToAdministration((int) $data['entity_id'])) {
                 DB::rollBack();
 
                 return response()->json([
@@ -1145,7 +2011,7 @@ class DevolutionsController extends Controller
 
             // VALIDAR: Si hay seller_id, verificar que pertenezca a la entidad
             if (!empty($data['seller_id'])) {
-                if (!auth()->user()->canAccessSeller((int) $data['seller_id'])) {
+                if (!$this->currentUser()->canAccessSeller((int) $data['seller_id'])) {
                     DB::rollBack();
                     return response()->json([
                         'success' => false,
@@ -1467,26 +2333,38 @@ class DevolutionsController extends Controller
             }
 
             // Vendedor: importe y pendiente siempre a nivel sorteo (tras las devoluciones de esta operación).
+            if ($tipoDevolucion !== 'vendedor' && ! empty($data['lottery_id'])) {
+                $lotteryForRound = Lottery::find((int) $data['lottery_id'], ['id', 'ticket_price']);
+                $totalLiquidation = self::roundUpToDecimo($totalLiquidation, $lotteryForRound);
+            }
+
             if ($tipoDevolucion === 'vendedor' && ! empty($data['seller_id']) && ! empty($data['lottery_id'])) {
+                $storeReserveIds = ! empty($data['reserve_id'])
+                    ? $this->reserveIdsForInventoryPool((int) $data['reserve_id'])
+                    : null;
                 $sellerMoney = $this->sellerLiquidationPaymentFields(
                     'vendedor',
                     $data['seller_id'],
                     $data['lottery_id'],
                     0,
                     $participationsToReturn,
-                    true
+                    true,
+                    $storeReserveIds
                 );
                 $totalLiquidation = (float) $sellerMoney['total_liquidation'];
                 $totalParticipations = app(SellerSettlementRegistrationService::class)
-                    ->eligibleParticipations((int) $data['seller_id'], (int) $data['lottery_id'])
+                    ->eligibleParticipations((int) $data['seller_id'], (int) $data['lottery_id'], $storeReserveIds)
                     ->reject(fn ($p) => in_array((int) $p->id, array_map('intval', $participationsToReturn), true))
                     ->count();
             }
 
             $refundToSeller = 0.0;
             if ($tipoDevolucion === 'vendedor' && ! empty($data['seller_id'])) {
+                $storeReserveIdsForPaid = ! empty($data['reserve_id'])
+                    ? $this->reserveIdsForInventoryPool((int) $data['reserve_id'])
+                    : null;
                 $alreadyPaidBySeller = round(
-                    app(SellerSettlementRegistrationService::class)->previousPaid((int) $data['seller_id'], (int) $data['lottery_id']),
+                    app(SellerSettlementRegistrationService::class)->previousPaid((int) $data['seller_id'], (int) $data['lottery_id'], $storeReserveIdsForPaid),
                     2
                 );
                 $refundToSeller = max(0.0, round($alreadyPaidBySeller - (float) $totalLiquidation, 2));
@@ -1802,12 +2680,15 @@ class DevolutionsController extends Controller
                     : 'Pago en devolución #'.$devolution->id;
 
                 $settlementService = app(SellerSettlementRegistrationService::class);
-                $sellerParticipations = $settlementService->eligibleParticipations((int) $sellerIdForSell, (int) $data['lottery_id']);
+                $resolvedStoreReserveId = ! empty($data['reserve_id']) ? (int) $data['reserve_id'] : ($devolution->resolvedReserveId() ?: null);
+                $storeReserveIdsPool = $resolvedStoreReserveId ? $this->reserveIdsForInventoryPool($resolvedStoreReserveId) : null;
+                $sellerParticipations = $settlementService->eligibleParticipations((int) $sellerIdForSell, (int) $data['lottery_id'], $storeReserveIdsPool);
                 $sellerTotal = (float) $sellerParticipations->sum(fn ($p) => SellerSettlementRegistrationService::participationPrice($p));
-                $previousPaid = $settlementService->previousPaid((int) $sellerIdForSell, (int) $data['lottery_id']);
+                $previousPaid = $settlementService->previousPaid((int) $sellerIdForSell, (int) $data['lottery_id'], $storeReserveIdsPool);
                 $sellerSettlementFromDevolution = SellerSettlement::create([
                     'seller_id' => $sellerIdForSell,
                     'lottery_id' => $data['lottery_id'],
+                    'reserve_id' => $resolvedStoreReserveId,
                     'user_id' => $userId,
                     'total_amount' => $sellerTotal,
                     'paid_amount' => $signedSettlementPaid,
@@ -1872,10 +2753,11 @@ class DevolutionsController extends Controller
                         $sellerForNotice,
                         $sellerSettlementFromDevolution,
                         auth()->user(),
-                        Entity::find($data['entity_id'])
+                        Entity::find($data['entity_id']),
+                        $request->boolean('send_offline_sign_to_app', false)
                     );
                 } catch (\Throwable $e) {
-                    \Log::warning('Aviso al vendedor tras devolución #'.$devolution->id.': '.$e->getMessage());
+                    Log::warning('Aviso al vendedor tras devolución #'.$devolution->id.': '.$e->getMessage());
                 }
             }
 
@@ -1945,13 +2827,14 @@ class DevolutionsController extends Controller
                 }
             } catch (\Throwable $e) {
                 // No bloquear la devolución si fallan los emails
-                \Log::warning('Fallo enviando emails devolución: ' . $e->getMessage());
+                Log::warning('Fallo enviando emails devolución: ' . $e->getMessage());
             }
 
             $this->notifyDevolutionReturnedBulk(
                 (int) $devolution->entity_id,
                 (int) $devolution->id,
-                (string) ($tipoDevolucion ?? 'administracion')
+                (string) ($tipoDevolucion ?? 'administracion'),
+                $request->boolean('send_offline_sign_to_app', false)
             );
 
             return response()->json([
@@ -1991,7 +2874,7 @@ class DevolutionsController extends Controller
             ->forUser(auth()->user())
             ->findOrFail($id);
 
-        if (! auth()->user()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
+        if (! $this->currentUser()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
             return redirect()->route('dashboard')->with(
                 'error',
                 'No puede ver este registro.'
@@ -2017,7 +2900,7 @@ class DevolutionsController extends Controller
             ->forUser(auth()->user())
             ->findOrFail($id);
 
-        if (! auth()->user()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
+        if (! $this->currentUser()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
             return redirect()->route('dashboard')->with(
                 'error',
                 'No puede ver este registro.'
@@ -2025,6 +2908,7 @@ class DevolutionsController extends Controller
         }
 
         try {
+            @ini_set('memory_limit', '512M');
             $built = $pdfService->build((int) $devolution->id);
         } catch (\InvalidArgumentException $e) {
             return redirect()->route('devolutions.show', $id)->with('error', $e->getMessage());
@@ -2049,7 +2933,7 @@ class DevolutionsController extends Controller
             ->forUser(auth()->user())
             ->findOrFail($id);
 
-        if (! auth()->user()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
+        if (! $this->currentUser()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
             return redirect()->route('dashboard')->with(
                 'error',
                 'No puede ver este registro.'
@@ -2139,6 +3023,14 @@ class DevolutionsController extends Controller
      *
      * @return array<int>
      */
+    /**
+     * @return array<int>
+     */
+    private function reserveIdsForInventoryPool(int $reserveId): array
+    {
+        return $this->siblingReserveIdsForDevolutionPool($reserveId);
+    }
+
     private function setIdsForReserveInventoryPool(int $reserveId, bool $activeOnly = true): array
     {
         $siblingIds = $this->siblingReserveIdsForDevolutionPool($reserveId);
@@ -2176,13 +3068,25 @@ class DevolutionsController extends Controller
             return $resp;
         }
 
+        $tipoReq = $request->input('tipo_devolucion', 'administracion');
+        if ($tipoReq !== 'vendedor' && ! $this->currentUser()->isSuperAdmin() && ! $this->currentUser()->isAdministration()) {
+            $pagosReq = collect($request->input('liquidacion.pagos', []))
+                ->filter(fn ($p) => abs((float) ($p['amount'] ?? 0)) > 0.009);
+            if ($pagosReq->isNotEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'La entidad no puede registrar apuntes económicos de entidad a administración.',
+                ], 403);
+            }
+        }
+
         $forceSync = $request->boolean('force_sync', false);
         if (! $forceSync) {
             $devolution = Devolution::with('details')
                 ->forUser(auth()->user())
                 ->findOrFail($id);
 
-            if (! auth()->user()->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $devolution->entity_id)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'No tiene permiso para eliminar esta devolución.',
@@ -2219,7 +3123,7 @@ class DevolutionsController extends Controller
                 ->forUser(auth()->user())
                 ->findOrFail($id);
 
-            if (! auth()->user()->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $devolution->entity_id)) {
                 DB::rollBack();
 
                 return response()->json([
@@ -2334,7 +3238,7 @@ class DevolutionsController extends Controller
             ->forUser(auth()->user())
             ->findOrFail($id);
 
-        if (! auth()->user()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
+        if (! $this->currentUser()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
             return response()->json(['success' => false, 'message' => 'Sin permiso para esta devolución.'], 403);
         }
 
@@ -2446,7 +3350,7 @@ class DevolutionsController extends Controller
             return $resp;
         }
 
-        $user = auth()->user();
+        $user = $this->currentUser();
         // Superadmin y administración ven todas sus entidades accesibles; el resto prioriza managers (gestor).
         if ($user->isSuperAdmin() || $user->isAdministration()) {
             $entityIds = $user->accessibleEntityIds();
@@ -2498,8 +3402,8 @@ class DevolutionsController extends Controller
         }
 
         $entityId = $request->get('entity_id');
-        if (! auth()->user()->canAccessEntity((int) $entityId)
-            || ! auth()->user()->canViewDevolutionForEntity((int) $entityId)) {
+        if (! $this->currentUser()->canAccessEntity((int) $entityId)
+            || ! $this->currentUser()->canViewDevolutionForEntity((int) $entityId)) {
             return response()->json([
                 'success' => true,
                 'lotteries' => collect(),
@@ -2528,8 +3432,8 @@ class DevolutionsController extends Controller
         }
 
         $entityId = $request->get('entity_id');
-        if (! auth()->user()->canAccessEntity((int) $entityId)
-            || ! auth()->user()->canViewDevolutionForEntity((int) $entityId)) {
+        if (! $this->currentUser()->canAccessEntity((int) $entityId)
+            || ! $this->currentUser()->canViewDevolutionForEntity((int) $entityId)) {
             return response()->json([
                 'success' => true,
                 'sellers' => collect(),
@@ -2586,7 +3490,7 @@ class DevolutionsController extends Controller
         $sellerId = $request->get('seller_id');
         $lotteryId = $request->get('lottery_id');
 
-        if (! auth()->user()->canAccessSeller((int) $sellerId)) {
+        if (! $this->currentUser()->canAccessSeller((int) $sellerId)) {
             return response()->json([]);
         }
 
@@ -2624,13 +3528,19 @@ class DevolutionsController extends Controller
         $entityId = $request->get('entity_id');
         $lotteryId = $request->get('lottery_id');
 
-        if (! auth()->user()->canAccessEntity((int) $entityId)
-            || ! auth()->user()->canViewDevolutionForEntity((int) $entityId)) {
+        if (! $this->currentUser()->canAccessEntity((int) $entityId)
+            || ! $this->currentUser()->canViewDevolutionForEntity((int) $entityId)) {
             return response()->json([
                 'success' => true,
                 'sets' => collect(),
             ]);
         }
+
+        $needsAdminClosure = ! EntityLotteryPrizeSetting::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->whereNotNull('mode_locked_at')
+            ->exists();
 
         // Solo sets FÍSICOS (asignación: no se asignan sets digitales; los digitales se venden en pool por entidad)
         $sets = Set::with(['reserve.lottery:id,name'])
@@ -2640,8 +3550,11 @@ class DevolutionsController extends Controller
             ->whereHas('reserve', function($query) use ($lotteryId) {
                 $query->where('lottery_id', $lotteryId);
             })
-            ->whereHas('participations', function($query) {
-                $query->whereIn('status', ['disponible', 'asignada'])
+            ->whereHas('participations', function($query) use ($needsAdminClosure) {
+                $statuses = $needsAdminClosure
+                    ? ['disponible', 'asignada', 'vendida']
+                    : ['disponible', 'asignada'];
+                $query->whereIn('status', $statuses)
                       ->where('status', '!=', 'anulada');
             })
             ->select([
@@ -2680,21 +3593,30 @@ class DevolutionsController extends Controller
             return response()->json(['success' => true, 'reserves' => []]);
         }
 
-        if (! auth()->user()->canAccessEntity((int) $entityId)
-            || ! auth()->user()->canViewDevolutionForEntity((int) $entityId)) {
+        if (! $this->currentUser()->canAccessEntity((int) $entityId)
+            || ! $this->currentUser()->canViewDevolutionForEntity((int) $entityId)) {
             return response()->json(['success' => true, 'reserves' => []]);
         }
 
-        if ($sellerId && !auth()->user()->canAccessSeller((int) $sellerId)) {
+        if ($sellerId && !$this->currentUser()->canAccessSeller((int) $sellerId)) {
             return response()->json(['success' => true, 'reserves' => []]);
         }
+
+        $needsAdminClosure = ! $sellerId && ! EntityLotteryPrizeSetting::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->whereNotNull('mode_locked_at')
+            ->exists();
 
         $reservesQuery = Reserve::forUser(auth()->user())
             ->where('entity_id', $entityId)
             ->where('lottery_id', $lotteryId)
-            ->whereHas('sets', function ($q) use ($sellerId) {
-                $q->whereHas('participations', function ($p) use ($sellerId) {
-                    $p->whereIn('status', ['disponible', 'asignada'])
+            ->whereHas('sets', function ($q) use ($sellerId, $needsAdminClosure) {
+                $q->whereHas('participations', function ($p) use ($sellerId, $needsAdminClosure) {
+                    $statuses = ($needsAdminClosure || $sellerId)
+                        ? ['disponible', 'asignada', 'vendida', 'pagada']
+                        : ['disponible', 'asignada'];
+                    $p->whereIn('status', $statuses)
                       ->where('status', '!=', 'anulada');
                     if ($sellerId) {
                         $p->where('seller_id', $sellerId);
@@ -2744,18 +3666,1174 @@ class DevolutionsController extends Controller
                 $label = $numbersLabel;
             }
 
+            $poolSetIds = Set::query()->whereIn('reserve_id', $ids)->pluck('id')->all();
+            $poolDisponibles = empty($poolSetIds) ? 0 : Participation::query()
+                ->whereIn('set_id', $poolSetIds)
+                ->whereIn('status', ['disponible', 'asignada'])
+                ->count();
+            $poolVendidas = empty($poolSetIds) ? 0 : Participation::query()
+                ->whereIn('set_id', $poolSetIds)
+                ->sold()
+                ->count();
+            $allSold = $poolDisponibles === 0 && $poolVendidas > 0;
+
             return [
                 'id' => (int) $anchor->id,
                 'reservation_numbers' => $nums,
-                'display_label' => $label,
+                'display_label' => $allSold ? $label.' · Todo vendido (Devolución 0)' : $label,
                 'pool_count' => $poolCount,
                 'sibling_ids' => $ids,
+                'all_sold' => $allSold,
             ];
         })->values();
 
         return response()->json([
             'success' => true,
             'reserves' => $reserves,
+        ]);
+    }
+
+    /**
+     * Marcar todas las participaciones disponibles de una reserva/pool como vendidas
+     * tras confirmación explícita con la palabra "vender".
+     */
+    public function sellAvailableForReserve(Request $request): JsonResponse
+    {
+        if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
+            return $resp;
+        }
+
+        $validated = $request->validate([
+            'entity_id' => ['required', 'integer', 'exists:entities,id'],
+            'lottery_id' => ['required', 'integer', 'exists:lotteries,id'],
+            'reserve_id' => ['required', 'integer', 'exists:reserves,id'],
+            'seller_id' => ['nullable', 'integer', 'exists:sellers,id'],
+            'tipo_devolucion' => ['nullable', 'string', 'in:vendedor,administracion'],
+            'confirm_word' => ['required', 'string'],
+        ]);
+
+        if (mb_strtolower(trim($validated['confirm_word'])) !== 'vender') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Debe escribir exactamente la palabra "vender" para confirmar.',
+            ], 422);
+        }
+
+        $entityId = (int) $validated['entity_id'];
+        $lotteryId = (int) $validated['lottery_id'];
+        $reserveId = (int) $validated['reserve_id'];
+
+        $user = $this->currentUser();
+        if (! $user->canAccessEntity($entityId) || ! $user->canManageEntityDevolutions($entityId)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sin permisos para operar sobre esta entidad.',
+            ], 403);
+        }
+
+        $reserve = Reserve::forUser($user)
+            ->where('id', $reserveId)
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->first();
+
+        if (! $reserve) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se encontró la reserva para esa entidad y sorteo.',
+            ], 404);
+        }
+
+        $poolSetIds = $this->setIdsForReserveInventoryPool($reserveId, false);
+        if (empty($poolSetIds)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No hay sets asociados a la reserva.',
+            ], 422);
+        }
+
+        $sellerId = ! empty($validated['seller_id']) ? (int) $validated['seller_id'] : null;
+        if ($sellerId && ! $user->canAccessSeller($sellerId)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sin permisos para operar sobre este vendedor.',
+            ], 403);
+        }
+
+        $resultCounts = DB::transaction(function () use ($poolSetIds, $sellerId) {
+            $now = now();
+
+            if ($sellerId) {
+                $soldPhysical = Participation::query()
+                    ->whereIn('set_id', $poolSetIds)
+                    ->where('seller_id', $sellerId)
+                    ->whereIn('status', ['disponible', 'asignada'])
+                    ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                    ->update([
+                        'status' => 'vendida',
+                        'sale_date' => $now->toDateString(),
+                        'sale_time' => $now->format('H:i:s'),
+                        'updated_at' => $now,
+                    ]);
+
+                return [
+                    'sold_physical' => $soldPhysical,
+                    'returned_digital' => 0,
+                ];
+            }
+
+            $soldPhysical = Participation::query()
+                ->whereIn('set_id', $poolSetIds)
+                ->whereNotIn('status', ['vendida', 'pagada', 'devuelta', 'anulada'])
+                ->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")
+                ->update([
+                    'status' => 'vendida',
+                    'sale_date' => $now->toDateString(),
+                    'sale_time' => $now->format('H:i:s'),
+                    'updated_at' => $now,
+                ]);
+
+            $returnedDigital = Participation::query()
+                ->whereIn('set_id', $poolSetIds)
+                ->whereNotIn('status', ['vendida', 'pagada', 'devuelta', 'anulada'])
+                ->whereRaw("participation_code LIKE '1D/%'")
+                ->update([
+                    'status' => 'devuelta',
+                    'updated_at' => $now,
+                ]);
+
+            return [
+                'sold_physical' => $soldPhysical,
+                'returned_digital' => $returnedDigital,
+            ];
+        });
+
+        $partsMsg = [];
+        if ($resultCounts['sold_physical'] > 0) {
+            $partsMsg[] = "{$resultCounts['sold_physical']} física(s) marcada(s) como vendida(s)";
+        }
+        if ($resultCounts['returned_digital'] > 0) {
+            $partsMsg[] = "{$resultCounts['returned_digital']} digital(es) pasada(s) a devuelta(s)";
+        }
+
+        return response()->json([
+            'success' => true,
+            'sold_count' => $resultCounts['sold_physical'],
+            'returned_digital_count' => $resultCounts['returned_digital'],
+            'message' => ! empty($partsMsg)
+                ? implode(' y ', $partsMsg).'.'
+                : 'No había participaciones disponibles para procesar.',
+        ]);
+    }
+
+    /**
+     * Obtener apuntes económicos de un bloque Entidad + Sorteo + Reserva (solo Super Admin y Administración).
+     */
+    public function getEconomicEntries(Request $request): JsonResponse
+    {
+        if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
+            return $resp;
+        }
+
+        $user = $this->currentUser();
+        if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
+            return response()->json(['success' => false, 'message' => 'Solo Administración o Super Administrador pueden gestionar apuntes económicos.'], 403);
+        }
+
+        $validated = $request->validate([
+            'entity_id' => ['required', 'integer', 'exists:entities,id'],
+            'lottery_id' => ['required', 'integer', 'exists:lotteries,id'],
+            'reserve_id' => ['required', 'integer', 'exists:reserves,id'],
+        ]);
+
+        $entityId = (int) $validated['entity_id'];
+        $lotteryId = (int) $validated['lottery_id'];
+        $reserveId = (int) $validated['reserve_id'];
+
+        if (! $user->canAccessEntity($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin acceso a esta entidad.'], 403);
+        }
+
+        $rows = $this->buildConsolidatedDevolutionRows($user, $entityId);
+        $row = collect($rows)->first(fn ($r) => (int) $r['lottery_id'] === $lotteryId && (int) $r['anchor_reserve_id'] === $reserveId);
+
+        $poolIds = $this->setIdsForReserveInventoryPool($reserveId, false);
+        $reserveIds = ! empty($poolIds)
+            ? Set::query()->whereIn('id', $poolIds)->pluck('reserve_id')->unique()->values()->all()
+            : [$reserveId];
+
+        $devolutions = Devolution::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->whereNull('seller_id')
+            ->where(function ($q) use ($reserveIds) {
+                $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            })
+            ->with('payments')
+            ->orderByDesc('id')
+            ->get();
+
+        $entries = [];
+        /** @var Devolution $dev */
+        foreach ($devolutions as $dev) {
+            foreach ($dev->payments as $p) {
+                $amount = (float) $p->amount;
+                $entries[] = [
+                    'id' => $p->id,
+                    'date' => $p->payment_date ? $p->payment_date->format('d/m/Y H:i') : ($p->created_at?->format('d/m/Y H:i') ?? '—'),
+                    'type' => $amount < 0 ? 'Devolución de superávit (Admin → Entidad)' : 'Pago (Entidad → Admin)',
+                    'method' => ucfirst((string) $p->payment_method),
+                    'amount' => $amount,
+                    'notes' => $p->notes ?? '',
+                    'pdf_url' => route('devolutions.economic-entry-pdf', $p->id),
+                ];
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'summary' => $row,
+            'entries' => $entries,
+        ]);
+    }
+
+    /**
+     * Registrar apunte económico (pago de deuda o devolución de superávit) desde la tabla consolidada.
+     */
+    public function storeEconomicEntry(Request $request): JsonResponse
+    {
+        if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
+            return $resp;
+        }
+
+        $user = $this->currentUser();
+        if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
+            return response()->json(['success' => false, 'message' => 'Solo Administración o Super Administrador pueden registrar apuntes económicos.'], 403);
+        }
+
+        $validated = $request->validate([
+            'entity_id' => ['required', 'integer', 'exists:entities,id'],
+            'lottery_id' => ['required', 'integer', 'exists:lotteries,id'],
+            'reserve_id' => ['required', 'integer', 'exists:reserves,id'],
+            'entry_type' => ['required', 'in:payment,surplus_refund'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'payment_method' => ['required', 'in:efectivo,bizum,transferencia,otro'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $entityId = (int) $validated['entity_id'];
+        $lotteryId = (int) $validated['lottery_id'];
+        $reserveId = (int) $validated['reserve_id'];
+
+        if (! $user->canAccessEntity($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin acceso a esta entidad.'], 403);
+        }
+
+        $signedAmount = $validated['entry_type'] === 'surplus_refund'
+            ? -abs((float) $validated['amount'])
+            : abs((float) $validated['amount']);
+
+        $payment = DB::transaction(function () use ($entityId, $lotteryId, $reserveId, $user, $validated, $signedAmount) {
+            $devolution = Devolution::query()
+                ->where('entity_id', $entityId)
+                ->where('lottery_id', $lotteryId)
+                ->where('reserve_id', $reserveId)
+                ->whereNull('seller_id')
+                ->orderByDesc('id')
+                ->first();
+
+            if (! $devolution) {
+                $now = now();
+                $devolution = Devolution::create([
+                    'entity_id' => $entityId,
+                    'lottery_id' => $lotteryId,
+                    'reserve_id' => $reserveId,
+                    'seller_id' => null,
+                    'user_id' => $user->id,
+                    'total_participations' => 0,
+                    'total_liquidation' => 0,
+                    'return_reason' => 'Apunte económico',
+                    'devolution_date' => $now->toDateString(),
+                    'devolution_time' => $now->format('H:i:s'),
+                    'status' => 'liquidado',
+                    'notes' => 'Cabecera creada automáticamente para apuntes económicos.',
+                ]);
+            }
+
+            $defaultNote = $validated['entry_type'] === 'surplus_refund'
+                ? 'Devolución de superávit (Administración → Entidad) - '.ucfirst($validated['payment_method'])
+                : 'Pago recibido (Entidad → Administración) - '.ucfirst($validated['payment_method']);
+
+            return DevolutionPayment::create([
+                'devolution_id' => $devolution->id,
+                'amount' => $signedAmount,
+                'payment_method' => $validated['payment_method'],
+                'from_number' => null,
+                'notes' => trim((string) ($validated['notes'] ?? '')) ?: $defaultNote,
+                'payment_date' => now(),
+            ]);
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Apunte económico registrado correctamente.',
+            'payment' => $payment,
+        ]);
+    }
+
+    /**
+     * Foto finish individual de todos los vendedores de una entidad/sorteo/reserva.
+     */
+    public function entitySellersBreakdown(Request $request): JsonResponse
+    {
+        if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
+            return $resp;
+        }
+
+        $entityId = (int) $request->query('entity_id');
+        $lotteryId = (int) $request->query('lottery_id');
+        $reserveId = (int) $request->query('reserve_id');
+        $user = $this->currentUser();
+
+        if (! $entityId || ! $lotteryId) {
+            return response()->json(['success' => false, 'message' => 'Faltan parámetros de entidad o sorteo.'], 422);
+        }
+
+        if (! $user->canAccessEntity($entityId) || ! $user->canViewDevolutionForEntity($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin acceso a esta entidad.'], 403);
+        }
+
+        $sellers = Seller::query()
+            ->whereHas('entities', fn ($q) => $q->where('entities.id', $entityId))
+            ->with('user:id,name,last_name,last_name2')
+            ->get();
+
+        if ($sellers->isEmpty()) {
+            return response()->json(['success' => true, 'sellers' => []]);
+        }
+
+        $setQuery = Set::query()->where('entity_id', $entityId);
+        if ($reserveId > 0) {
+            $setQuery->where('reserve_id', $reserveId);
+        } else {
+            $setQuery->whereHas('reserve', fn ($r) => $r->where('lottery_id', $lotteryId));
+        }
+        $setIds = $setQuery->pluck('id')->all();
+
+        $sellerIds = $sellers->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $pendingBySeller = app(SellerLiquidationService::class)->getPendingLiquidationBySellerLottery(
+            $sellerIds,
+            $lotteryId,
+            $reserveId > 0 ? $this->reserveIdsForInventoryPool($reserveId) : null
+        );
+
+        $partStats = [];
+        if (! empty($setIds)) {
+            $rows = Participation::query()
+                ->whereIn('set_id', $setIds)
+                ->whereIn('seller_id', $sellerIds)
+                ->selectRaw("seller_id, COUNT(*) as total, SUM(CASE WHEN status IN ('vendida', 'pagada') THEN 1 ELSE 0 END) as vendidas, SUM(CASE WHEN status IN ('disponible', 'asignada') THEN 1 ELSE 0 END) as disponibles")
+                ->groupBy('seller_id')
+                ->get();
+            foreach ($rows as $r) {
+                $partStats[(int) $r->seller_id] = [
+                    'asignadas' => (int) $r->total,
+                    'vendidas' => (int) $r->vendidas,
+                    'disponibles' => (int) $r->disponibles,
+                ];
+            }
+        }
+
+        $returnedBySeller = DevolutionDetail::query()
+            ->selectRaw('devolutions.seller_id, COUNT(devolution_details.id) as total')
+            ->join('devolutions', 'devolutions.id', '=', 'devolution_details.devolution_id')
+            ->where('devolutions.entity_id', $entityId)
+            ->where('devolutions.lottery_id', $lotteryId)
+            ->whereIn('devolutions.seller_id', $sellerIds)
+            ->whereIn('devolution_details.action', ['devolver', 'devolver_vendedor'])
+            ->groupBy('devolutions.seller_id')
+            ->pluck('total', 'devolutions.seller_id');
+
+        $canManage = ! $user->isEntityPanelReadOnly() && $user->canManageEntityDevolutions($entityId);
+        $result = [];
+
+        foreach ($sellers as $seller) {
+            $sid = (int) $seller->id;
+            $stats = $partStats[$sid] ?? ['asignadas' => 0, 'vendidas' => 0, 'disponibles' => 0];
+            $devueltas = (int) ($returnedBySeller[$sid] ?? 0);
+            $pending = round((float) ($pendingBySeller[$sid] ?? 0), 2);
+
+            if ($stats['asignadas'] === 0 && $devueltas === 0 && $pending <= 0) {
+                continue;
+            }
+
+            $name = trim(implode(' ', array_filter([$seller->name, $seller->last_name, $seller->last_name2])));
+            if ($name === '' && $seller->user) {
+                $name = trim(implode(' ', array_filter([$seller->user->name, $seller->user->last_name, $seller->user->last_name2])));
+            }
+
+            $isLiquidated = $stats['disponibles'] === 0 && $pending <= 0.009;
+            $canDevolution = $canManage && $stats['disponibles'] > 0;
+            $canLiquidate = $canManage && $stats['disponibles'] === 0 && $pending > 0.009;
+            $latestSellerDevId = Devolution::query()
+                ->where('entity_id', $entityId)
+                ->where('lottery_id', $lotteryId)
+                ->where('seller_id', $sid)
+                ->orderByDesc('id')
+                ->value('id');
+
+            $result[] = [
+                'seller_id' => $sid,
+                'name' => $name !== '' ? $name : ('Vendedor #'.$sid),
+                'asignadas' => $stats['asignadas'] + $devueltas,
+                'vendidas' => $stats['vendidas'],
+                'disponibles' => $stats['disponibles'],
+                'devueltas' => $devueltas,
+                'pending_amount' => $pending,
+                'estado' => $isLiquidated ? 'Liquidado' : 'Pendiente',
+                'can_devolution' => $canDevolution,
+                'can_liquidate' => $canLiquidate,
+                'pdf_url' => $latestSellerDevId ? route('devolutions.pdf', $latestSellerDevId) : null,
+                'devolution_url' => route('devolutions.create', [
+                    'entity_id' => $entityId,
+                    'lottery_id' => $lotteryId,
+                    'reserve_id' => $reserveId ?: null,
+                    'seller_id' => $sid,
+                    'tipo' => 'vendedor',
+                ]),
+                'liquidate_url' => route('devolutions.create', [
+                    'entity_id' => $entityId,
+                    'lottery_id' => $lotteryId,
+                    'reserve_id' => $reserveId ?: null,
+                    'seller_id' => $sid,
+                    'tipo' => 'vendedor',
+                    'step' => 'liquidacion',
+                ]),
+            ];
+        }
+
+        usort($result, fn ($a, $b) => [$b['disponibles'], $b['pending_amount']] <=> [$a['disponibles'], $a['pending_amount']]);
+
+        return response()->json([
+            'success' => true,
+            'sellers' => $result,
+        ]);
+    }
+
+    /**
+     * Listado unificado de justificantes PDF (devoluciones, apuntes económicos y liquidación final).
+     */
+    public function getDocuments(Request $request): JsonResponse
+    {
+        if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
+            return $resp;
+        }
+
+        $entityId = (int) $request->query('entity_id');
+        $lotteryId = (int) $request->query('lottery_id');
+        $reserveId = (int) $request->query('reserve_id');
+        $tipo = $request->query('tipo') === 'vendedor' ? 'vendedor' : 'administracion';
+        $sellerId = (int) $request->query('seller_id', 0) ?: null;
+        $user = $this->currentUser();
+
+        if (! $entityId || ! $lotteryId || ! $reserveId) {
+            return response()->json(['success' => false, 'message' => 'Faltan parámetros.'], 422);
+        }
+        if (! $user->canAccessEntity($entityId) || ! $user->canViewDevolutionForEntity($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin acceso a esta entidad.'], 403);
+        }
+
+        $reserveIds = $this->reserveIdsForInventoryPool($reserveId);
+        $devQuery = Devolution::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->where(function ($q) use ($reserveIds) {
+                $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            })
+            ->with(['seller:id,name,last_name,seller_type,email', 'payments'])
+            ->orderByDesc('id');
+
+        if ($tipo === 'vendedor') {
+            if ($sellerId) {
+                $devQuery->where('seller_id', $sellerId);
+            } else {
+                $devQuery->whereNotNull('seller_id');
+            }
+        } else {
+            $devQuery->whereNull('seller_id');
+        }
+
+        $devolutions = $devQuery->get();
+        $devList = [];
+        $economicList = [];
+
+        foreach ($devolutions as $dev) {
+            $sellerName = $dev->seller
+                ? trim(implode(' ', array_filter([$dev->seller->name, $dev->seller->last_name])))
+                : null;
+            if ((int) $dev->total_participations > 0) {
+                $isOfflineSeller = $dev->seller && $dev->seller->seller_type === 'externo';
+                $isOnlineSeller = $dev->seller && ! $isOfflineSeller;
+                $devList[] = [
+                    'id' => $dev->id,
+                    'code' => '#DEV'.str_pad((string) $dev->id, 4, '0', STR_PAD_LEFT),
+                    'date' => $dev->devolution_date ? Carbon::parse($dev->devolution_date)->format('d/m/Y') : ($dev->created_at?->format('d/m/Y') ?? '—'),
+                    'seller_name' => $sellerName,
+                    'seller_email' => $dev->seller?->email,
+                    'is_offline_seller' => $isOfflineSeller,
+                    'is_online_seller' => $isOnlineSeller,
+                    'seller_signed_at' => $dev->seller_signed_at ? $dev->seller_signed_at->format('d/m/Y H:i') : null,
+                    'seller_accepted_at' => $dev->seller_accepted_at ? $dev->seller_accepted_at->format('d/m/Y H:i') : null,
+                    'total_participations' => (int) $dev->total_participations,
+                    'reason' => $dev->return_reason ?? 'Devolución',
+                    'pdf_url' => route('devolutions.pdf', $dev->id),
+                    'sign_url' => route('devolutions.sign', $dev->id),
+                    'send_email_url' => route('devolutions.send-signed-email', $dev->id),
+                ];
+            }
+            foreach ($dev->payments as $p) {
+                $amount = (float) $p->amount;
+                $economicList[] = [
+                    'id' => $p->id,
+                    'date' => $p->payment_date ? Carbon::parse($p->payment_date)->format('d/m/Y H:i') : ($p->created_at?->format('d/m/Y H:i') ?? '—'),
+                    'type' => $amount < 0 ? 'Devolución superávit (Admin → Entidad)' : ($sellerName ? "Pago vendedor ({$sellerName})" : 'Pago (Entidad → Admin)'),
+                    'method' => ucfirst((string) $p->payment_method),
+                    'amount' => $amount,
+                    'notes' => $p->notes ?? '',
+                    'pdf_url' => route('devolutions.economic-entry-pdf', $p->id),
+                ];
+            }
+        }
+
+        if ($tipo === 'vendedor') {
+            $entitySellerIds = $sellerId
+                ? [$sellerId]
+                : Seller::query()->whereHas('entities', fn ($q) => $q->where('entities.id', $entityId))->pluck('id')->all();
+
+            $ssQuery = SellerSettlement::query()
+                ->where('lottery_id', $lotteryId)
+                ->whereIn('seller_id', $entitySellerIds ?: [0])
+                ->with(['seller:id,name,last_name,last_name2,seller_type,email', 'payments'])
+                ->orderByDesc('id');
+            if (! empty($reserveIds)) {
+                $ssQuery->where(function ($q) use ($reserveIds) {
+                    $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+                });
+            }
+            $devIdsInPool = $devolutions->pluck('id')->all();
+            foreach ($ssQuery->get() as $ss) {
+                // Evitar duplicar si el pago ya se registró vía DevolutionPayment en la misma devolución
+                if ($ss->notes && preg_match('/Pago en devoluci[oó]n #(\d+)/i', (string) $ss->notes, $m) && in_array((int) $m[1], $devIdsInPool, true)) {
+                    $hasDevPayments = $devolutions->firstWhere('id', (int) $m[1])?->payments?->isNotEmpty() ?? false;
+                    if ($hasDevPayments) {
+                        continue;
+                    }
+                }
+                $sName = $ss->seller
+                    ? trim(implode(' ', array_filter([$ss->seller->name, $ss->seller->last_name, $ss->seller->last_name2])))
+                    : 'Vendedor';
+                $isOff = $ss->seller && $ss->seller->seller_type === 'externo';
+                $isOn = $ss->seller && ! $isOff;
+                foreach ($ss->payments as $sp) {
+                    $amt = (float) $sp->amount;
+                    $economicList[] = [
+                        'id' => 'SS-'.$sp->id,
+                        'seller_settlement_id' => $ss->id,
+                        'code' => 'LIQ-V-'.str_pad((string) $sp->id, 4, '0', STR_PAD_LEFT),
+                        'date' => $sp->payment_date ? Carbon::parse($sp->payment_date)->format('d/m/Y H:i') : ($sp->created_at?->format('d/m/Y H:i') ?? '—'),
+                        'type' => "Pago vendedor ({$sName})",
+                        'method' => ucfirst((string) ($sp->payment_method ?? '—')),
+                        'amount' => $amt,
+                        'notes' => $sp->notes ?: ($ss->notes ?: ''),
+                        'is_offline_seller' => $isOff,
+                        'is_online_seller' => $isOn,
+                        'seller_signed_at' => $ss->seller_signed_at ? $ss->seller_signed_at->format('d/m/Y H:i') : null,
+                        'seller_accepted_at' => $ss->seller_accepted_at ? $ss->seller_accepted_at->format('d/m/Y H:i') : null,
+                        'seller_email' => $ss->seller?->email,
+                        'pdf_url' => route('devolutions.seller-payment-pdf', $sp->id),
+                        'sign_url' => route('devolutions.seller-settlements.sign', $ss->id),
+                        'send_email_url' => route('devolutions.seller-settlements.send-signed-email', $ss->id),
+                    ];
+                }
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'devolutions' => $devList,
+            'economic_entries' => $economicList,
+            'final_settlement_pdf_url' => route('devolutions.final-settlement-pdf', [
+                'entity_id' => $entityId,
+                'lottery_id' => $lotteryId,
+                'reserve_id' => $reserveId,
+                'tipo' => $tipo,
+            ]),
+        ]);
+    }
+
+    /**
+     * Descarga pública firmada del PDF de devolución desde el código QR impreso.
+     */
+    public function qrDownloadDevolution(int $id, \App\Services\DevolutionSinglePdfService $pdfHelper)
+    {
+        Devolution::findOrFail($id);
+        $built = $pdfHelper->build($id);
+
+        return response($built['binary'], 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$built['filename'].'"',
+        ]);
+    }
+
+    /**
+     * Descarga pública firmada del justificante de apunte económico desde el código QR impreso.
+     */
+    public function qrDownloadEconomicEntry(int $paymentId, \App\Services\DevolutionSinglePdfService $pdfHelper)
+    {
+        $systemUser = User::where('role', 'super_admin')->first() ?? User::firstOrFail();
+
+        return $this->renderEconomicEntryPdfResponse($paymentId, $pdfHelper, $systemUser, false);
+    }
+
+    /**
+     * Descarga pública firmada del PDF de liquidación final desde el código QR impreso.
+     */
+    public function qrDownloadFinalSettlement(
+        int $entityId,
+        int $lotteryId,
+        int $reserveId,
+        string $tipo,
+        \App\Services\DevolutionSinglePdfService $pdfHelper
+    ) {
+        $systemUser = User::where('role', 'super_admin')->first() ?? User::firstOrFail();
+        $normalizedTipo = $tipo === 'vendedor' ? 'vendedor' : 'administracion';
+
+        return $this->renderFinalSettlementPdfResponse($entityId, $lotteryId, $reserveId, $normalizedTipo, $pdfHelper, $systemUser, false);
+    }
+
+    /**
+     * Descarga pública firmada del justificante de pago de vendedor desde el código QR impreso.
+     */
+    public function qrDownloadSellerPayment(int $settlementPaymentId, \App\Services\DevolutionSinglePdfService $pdfHelper)
+    {
+        $systemUser = User::where('role', 'super_admin')->first() ?? User::firstOrFail();
+
+        return $this->renderSellerSettlementPaymentPdfResponse($settlementPaymentId, $pdfHelper, $systemUser, false);
+    }
+
+    /**
+     * Descarga el justificante PDF de un pago registrado en SellerSettlementPayment (Vendedor → Entidad).
+     */
+    public function downloadSellerSettlementPaymentPdf(int $settlementPaymentId, \App\Services\DevolutionSinglePdfService $pdfHelper)
+    {
+        if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
+            return $redirect;
+        }
+
+        return $this->renderSellerSettlementPaymentPdfResponse($settlementPaymentId, $pdfHelper, $this->currentUser(), true);
+    }
+
+    private function renderSellerSettlementPaymentPdfResponse(
+        int $settlementPaymentId,
+        \App\Services\DevolutionSinglePdfService $pdfHelper,
+        User $user,
+        bool $enforceAccess
+    ) {
+        $sp = SellerSettlementPayment::with([
+            'settlement.lottery',
+            'settlement.seller.entities.managers.user',
+        ])->findOrFail($settlementPaymentId);
+        $ss = $sp->settlement;
+        $entity = $ss?->seller?->entities?->first();
+        $entityId = (int) ($entity?->id ?? 0);
+        if (! $ss || ($enforceAccess && (! $entityId || ! $user->canViewDevolutionForEntity($entityId)))) {
+            abort(403, 'Sin acceso a este justificante.');
+        }
+
+        $lotteryId = (int) $ss->lottery_id;
+        $sellerId = (int) $ss->seller_id;
+
+        $primaryManager = $entity?->managers?->sortByDesc('is_primary')->first()?->user;
+        $responsibleName = $primaryManager
+            ? trim(implode(' ', array_filter([$primaryManager->name, $primaryManager->last_name, $primaryManager->last_name2])))
+            : '—';
+        $responsibleDni = $primaryManager?->dni ?: ($primaryManager?->nif_cif ?: '—');
+        $entityCif = $entity?->nif_cif ?: '—';
+        $sellerName = $ss->seller
+            ? trim(implode(' ', array_filter([$ss->seller->name, $ss->seller->last_name, $ss->seller->last_name2])))
+            : '—';
+
+        $entryAmount = (float) $sp->amount;
+        $isRefund = $entryAmount < 0;
+        $entryCode = 'LIQ-V-'.str_pad((string) $sp->id, 4, '0', STR_PAD_LEFT);
+        $typeLabel = $isRefund ? 'Devolución a Vendedor' : 'Pago de Vendedor → Entidad';
+        $dateLabel = $sp->payment_date
+            ? Carbon::parse($sp->payment_date)->format('d/m/Y H:i')
+            : ($sp->created_at?->format('d/m/Y H:i') ?? '—');
+        $methodLabel = ucfirst((string) ($sp->payment_method ?? '—'));
+
+        $settlementService = app(SellerSettlementRegistrationService::class);
+        $eligible = $settlementService->eligibleParticipations($sellerId, $lotteryId);
+        $totalExpected = round((float) $eligible->sum(fn ($p) => SellerSettlementRegistrationService::participationPrice($p)), 2);
+        $pagosNetos = round($settlementService->previousPaid($sellerId, $lotteryId), 2);
+        $saldo = round($totalExpected - $pagosNetos, 2);
+        $saldoColor = $saldo > 0.009 ? 'debt' : ($saldo < -0.009 ? 'surplus' : 'zero');
+        $estado = abs($saldo) <= 0.009 ? 'Liquidado' : 'Pendiente';
+
+        $setIds = Set::where('entity_id', $entityId)
+            ->whereHas('reserve', fn ($q) => $q->where('lottery_id', $lotteryId))
+            ->pluck('id')
+            ->all();
+        $firstSet = ! empty($setIds) ? Set::whereIn('id', $setIds)->first(['id', 'reserve_id', 'set_number', 'set_name', 'played_amount', 'donation_amount']) : null;
+        $reserveId = (int) ($firstSet?->reserve_id ?? 0);
+        $reserve = $reserveId ? Reserve::find($reserveId, ['id', 'reservation_numbers']) : null;
+        $nums = $reserve?->reservation_numbers;
+        $reservationNumbers = is_array($nums)
+            ? implode(' · ', array_values(array_filter($nums, fn ($n) => trim((string) $n) !== '')))
+            : (string) ($nums ?? '—');
+        if ($reservationNumbers === '') {
+            $reservationNumbers = '—';
+        }
+
+        $allSettlements = SellerSettlement::where('lottery_id', $lotteryId)
+            ->where('seller_id', $sellerId)
+            ->with('payments')
+            ->orderBy('id')
+            ->get();
+        $entriesHistory = [];
+        foreach ($allSettlements as $sItem) {
+            foreach ($sItem->payments as $pItem) {
+                $amt = (float) $pItem->amount;
+                $entriesHistory[] = [
+                    'code' => 'LIQ-V-'.str_pad((string) $pItem->id, 4, '0', STR_PAD_LEFT),
+                    'date' => $pItem->payment_date ? Carbon::parse($pItem->payment_date)->format('d/m/Y H:i') : ($pItem->created_at?->format('d/m/Y H:i') ?? '—'),
+                    'type' => 'Pago vendedor',
+                    'method' => ucfirst((string) ($pItem->payment_method ?? '—')),
+                    'notes' => $pItem->notes ?: ($sItem->notes ?: '—'),
+                    'amount' => $amt,
+                    'is_current' => (int) $pItem->id === (int) $sp->id,
+                ];
+            }
+        }
+
+        $logoDataUri = $pdfHelper->fileToDataUri(public_path('logo.svg'), 'image/svg+xml')
+            ?: $pdfHelper->fileToDataUri(public_path('logo_menu.svg'), 'image/svg+xml');
+        $qrDataUri = $pdfHelper->buildQrDataUri(\Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.seller-payment', [
+            'settlementPaymentId' => $sp->id,
+        ]));
+
+        $isOfflineSeller = $ss->seller && $ss->seller->seller_type === 'externo';
+        $isOnlineSeller = $ss->seller && ! $isOfflineSeller;
+        $sellerDni = $ss->seller?->dni ?: ($ss->seller?->nif_cif ?: '—');
+        $sellerSignatureDataUri = null;
+        if (! empty($ss->seller_signature_path)) {
+            $sPath = storage_path('app/public/'.ltrim((string) $ss->seller_signature_path, '/'));
+            $sellerSignatureDataUri = $pdfHelper->fileToDataUri($sPath, 'image/png');
+        }
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('devolutions.economic_entry_pdf', [
+            'entryCode' => $entryCode,
+            'entityName' => $entity?->name ?? '—',
+            'lotteryName' => $ss->lottery?->name ?? '—',
+            'responsibleName' => $responsibleName !== '' ? $responsibleName : '—',
+            'responsibleDni' => $responsibleDni,
+            'entityCif' => $entityCif,
+            'sellerName' => $sellerName,
+            'sellerDni' => $sellerDni,
+            'isOfflineSeller' => $isOfflineSeller,
+            'isOnlineSeller' => $isOnlineSeller,
+            'sellerSignatureDataUri' => $sellerSignatureDataUri,
+            'sellerSignedAtLabel' => $ss->seller_signed_at ? $ss->seller_signed_at->format('d/m/Y H:i') : null,
+            'sellerAcceptedAtLabel' => $ss->seller_accepted_at ? $ss->seller_accepted_at->format('d/m/Y H:i') : null,
+            'typeLabel' => $typeLabel,
+            'dateLabel' => $dateLabel,
+            'methodLabel' => $methodLabel,
+            'entryNotes' => $sp->notes ?: ($ss->notes ?: '—'),
+            'reserveId' => $reserveId,
+            'entryAmount' => $entryAmount,
+            'isRefund' => $isRefund,
+            'playedExpected' => $totalExpected,
+            'pagosNetos' => $pagosNetos,
+            'saldo' => $saldo,
+            'saldoColor' => $saldoColor,
+            'estado' => $estado,
+            'soldDonation' => 0.0,
+            'pvpAmount' => $totalExpected,
+            'lotteryAmount' => $totalExpected,
+            'reservationNumbers' => $reservationNumbers,
+            'unitPlayed' => round((float) ($firstSet?->played_amount ?? 0), 2),
+            'unitDonation' => round((float) ($firstSet?->donation_amount ?? 0), 2),
+            'serieLabel' => $firstSet?->set_name ?: ($firstSet ? 'Set #'.$firstSet->set_number : '—'),
+            'designImageDataUri' => $pdfHelper->resolveDesignDataUri($setIds),
+            'logoDataUri' => $logoDataUri,
+            'qrDataUri' => $qrDataUri,
+            'icons' => $pdfHelper->buildIcons(),
+            'entriesHistory' => $entriesHistory,
+            'generatedAt' => Carbon::now()->format('d/m/Y H:i'),
+        ])->setPaper('a4', 'portrait');
+
+        return response($pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="justificante_pago_vendedor_'.$sp->id.'.pdf"',
+        ]);
+    }
+
+    /**
+     * Descarga el justificante PDF de un apunte económico concreto.
+     */
+    public function downloadEconomicEntryPdf(int $paymentId, \App\Services\DevolutionSinglePdfService $pdfHelper)
+    {
+        if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
+            return $redirect;
+        }
+
+        return $this->renderEconomicEntryPdfResponse($paymentId, $pdfHelper, $this->currentUser(), true);
+    }
+
+    private function renderEconomicEntryPdfResponse(
+        int $paymentId,
+        \App\Services\DevolutionSinglePdfService $pdfHelper,
+        User $user,
+        bool $enforceAccess
+    ) {
+        $payment = DevolutionPayment::with(['devolution.entity.managers.user', 'devolution.lottery', 'devolution.reserve', 'devolution.seller'])->findOrFail($paymentId);
+        $dev = $payment->devolution;
+        if (! $dev || ($enforceAccess && ! $user->canViewDevolutionForEntity((int) $dev->entity_id))) {
+            abort(403, 'Sin acceso a este justificante.');
+        }
+
+        $entityId = (int) $dev->entity_id;
+        $lotteryId = (int) $dev->lottery_id;
+        $reserveId = (int) ($dev->resolvedReserveId() ?: 0);
+
+        $primaryManager = $dev->entity?->managers?->sortByDesc('is_primary')->first()?->user;
+        $responsibleName = $primaryManager
+            ? trim(implode(' ', array_filter([$primaryManager->name, $primaryManager->last_name, $primaryManager->last_name2])))
+            : '—';
+        $responsibleDni = $primaryManager?->dni ?: ($primaryManager?->nif_cif ?: '—');
+        $entityCif = $dev->entity?->nif_cif ?: '—';
+        $sellerName = $dev->seller
+            ? trim(implode(' ', array_filter([$dev->seller->name, $dev->seller->last_name, $dev->seller->last_name2])))
+            : null;
+
+        $entryAmount = (float) $payment->amount;
+        $isRefund = $entryAmount < 0;
+        $entryCode = 'APU-'.str_pad((string) $payment->id, 4, '0', STR_PAD_LEFT);
+        $typeLabel = $isRefund
+            ? 'Devolución de superávit (Administración → Entidad)'
+            : ($dev->seller ? 'Pago de Vendedor → Entidad' : 'Pago de Entidad → Administración');
+        $dateLabel = $payment->payment_date
+            ? Carbon::parse($payment->payment_date)->format('d/m/Y H:i')
+            : ($payment->created_at?->format('d/m/Y H:i') ?? '—');
+        $methodLabel = ucfirst((string) ($payment->payment_method ?? '—'));
+
+        // Situación económica consolidada del bloque (mismos datos que el panel)
+        $isSellerFlow = $dev->seller_id !== null;
+        $rows = $isSellerFlow
+            ? $this->buildConsolidatedSellerDevolutionRows($user, $entityId, $reserveId ?: null)
+            : $this->buildConsolidatedDevolutionRows($user, $entityId, $reserveId ?: null);
+        $summaryRow = collect($rows)->firstWhere('anchor_reserve_id', $reserveId) ?? ($rows[0] ?? null);
+
+        $playedExpected = (float) ($summaryRow['played_exact'] ?? $summaryRow['played_expected'] ?? 0);
+        $lotteryExpected = (float) ($summaryRow['played_expected'] ?? 0);
+        $pagosNetos = (float) ($summaryRow['pagos_netos'] ?? 0);
+        $saldo = (float) ($summaryRow['saldo'] ?? 0);
+        $saldoColor = (string) ($summaryRow['saldo_color'] ?? 'zero');
+        $estado = (string) ($summaryRow['estado'] ?? 'Pendiente');
+
+        $reserveIds = $reserveId ? $this->reserveIdsForInventoryPool($reserveId) : [];
+        $setIds = ! empty($reserveIds)
+            ? Set::whereIn('reserve_id', $reserveIds)->pluck('id')->all()
+            : [];
+        $setsInfo = ! empty($setIds) ? Set::whereIn('id', $setIds)->get(['id', 'set_number', 'set_name', 'played_amount', 'donation_amount']) : collect();
+        $firstSet = $setsInfo->first();
+
+        $soldDonation = 0.0;
+        if (! empty($setIds)) {
+            $soldBySet = Participation::whereIn('set_id', $setIds)->sold()->selectRaw('set_id, COUNT(*) as c')->groupBy('set_id')->pluck('c', 'set_id');
+            foreach ($setsInfo as $st) {
+                $soldDonation += (int) ($soldBySet[$st->id] ?? 0) * round((float) ($st->donation_amount ?? 0), 2);
+            }
+        }
+        $lotteryAmount = $lotteryExpected > 0.009
+            ? $lotteryExpected
+            : self::roundUpToDecimo($playedExpected, $dev->lottery);
+        $pvpAmount = round($playedExpected + $soldDonation, 2);
+
+        $nums = $dev->reserve?->reservation_numbers;
+        $reservationNumbers = is_array($nums)
+            ? implode(' · ', array_values(array_filter($nums, fn ($n) => trim((string) $n) !== '')))
+            : (string) ($nums ?? '—');
+        if ($reservationNumbers === '') {
+            $reservationNumbers = '—';
+        }
+
+        // Historial completo de apuntes económicos del bloque
+        $devHistoryQuery = Devolution::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->with('payments')
+            ->orderBy('id');
+        if ($isSellerFlow) {
+            $devHistoryQuery->whereNotNull('seller_id');
+        } else {
+            $devHistoryQuery->whereNull('seller_id');
+        }
+        if (! empty($reserveIds)) {
+            $devHistoryQuery->where(function ($q) use ($reserveIds) {
+                $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            });
+        }
+        $entriesHistory = [];
+        /** @var Devolution $dItem */
+        foreach ($devHistoryQuery->get() as $dItem) {
+            foreach ($dItem->payments as $pItem) {
+                $amt = (float) $pItem->amount;
+                $entriesHistory[] = [
+                    'code' => 'APU-'.str_pad((string) $pItem->id, 4, '0', STR_PAD_LEFT),
+                    'date' => $pItem->payment_date ? Carbon::parse($pItem->payment_date)->format('d/m/Y H:i') : ($pItem->created_at?->format('d/m/Y H:i') ?? '—'),
+                    'type' => $amt < 0 ? 'Devolución superávit' : ($dItem->seller_id ? 'Pago vendedor' : 'Pago entidad → admin'),
+                    'method' => ucfirst((string) ($pItem->payment_method ?? '—')),
+                    'notes' => $pItem->notes ?: '—',
+                    'amount' => $amt,
+                    'is_current' => (int) $pItem->id === (int) $payment->id,
+                ];
+            }
+        }
+
+        $logoDataUri = $pdfHelper->fileToDataUri(public_path('logo.svg'), 'image/svg+xml')
+            ?: $pdfHelper->fileToDataUri(public_path('logo_menu.svg'), 'image/svg+xml');
+        $qrDataUri = $pdfHelper->buildQrDataUri(\Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.economic-entry', [
+            'paymentId' => $payment->id,
+        ]));
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('devolutions.economic_entry_pdf', [
+            'entryCode' => $entryCode,
+            'entityName' => $dev->entity?->name ?? '—',
+            'lotteryName' => $dev->lottery?->name ?? '—',
+            'responsibleName' => $responsibleName !== '' ? $responsibleName : '—',
+            'responsibleDni' => $responsibleDni,
+            'entityCif' => $entityCif,
+            'sellerName' => $sellerName,
+            'typeLabel' => $typeLabel,
+            'dateLabel' => $dateLabel,
+            'methodLabel' => $methodLabel,
+            'entryNotes' => $payment->notes ?: '—',
+            'reserveId' => $reserveId,
+            'entryAmount' => $entryAmount,
+            'isRefund' => $isRefund,
+            'playedExpected' => round($playedExpected, 2),
+            'pagosNetos' => round($pagosNetos, 2),
+            'saldo' => round($saldo, 2),
+            'saldoColor' => $saldoColor,
+            'estado' => $estado,
+            'soldDonation' => round($soldDonation, 2),
+            'pvpAmount' => $pvpAmount,
+            'lotteryAmount' => $lotteryAmount,
+            'reservationNumbers' => $reservationNumbers,
+            'unitPlayed' => round((float) ($firstSet?->played_amount ?? 0), 2),
+            'unitDonation' => round((float) ($firstSet?->donation_amount ?? 0), 2),
+            'serieLabel' => $firstSet?->set_name ?: ($firstSet ? 'Set #'.$firstSet->set_number : '—'),
+            'designImageDataUri' => $pdfHelper->resolveDesignDataUri($setIds),
+            'logoDataUri' => $logoDataUri,
+            'qrDataUri' => $qrDataUri,
+            'icons' => $pdfHelper->buildIcons(),
+            'entriesHistory' => $entriesHistory,
+            'generatedAt' => Carbon::now()->format('d/m/Y H:i'),
+        ])->setPaper('a4', 'portrait');
+
+        return response($pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="justificante_apunte_'.$payment->id.'.pdf"',
+        ]);
+    }
+
+    /**
+     * Descarga el PDF resumen de la liquidación económica final de una entidad/sorteo/reserva.
+     */
+    public function downloadFinalSettlementPdf(Request $request, \App\Services\DevolutionSinglePdfService $pdfHelper)
+    {
+        if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
+            return $redirect;
+        }
+
+        $entityId = (int) $request->query('entity_id');
+        $lotteryId = (int) $request->query('lottery_id');
+        $reserveId = (int) $request->query('reserve_id');
+        $tipo = $request->query('tipo') === 'vendedor' ? 'vendedor' : 'administracion';
+
+        if (! $entityId || ! $lotteryId || ! $reserveId) {
+            abort(422, 'Faltan parámetros.');
+        }
+
+        return $this->renderFinalSettlementPdfResponse($entityId, $lotteryId, $reserveId, $tipo, $pdfHelper, $this->currentUser(), true);
+    }
+
+    private function renderFinalSettlementPdfResponse(
+        int $entityId,
+        int $lotteryId,
+        int $reserveId,
+        string $tipo,
+        \App\Services\DevolutionSinglePdfService $pdfHelper,
+        User $user,
+        bool $enforceAccess
+    ) {
+        $isSellerFlow = $tipo === 'vendedor';
+
+        if ($enforceAccess && (! $user->canAccessEntity($entityId) || ! $user->canViewDevolutionForEntity($entityId))) {
+            abort(403, 'Sin acceso a esta entidad.');
+        }
+
+        $rows = $isSellerFlow
+            ? $this->buildConsolidatedSellerDevolutionRows($user, $entityId, $reserveId)
+            : $this->buildConsolidatedDevolutionRows($user, $entityId, $reserveId);
+        $row = collect($rows)->firstWhere('anchor_reserve_id', $reserveId) ?? ($rows[0] ?? null);
+        if (! $row) {
+            abort(404, 'No se encontró información de liquidación.');
+        }
+
+        $entity = Entity::with('managers.user')->find($entityId);
+        $lottery = Lottery::find($lotteryId);
+        $reserve = Reserve::find($reserveId);
+
+        $primaryManager = $entity?->managers?->sortByDesc('is_primary')->first()?->user;
+        $responsibleName = $primaryManager
+            ? trim(implode(' ', array_filter([$primaryManager->name, $primaryManager->last_name, $primaryManager->last_name2])))
+            : '—';
+        $responsibleDni = $primaryManager?->dni ?: ($primaryManager?->nif_cif ?: '—');
+        $entityCif = $entity?->nif_cif ?: '—';
+
+        $reserveIds = $this->reserveIdsForInventoryPool($reserveId);
+        $setIds = ! empty($reserveIds)
+            ? Set::whereIn('reserve_id', $reserveIds)->pluck('id')->all()
+            : [];
+        $setsInfo = ! empty($setIds)
+            ? Set::whereIn('id', $setIds)->get(['id', 'set_number', 'set_name', 'played_amount', 'donation_amount'])
+            : collect();
+        $firstSet = $setsInfo->first();
+
+        $baseQuery = ! empty($setIds)
+            ? Participation::whereIn('set_id', $setIds)
+            : Participation::whereRaw('1 = 0');
+        if ($isSellerFlow) {
+            $baseQuery->whereNotNull('seller_id');
+        }
+
+        $fisicas = (clone $baseQuery)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
+        $digitales = (clone $baseQuery)->whereRaw("participation_code LIKE '1D/%'")->count();
+        $vendidasFisicas = (clone $baseQuery)->sold()->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
+        $vendidasDigitales = (clone $baseQuery)->sold()->whereRaw("participation_code LIKE '1D/%'")->count();
+        $devueltasFisicas = (clone $baseQuery)->where('status', 'devuelta')->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
+        $devueltasDigitales = (clone $baseQuery)->where('status', 'devuelta')->whereRaw("participation_code LIKE '1D/%'")->count();
+
+        $counts = [
+            'total' => (int) ($row['total_participaciones'] ?? 0),
+            'fisicas' => $fisicas,
+            'digitales' => $digitales,
+            'vendidas' => (int) ($row['vendidas'] ?? 0),
+            'vendidas_fisicas' => $vendidasFisicas,
+            'vendidas_digitales' => $vendidasDigitales,
+            'devueltas' => (int) ($row['devueltas'] ?? 0),
+            'devueltas_fisicas' => $devueltasFisicas,
+            'devueltas_digitales' => $devueltasDigitales,
+            'disponibles' => (int) ($row['disponibles'] ?? 0),
+            'anuladas' => (int) ($row['anuladas'] ?? 0),
+        ];
+        $hasDigital = $digitales > 0;
+
+        $playedExpected = (float) ($row['played_exact'] ?? $row['played_expected'] ?? 0);
+        $lotteryAmount = (float) ($row['played_expected'] ?? 0);
+        $pagosNetos = (float) ($row['pagos_netos'] ?? 0);
+        $saldo = (float) ($row['saldo'] ?? 0);
+        $saldoColor = (string) ($row['saldo_color'] ?? 'zero');
+
+        $soldDonation = 0.0;
+        if (! $isSellerFlow && ! empty($setIds)) {
+            $soldBySet = Participation::whereIn('set_id', $setIds)->sold()->selectRaw('set_id, COUNT(*) as c')->groupBy('set_id')->pluck('c', 'set_id');
+            foreach ($setsInfo as $st) {
+                $soldDonation += (int) ($soldBySet[$st->id] ?? 0) * round((float) ($st->donation_amount ?? 0), 2);
+            }
+        }
+        $pvpAmount = round($playedExpected + $soldDonation, 2);
+
+        $devQuery = Devolution::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->where(function ($q) use ($reserveIds) {
+                $q->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+            })
+            ->with('payments')
+            ->orderBy('id');
+        if ($isSellerFlow) {
+            $devQuery->whereNotNull('seller_id');
+        } else {
+            $devQuery->whereNull('seller_id');
+        }
+
+        $entriesHistory = [];
+        /** @var Devolution $dev */
+        foreach ($devQuery->get() as $dev) {
+            foreach ($dev->payments as $p) {
+                $amt = (float) $p->amount;
+                $entriesHistory[] = [
+                    'code' => 'APU-'.str_pad((string) $p->id, 4, '0', STR_PAD_LEFT),
+                    'date' => $p->payment_date ? Carbon::parse($p->payment_date)->format('d/m/Y H:i') : ($p->created_at?->format('d/m/Y H:i') ?? '—'),
+                    'type' => $amt < 0 ? 'Devolución superávit' : ($isSellerFlow ? 'Pago vendedor' : 'Pago entidad → admin'),
+                    'method' => ucfirst((string) ($p->payment_method ?? '—')),
+                    'notes' => $p->notes ?: '—',
+                    'amount' => $amt,
+                ];
+            }
+        }
+
+        $settlementCode = 'LIQ-'.str_pad((string) $reserveId, 4, '0', STR_PAD_LEFT);
+        $logoDataUri = $pdfHelper->fileToDataUri(public_path('logo.svg'), 'image/svg+xml')
+            ?: $pdfHelper->fileToDataUri(public_path('logo_menu.svg'), 'image/svg+xml');
+        $qrDataUri = $pdfHelper->buildQrDataUri(\Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.final-settlement', [
+            'entityId' => $entityId,
+            'lotteryId' => $lotteryId,
+            'reserveId' => $reserveId,
+            'tipo' => $tipo,
+        ]));
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('devolutions.final_settlement_pdf', [
+            'settlementCode' => $settlementCode,
+            'subtitle' => $isSellerFlow
+                ? 'Documento oficial de liquidación de vendedores a entidad'
+                : 'Documento oficial de cierre económico de entidad a administración',
+            'modeLabel' => $isSellerFlow ? 'Vendedores → Entidad' : 'Entidad → Administración',
+            'isSellerFlow' => $isSellerFlow,
+            'entityName' => $row['entity_name'] ?? ($entity?->name ?? '—'),
+            'responsibleName' => $responsibleName !== '' ? $responsibleName : '—',
+            'responsibleDni' => $responsibleDni,
+            'entityCif' => $entityCif,
+            'lotteryName' => $row['lottery_name'] ?? ($lottery?->name ?? '—'),
+            'reserveId' => $reserveId,
+            'reservationNumbers' => $row['numero_label'] ?? '—',
+            'estado' => $row['estado'] ?? 'Pendiente',
+            'counts' => $counts,
+            'hasDigital' => $hasDigital,
+            'playedExpected' => round($playedExpected, 2),
+            'soldDonation' => round($soldDonation, 2),
+            'pvpAmount' => $pvpAmount,
+            'lotteryAmount' => round($lotteryAmount, 2),
+            'pagosNetos' => round($pagosNetos, 2),
+            'saldo' => round($saldo, 2),
+            'saldoColor' => $saldoColor,
+            'unitPlayed' => round((float) ($firstSet?->played_amount ?? 0), 2),
+            'unitDonation' => round((float) ($firstSet?->donation_amount ?? 0), 2),
+            'serieLabel' => $firstSet?->set_name ?: ($firstSet ? 'Set #'.$firstSet->set_number : '—'),
+            'designImageDataUri' => $pdfHelper->resolveDesignDataUri($setIds),
+            'logoDataUri' => $logoDataUri,
+            'qrDataUri' => $qrDataUri,
+            'icons' => $pdfHelper->buildIcons(),
+            'entriesHistory' => $entriesHistory,
+            'generatedAt' => Carbon::now()->format('d/m/Y H:i'),
+        ])->setPaper('a4', 'portrait');
+
+        return response($pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="liquidacion_final_'.$entityId.'_'.$reserveId.'.pdf"',
         ]);
     }
 
@@ -2782,11 +4860,11 @@ class DevolutionsController extends Controller
             return response()->json(['success' => true, 'available_ranges' => []]);
         }
 
-        if (! auth()->user()->canViewDevolutionForEntity((int) $reserve->entity_id)) {
+        if (! $this->currentUser()->canViewDevolutionForEntity((int) $reserve->entity_id)) {
             return response()->json(['success' => true, 'available_ranges' => []]);
         }
 
-        if ($sellerId && !auth()->user()->canAccessSeller((int) $sellerId)) {
+        if ($sellerId && !$this->currentUser()->canAccessSeller((int) $sellerId)) {
             return response()->json(['success' => true, 'available_ranges' => []]);
         }
 
@@ -2851,7 +4929,7 @@ class DevolutionsController extends Controller
         $sellerId = $request->get('seller_id');
         $lotteryId = $request->get('lottery_id');
 
-        if (! auth()->user()->canAccessSeller((int) $sellerId)) {
+        if (! $this->currentUser()->canAccessSeller((int) $sellerId)) {
             return response()->json([
                 'success' => true,
                 'participations' => collect()
@@ -2876,7 +4954,7 @@ class DevolutionsController extends Controller
                   ->whereNull('participations.return_date');
             });
 
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (!$user->isSuperAdmin()) {
             $entityIds = $user->accessibleEntityIds();
             $sellerIds = $user->accessibleSellerIds();
@@ -2923,15 +5001,15 @@ class DevolutionsController extends Controller
             'referencia' => 'nullable|string' // QR: referencia para resolver set + participación
         ]);
 
-        if (!empty($data['seller_id']) && !auth()->user()->canAccessSeller((int) $data['seller_id'])) {
+        if (!empty($data['seller_id']) && !$this->currentUser()->canAccessSeller((int) $data['seller_id'])) {
             return response()->json([
                 'success' => true,
                 'participations' => collect()
             ]);
         }
 
-        if (! empty($data['entity_id']) && (! auth()->user()->canAccessEntity((int) $data['entity_id'])
-            || ! auth()->user()->canManageEntityDevolutions((int) $data['entity_id']))) {
+        if (! empty($data['entity_id']) && (! $this->currentUser()->canAccessEntity((int) $data['entity_id'])
+            || ! $this->currentUser()->canManageEntityDevolutions((int) $data['entity_id']))) {
             return response()->json([
                 'success' => true,
                 'participations' => collect(),
@@ -2953,13 +5031,13 @@ class DevolutionsController extends Controller
 
         if (! empty($data['set_id'])) {
             $setForPerm = Set::forUser(auth()->user())->findOrFail($data['set_id']);
-            if (! auth()->user()->canManageEntityDevolutions((int) $setForPerm->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $setForPerm->entity_id)) {
                 return response()->json(['success' => true, 'participations' => collect()]);
             }
         }
         if (! empty($data['reserve_id'])) {
             $reserveForPerm = Reserve::forUser(auth()->user())->findOrFail($data['reserve_id']);
-            if (! auth()->user()->canManageEntityDevolutions((int) $reserveForPerm->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $reserveForPerm->entity_id)) {
                 return response()->json(['success' => true, 'participations' => collect()]);
             }
         }
@@ -2983,7 +5061,7 @@ class DevolutionsController extends Controller
         }
 
         // Filtro de acceso (mismo criterio que Participation::forUser, con columnas calificadas para evitar ambigüedad con sets.entity_id)
-        $user = auth()->user();
+        $user = $this->currentUser();
         if (!$user->isSuperAdmin()) {
             $entityIds = $user->accessibleEntityIds();
             $sellerIds = $user->accessibleSellerIds();
@@ -3091,7 +5169,7 @@ class DevolutionsController extends Controller
         $set = $found['set'];
         $participationNumber = $found['participation_number'];
 
-        if (! auth()->user()->canManageEntityDevolutions((int) $set->entity_id)) {
+        if (! $this->currentUser()->canManageEntityDevolutions((int) $set->entity_id)) {
             return response()->json([
                 'success' => false,
                 'message' => 'No tiene permiso para validar devoluciones en esta entidad.',
@@ -3197,20 +5275,20 @@ class DevolutionsController extends Controller
         $sellerId = $request->get('seller_id');
         // Respetar siempre el tipo de devolución elegido (no forzar vendedor si es entidad→admin)
 
-        if ($entityId && (! auth()->user()->canAccessEntity((int) $entityId)
-            || ! auth()->user()->canViewDevolutionForEntity((int) $entityId))) {
+        if ($entityId && (! $this->currentUser()->canAccessEntity((int) $entityId)
+            || ! $this->currentUser()->canViewDevolutionForEntity((int) $entityId))) {
             return response()->json([
                 'success' => false,
                 'message' => 'No tienes permisos para consultar esta entidad',
             ], 403);
         }
 
-        \Log::info('=== LIQUIDATION SUMMARY REQUEST ===');
-        \Log::info('Entity ID:', [$entityId]);
-        \Log::info('Lottery ID:', [$lotteryId]);
-        \Log::info('Set ID:', [$setId]);
-        \Log::info('Reserve ID:', [$reserveId]);
-        \Log::info('Selected Participations:', $selectedParticipations);
+        Log::info('=== LIQUIDATION SUMMARY REQUEST ===');
+        Log::info('Entity ID:', [$entityId]);
+        Log::info('Lottery ID:', [$lotteryId]);
+        Log::info('Set ID:', [$setId]);
+        Log::info('Reserve ID:', [$reserveId]);
+        Log::info('Selected Participations:', $selectedParticipations);
 
         // Sin participaciones seleccionadas pero con reserve_id: resumen del pool de inventario (hermanas incluidas)
         if (empty($selectedParticipations) && $reserveId) {
@@ -3221,7 +5299,7 @@ class DevolutionsController extends Controller
                     'message' => 'Reserva no encontrada o no coincide con el sorteo',
                 ], 404);
             }
-            if (! auth()->user()->canViewDevolutionForEntity((int) $reserve->entity_id)) {
+            if (! $this->currentUser()->canViewDevolutionForEntity((int) $reserve->entity_id)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'No tienes permisos para consultar liquidación de esta reserva.',
@@ -3257,6 +5335,8 @@ class DevolutionsController extends Controller
             $totalFisicas = (clone $baseQuery)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
             $totalDigitales = (clone $baseQuery)->whereRaw("participation_code LIKE '1D/%'")->count();
             $ventasRegistradas = (clone $baseQuery)->sold()->count();
+            $digitalesVendidasCount = (clone $baseQuery)->sold()->whereRaw("participation_code LIKE '1D/%'")->count();
+            $fisicasVendidasCount = max(0, $ventasRegistradas - $digitalesVendidasCount);
             $devueltas = (clone $baseQuery)->where('status', 'devuelta')->count();
             $disponibles = (clone $baseQuery)->whereIn('status', ['disponible', 'asignada'])->count();
             // Disponibles para devolver (excluye vendida, devuelta, anulada): desglose físicas/digitales
@@ -3269,6 +5349,67 @@ class DevolutionsController extends Controller
             }
             $disponiblesFisicas = (clone $queryDisponibles)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
             $disponiblesDigitales = (clone $queryDisponibles)->whereRaw("participation_code LIKE '1D/%'")->count();
+
+            $sellerSummary = null;
+            if ($tipoDevolucion === 'vendedor' && $sellerId) {
+                $physicalBaseSeller = (clone $baseQuery)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')");
+                $vendidasFisicasSeller = (clone $physicalBaseSeller)->sold()->count();
+                $anuladasFisicasSeller = (clone $physicalBaseSeller)->where('status', 'anulada')->count();
+                $devueltasFisicasPrevias = DevolutionDetail::query()
+                    ->join('devolutions', 'devolutions.id', '=', 'devolution_details.devolution_id')
+                    ->join('participations', 'participations.id', '=', 'devolution_details.participation_id')
+                    ->where('devolutions.entity_id', $entityId)
+                    ->where('devolutions.lottery_id', $lotteryId)
+                    ->where('devolutions.seller_id', $sellerId)
+                    ->whereIn('devolution_details.action', ['devolver', 'devolver_vendedor'])
+                    ->whereRaw("(participations.participation_code IS NULL OR participations.participation_code NOT LIKE '1D/%')")
+                    ->count();
+                $lotteryObj = Lottery::find($lotteryId, ['id', 'name']);
+                $reserveObj = Reserve::find($reserveId, ['id', 'reservation_numbers']);
+                $numsArr = is_array($reserveObj?->reservation_numbers)
+                    ? array_values(array_filter($reserveObj->reservation_numbers, fn ($n) => trim((string) $n) !== ''))
+                    : [];
+                $sellerSummary = [
+                    'lottery_name' => $lotteryObj?->name ?? '—',
+                    'numero_label' => ! empty($numsArr) ? implode(' · ', $numsArr) : '—',
+                    'entregadas' => $totalFisicas + $devueltasFisicasPrevias,
+                    'vendidas' => $vendidasFisicasSeller,
+                    'disponibles' => $disponiblesFisicas,
+                    'devueltas' => $devueltasFisicasPrevias,
+                    'anuladas' => $anuladasFisicasSeller,
+                ];
+            }
+
+            $entitySummary = null;
+            if ($tipoDevolucion !== 'vendedor') {
+                $entityObj = Entity::find($entityId, ['id', 'name']);
+                $lotteryObj = Lottery::find($lotteryId, ['id', 'name']);
+                $reserveObj = Reserve::find($reserveId, ['id', 'reservation_numbers']);
+                $numsArr = is_array($reserveObj?->reservation_numbers)
+                    ? array_values(array_filter($reserveObj->reservation_numbers, fn ($n) => trim((string) $n) !== ''))
+                    : [];
+                $physicalBaseEntity = (clone $baseQuery)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')");
+                $generadasFisicas = (clone $physicalBaseEntity)->count();
+                $vendidasFisicasEntity = (clone $physicalBaseEntity)->sold()->count();
+                $devueltasFisicasEntity = (clone $physicalBaseEntity)->where('status', 'devuelta')->count();
+                $anuladasFisicasEntity = (clone $physicalBaseEntity)->where('status', 'anulada')->count();
+                $disponiblesFisicasEntity = (clone $physicalBaseEntity)
+                    ->whereNotIn('status', ['vendida', 'pagada', 'devuelta', 'anulada'])
+                    ->count();
+                $entitySummary = [
+                    'entity_name' => $entityObj?->name ?? '—',
+                    'lottery_name' => $lotteryObj?->name ?? '—',
+                    'numero_label' => ! empty($numsArr) ? implode(' · ', $numsArr) : '—',
+                    'entregadas' => $generadasFisicas,
+                    'vendidas' => $vendidasFisicasEntity,
+                    'disponibles' => $disponiblesFisicasEntity,
+                    'devueltas' => $devueltasFisicasEntity,
+                    'anuladas' => $anuladasFisicasEntity,
+                    'total_digitales' => $totalDigitales,
+                    'digitales_vendidas' => $digitalesVendidasCount,
+                    'digitales_disponibles' => $disponiblesDigitales,
+                ];
+            }
 
             // Liquidar sin devolver: importe = físicas no devueltas + digitales vendidas × precio por set
             $totalLiquidationReserve = 0.0;
@@ -3295,6 +5436,8 @@ class DevolutionsController extends Controller
                     $price = self::administrationLiquidationUnitPrice($set);
                     $totalLiquidationReserve += $count * $price;
                 }
+                $lotteryForRound = Lottery::find((int) $lotteryId, ['id', 'ticket_price']);
+                $totalLiquidationReserve = self::roundUpToDecimo($totalLiquidationReserve, $lotteryForRound);
             } else if ($sellerId) {
                 // Vendedor: TODAS las participaciones del vendedor (disponible+asignada+vendida) × PVP (jugado+donación)
                 foreach ($setsInReserve as $set) {
@@ -3317,6 +5460,27 @@ class DevolutionsController extends Controller
                     'returned_fisicas_manual' => 0,
                 ];
 
+            $lotteryInfoObj = Lottery::find($lotteryId, ['id', 'name', 'draw_date', 'image']);
+            $reserveInfoObj = Reserve::find($reserveId, ['id', 'reservation_numbers']);
+            $firstSetInfo = $setsInReserve->first();
+            $numsInfo = is_array($reserveInfoObj?->reservation_numbers)
+                ? array_values(array_filter($reserveInfoObj->reservation_numbers, fn ($n) => trim((string) $n) !== ''))
+                : [];
+            $designSnapshot = \App\Models\DesignFormat::whereIn('set_id', $setIds)
+                ->whereNotNull('snapshot_path')
+                ->value('snapshot_path');
+            $partImageUrl = $designSnapshot
+                ? url('storage/'.ltrim((string) $designSnapshot, '/'))
+                : ($lotteryInfoObj?->imageUrl() ?: url('icons_/participaciones.svg'));
+            $participationInfo = [
+                'image_url' => $partImageUrl,
+                'numero_label' => ! empty($numsInfo) ? implode(' · ', $numsInfo) : '—',
+                'lottery_name' => $lotteryInfoObj?->name ?? '—',
+                'draw_date' => $lotteryInfoObj?->draw_date ? Carbon::parse($lotteryInfoObj->draw_date)->format('d/m/Y') : '—',
+                'played_amount' => round((float) ($firstSetInfo->played_amount ?? 0), 2),
+                'donation_amount' => round((float) ($firstSetInfo->donation_amount ?? 0), 2),
+            ];
+
             return response()->json([
                 'success' => true,
                 'summary' => $this->appendSpecialPrizeSummaryFields(array_merge([
@@ -3327,32 +5491,50 @@ class DevolutionsController extends Controller
                     'available_to_return_fisicas' => $disponiblesFisicas,
                     'available_to_return_digitales' => $disponiblesDigitales,
                     'ventas_registradas' => $ventasRegistradas,
+                    'fisicas_vendidas' => $fisicasVendidasCount,
+                    'digitales_vendidas' => $digitalesVendidasCount,
                     'sold_participations' => $ventasRegistradas,
                     'returned_participations' => $summaryCounts['returned_participations'],
                     'returned_digitales_auto' => $summaryCounts['returned_digitales_auto'],
                     'returned_fisicas_manual' => $summaryCounts['returned_fisicas_manual'],
                     'available_participations' => $summaryCounts['available_participations'],
                     'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
+                    'seller_summary' => $sellerSummary,
+                    'entity_summary' => $entitySummary,
+                    'participation_info' => $participationInfo,
                     'total_liquidation' => $totalLiquidationReserve,
                     'sets_info' => [],
-                ], $this->sellerLiquidationPaymentFields(
-                    $tipoDevolucion,
-                    $sellerId,
-                    $lotteryId,
-                    (float) $totalLiquidationReserve,
-                    [],
-                    $tipoDevolucion === 'vendedor'
-                )), $tipoDevolucion, (int) $lotteryId, $setIds),
+                ], $tipoDevolucion === 'vendedor'
+                    ? $this->sellerLiquidationPaymentFields(
+                        $tipoDevolucion,
+                        $sellerId,
+                        $lotteryId,
+                        (float) $totalLiquidationReserve,
+                        [],
+                        true,
+                        $reserveId ? $this->reserveIdsForInventoryPool((int) $reserveId) : null
+                    )
+                    : (function () use ($entityId, $lotteryId, $reserveId, $totalLiquidationReserve) {
+                        $reserveIdsPool = $this->reserveIdsForInventoryPool((int) $reserveId);
+                        $paid = $this->entityAdministrationNetPaid((int) $entityId, (int) $lotteryId, $reserveIdsPool);
+
+                        return [
+                            'registered_payments' => $paid,
+                            'total_to_pay' => max(0, round((float) $totalLiquidationReserve - $paid, 2)),
+                            'refund_to_seller' => 0.0,
+                        ];
+                    })()
+                ), $tipoDevolucion, (int) $lotteryId, $setIds),
             ]);
         }
 
         // Sin participaciones seleccionadas pero con set_id: resumen del set (liquidar sin devolver nada)
         if (empty($selectedParticipations) && $setId) {
-            \Log::info('No participations selected but set provided, returning set breakdown for liquidar sin devolver');
+            Log::info('No participations selected but set provided, returning set breakdown for liquidar sin devolver');
             
             $set = Set::forUser(auth()->user())->find($setId);
             if (!$set) {
-                \Log::warning("Set not found: $setId");
+                Log::warning("Set not found: $setId");
                 return response()->json([
                     'success' => false,
                     'message' => 'Set no encontrado'
@@ -3368,6 +5550,8 @@ class DevolutionsController extends Controller
 
             $totalInSet = (clone $baseQuery)->count();
             $ventasRegistradas = (clone $baseQuery)->sold()->count();
+            $digitalesVendidasCount = (clone $baseQuery)->sold()->whereRaw("participation_code LIKE '1D/%'")->count();
+            $fisicasVendidasCount = max(0, $ventasRegistradas - $digitalesVendidasCount);
             $devueltas = (clone $baseQuery)->where('status', 'devuelta')->count();
             $disponibles = (clone $baseQuery)->whereIn('status', ['disponible', 'asignada'])->count();
 
@@ -3381,6 +5565,9 @@ class DevolutionsController extends Controller
                 $toLiquidate = $fisicasNoDevueltas + $digitalesVendidas;
             }
             $totalLiquidation = $toLiquidate * $pricePerParticipation;
+            if ($tipoDevolucion !== 'vendedor') {
+                $totalLiquidation = self::roundUpToDecimo($totalLiquidation, Lottery::find((int) $lotteryId, ['id', 'ticket_price']));
+            }
 
             $summaryCounts = $tipoDevolucion !== 'vendedor'
                 ? $this->buildAdministrationSummaryParticipationCounts($baseQuery, [], $devueltas)
@@ -3396,6 +5583,8 @@ class DevolutionsController extends Controller
                 'summary' => $this->appendSpecialPrizeSummaryFields(array_merge([
                     'total_participations' => $totalInSet,
                     'ventas_registradas' => $ventasRegistradas,
+                    'fisicas_vendidas' => $fisicasVendidasCount,
+                    'digitales_vendidas' => $digitalesVendidasCount,
                     'sold_participations' => $ventasRegistradas,
                     'returned_participations' => $summaryCounts['returned_participations'],
                     'returned_digitales_auto' => $summaryCounts['returned_digitales_auto'],
@@ -3426,7 +5615,7 @@ class DevolutionsController extends Controller
         }
 
         if (empty($selectedParticipations)) {
-            \Log::info('No participations and no set selected, returning empty summary');
+            Log::info('No participations and no set selected, returning empty summary');
             return response()->json([
                 'success' => true,
                 'summary' => $this->appendSpecialPrizeSummaryFields([
@@ -3512,6 +5701,9 @@ class DevolutionsController extends Controller
                         }
                         $totalReturnedThisOp += $returnedInSet;
                     }
+                    if ($tipoDevolucion !== 'vendedor') {
+                        $totalLiquidation = self::roundUpToDecimo($totalLiquidation, Lottery::find((int) $lotteryId, ['id', 'ticket_price']));
+                    }
 
                     if ($tipoDevolucion !== 'vendedor') {
                         $summaryCounts = $this->buildAdministrationSummaryParticipationCounts(
@@ -3542,14 +5734,27 @@ class DevolutionsController extends Controller
                     'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
                             'total_liquidation' => $totalLiquidation,
                             'sets_info' => [],
-                        ], $this->sellerLiquidationPaymentFields(
-                            $tipoDevolucion,
-                            $sellerId,
-                            $lotteryId,
-                            (float) $totalLiquidation,
-                            $idsToReturn,
-                            $tipoDevolucion === 'vendedor'
-                        )), $tipoDevolucion, (int) $lotteryId, $setIdsReserve),
+                        ], $tipoDevolucion === 'vendedor'
+                            ? $this->sellerLiquidationPaymentFields(
+                                $tipoDevolucion,
+                                $sellerId,
+                                $lotteryId,
+                                (float) $totalLiquidation,
+                                $idsToReturn,
+                                true,
+                                $reserveId ? $this->reserveIdsForInventoryPool((int) $reserveId) : null
+                            )
+                            : (function () use ($entityId, $lotteryId, $reserveId, $totalLiquidation) {
+                                $reserveIdsPool = $this->reserveIdsForInventoryPool((int) $reserveId);
+                                $paid = $this->entityAdministrationNetPaid((int) $entityId, (int) $lotteryId, $reserveIdsPool);
+
+                                return [
+                                    'registered_payments' => $paid,
+                                    'total_to_pay' => max(0, round((float) $totalLiquidation - $paid, 2)),
+                                    'refund_to_seller' => 0.0,
+                                ];
+                            })()
+                        ), $tipoDevolucion, (int) $lotteryId, $setIdsReserve),
                     ]);
                 }
             }
@@ -3560,10 +5765,10 @@ class DevolutionsController extends Controller
             ->whereIn('id', $selectedParticipations)
             ->where('status', '!=', 'anulada')
             ->get();
-        \Log::info('Found participations (excluding cancelled):', $participations->toArray());
+        Log::info('Found participations (excluding cancelled):', $participations->toArray());
         
         $setIds = $participations->pluck('set_id')->unique()->toArray();
-        \Log::info('Unique set IDs:', $setIds);
+        Log::info('Unique set IDs:', $setIds);
 
         $setsInfo = [];
         $totalParticipations = 0;
@@ -3576,11 +5781,11 @@ class DevolutionsController extends Controller
         foreach ($setIds as $setId) {
             $set = Set::forUser(auth()->user())->find($setId);
             if (!$set) {
-                \Log::warning("Set not found: $setId");
+                Log::warning("Set not found: $setId");
                 continue;
             }
 
-            \Log::info("Processing set: $setId - " . $set->set_name);
+            Log::info("Processing set: $setId - " . $set->set_name);
 
             // Participaciones del set que se van a devolver (las seleccionadas por el usuario)
             $returnedInSet = $participations->where('set_id', $setId)->count();
@@ -3637,7 +5842,7 @@ class DevolutionsController extends Controller
                 $setLiquidation = ($toLiquidateFisicas + $digitalesVendidasInSet) * $pricePerParticipation;
             }
 
-            \Log::info("Set $setId stats:", [
+            Log::info("Set $setId stats:", [
                 'total_in_set' => $totalInSet,
                 'in_pool' => $allInSet,
                 'returned' => $returnedInSet,
@@ -3687,7 +5892,7 @@ class DevolutionsController extends Controller
             $tipoDevolucion === 'vendedor'
         )), $tipoDevolucion, (int) $lotteryId, $setIds);
 
-        \Log::info('Final summary:', $summary);
+        Log::info('Final summary:', $summary);
 
         return response()->json([
             'success' => true,
@@ -3700,7 +5905,7 @@ class DevolutionsController extends Controller
      */
     private function generateActions($id)
     {
-        $user = auth()->user();
+        $user = $this->currentUser();
         $view = '
             <a href="' . route('devolutions.show', $id) . '" class="btn btn-sm btn-light" title="Ver detalle">
                 <img src="' . url('assets/form-groups/eye.svg') . '" alt="" width="12">
@@ -3728,7 +5933,7 @@ class DevolutionsController extends Controller
         }
 
         $devolution = Devolution::forUser(auth()->user())->findOrFail($id);
-        if (! auth()->user()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
+        if (! $this->currentUser()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
             return response()->json(['success' => false, 'message' => 'Sin permiso.'], 403);
         }
         $payments = $devolution->payments()->orderBy('created_at', 'desc')->get();
@@ -3750,7 +5955,7 @@ class DevolutionsController extends Controller
             }
 
             $devolution = Devolution::forUser(auth()->user())->findOrFail($id);
-            if (! auth()->user()->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $devolution->entity_id)) {
                 return response()->json(['success' => false, 'message' => 'Sin permiso.'], 403);
             }
             if ($resp = $this->forbidEntityManagerAdminLiquidationPayments($devolution)) {
@@ -3804,7 +6009,7 @@ class DevolutionsController extends Controller
             }
 
             $devolution = Devolution::forUser(auth()->user())->findOrFail($devolutionId);
-            if (! auth()->user()->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $devolution->entity_id)) {
                 return response()->json(['success' => false, 'message' => 'Sin permiso.'], 403);
             }
             if ($resp = $this->forbidEntityManagerAdminLiquidationPayments($devolution)) {
@@ -3849,7 +6054,7 @@ class DevolutionsController extends Controller
             }
 
             $devolution = Devolution::forUser(auth()->user())->findOrFail($devolutionId);
-            if (! auth()->user()->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            if (! $this->currentUser()->canManageEntityDevolutions((int) $devolution->entity_id)) {
                 return response()->json(['success' => false, 'message' => 'Sin permiso.'], 403);
             }
             if ($resp = $this->forbidEntityManagerAdminLiquidationPayments($devolution)) {
@@ -3892,14 +6097,14 @@ class DevolutionsController extends Controller
                 );
             }
         } catch (\Throwable $e) {
-            \Log::warning('No se pudo enviar el aviso de anulación al gestor', ['entity_id' => $entityId, 'error' => $e->getMessage()]);
+            Log::warning('No se pudo enviar el aviso de anulación al gestor', ['entity_id' => $entityId, 'error' => $e->getMessage()]);
         }
     }
 
     /**
      * Un solo push por operación de devolución (evita N avisos en iOS/Android).
      */
-    private function notifyDevolutionReturnedBulk(int $entityId, int $devolutionId, string $tipoDevolucion): void
+    private function notifyDevolutionReturnedBulk(int $entityId, int $devolutionId, string $tipoDevolucion, bool $sendOfflineSignToApp = false): void
     {
         try {
             $countAdmin = DevolutionDetail::query()
@@ -3916,20 +6121,88 @@ class DevolutionsController extends Controller
             }
 
             $entity = Entity::with(['manager.user.fcmTokens'])->find($entityId);
-            $recipients = collect();
             $manager = $entity?->manager?->user;
-            if ($manager) {
-                $recipients->push($manager);
-            }
+            $dev = Devolution::with(['seller.user.fcmTokens', 'lottery:id,name'])->find($devolutionId);
+            $seller = $dev?->seller;
+            $inbox = app(\App\Services\AppInboxNotificationService::class);
+            $senderId = $inbox->resolveSenderIdForEntity($entityId);
+            $devCode = 'DEV-'.str_pad((string) $devolutionId, 4, '0', STR_PAD_LEFT);
+            $sellerName = $seller
+                ? trim(implode(' ', array_filter([$seller->name, $seller->last_name, $seller->last_name2])))
+                : 'Vendedor';
 
-            if ($tipoDevolucion === 'vendedor') {
-                $sellerId = Devolution::query()->whereKey($devolutionId)->value('seller_id');
-                if ($sellerId) {
-                    $sellerUser = Seller::with('user.fcmTokens')->find($sellerId)?->user;
-                    if ($sellerUser) {
-                        $recipients->push($sellerUser);
+            if ($tipoDevolucion === 'vendedor' && $seller) {
+                $isOfflineSeller = $seller->seller_type === 'externo';
+
+                if (! $isOfflineSeller && $seller->user && $senderId) {
+                    $inbox->notifyUser(
+                        recipientUserId: (int) $seller->user->id,
+                        entityId: $entityId,
+                        administrationId: $entity?->administration_id ? (int) $entity->administration_id : null,
+                        senderId: $senderId,
+                        kind: 'devolution_seller_confirm',
+                        title: '↩️ Confirma tu devolución '.$devCode,
+                        message: ($entity?->name ?? 'Tu entidad')." ha registrado la devolución {$devCode} ({$count} participación(es)). Ábrela para confirmarla.",
+                        meta: [
+                            'type' => 'devolution_seller_confirm',
+                            'devolution_id' => (int) $devolutionId,
+                            'devolution_code' => $devCode,
+                            'entity_id' => (int) $entityId,
+                            'entity_name' => $entity?->name,
+                            'lottery_name' => $dev?->lottery?->name,
+                            'count' => (int) $count,
+                        ],
+                        sendPush: true
+                    );
+                } elseif ($isOfflineSeller && $sendOfflineSignToApp && $manager && $senderId) {
+                    $inbox->notifyUser(
+                        recipientUserId: (int) $manager->id,
+                        entityId: $entityId,
+                        administrationId: $entity?->administration_id ? (int) $entity->administration_id : null,
+                        senderId: $senderId,
+                        kind: 'devolution_offline_sign',
+                        title: '✍️ Recoger firma · '.$devCode,
+                        message: "Devolución de {$sellerName} ({$count} participación(es)). Pulsa para abrir el espacio de firma del vendedor.",
+                        meta: [
+                            'type' => 'devolution_offline_sign',
+                            'devolution_id' => (int) $devolutionId,
+                            'devolution_code' => $devCode,
+                            'entity_id' => (int) $entityId,
+                            'entity_name' => $entity?->name,
+                            'lottery_name' => $dev?->lottery?->name,
+                            'seller_name' => $sellerName,
+                            'seller_email' => $seller->email,
+                            'count' => (int) $count,
+                        ],
+                        sendPush: true
+                    );
+                }
+
+                // Si es vendedor online, avisamos también por push informativo al gestor (sin duplicar si ya recibió el de firma offline)
+                if (! $isOfflineSeller && $manager && ! $manager->fcmTokens->isEmpty() && ! $manager->shouldExcludeFromOperationalPushRecipients()) {
+                    $firebase = app(\App\Services\FirebaseServiceModern::class);
+                    foreach ($manager->fcmTokens->pluck('token')->unique() as $token) {
+                        $firebase->sendToDevice(
+                            $token,
+                            '↩️ Participaciones devueltas',
+                            "{$sellerName}: {$count} participación(es) devueltas (pendiente de aceptación en App).",
+                            [
+                                'type' => 'participation_update',
+                                'event' => 'returned_bulk',
+                                'entity_id' => (string) $entityId,
+                                'devolution_id' => (string) $devolutionId,
+                                'count' => (string) $count,
+                            ]
+                        );
                     }
                 }
+
+                return;
+            }
+
+            $recipients = collect();
+            if ($manager) {
+                $recipients->push($manager);
             }
 
             $title = '↩️ Participaciones devueltas';
@@ -3967,7 +6240,7 @@ class DevolutionsController extends Controller
                 }
             }
         } catch (\Throwable $e) {
-            \Log::warning('No se pudo enviar el aviso agrupado de devolución', [
+            Log::warning('No se pudo enviar el aviso agrupado de devolución', [
                 'devolution_id' => $devolutionId,
                 'error' => $e->getMessage(),
             ]);
@@ -3975,11 +6248,278 @@ class DevolutionsController extends Controller
     }
 
     /**
+     * El vendedor online acepta desde la App su devolución registrada.
+     */
+    public function apiAcceptDevolution(int $id): JsonResponse
+    {
+        /** @var \App\Models\User|null $user */
+        $user = auth()->user();
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+
+        $devolution = Devolution::with('seller')->findOrFail($id);
+        $isSellerOwner = $devolution->seller && (int) $devolution->seller->user_id === (int) $user->id;
+        $canManage = $user->canManageEntityDevolutions((int) $devolution->entity_id);
+        if (! $isSellerOwner && ! $canManage) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para confirmar esta devolución.'], 403);
+        }
+
+        if (! $devolution->seller_accepted_at) {
+            $devolution->seller_accepted_at = now();
+            $devolution->seller_accepted_by_user_id = (int) $user->id;
+            $devolution->save();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Devolución aceptada correctamente.',
+            'seller_accepted_at' => $devolution->seller_accepted_at->format('d/m/Y H:i'),
+            'pdf_url' => \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.devolution', ['id' => $devolution->id]),
+        ]);
+    }
+
+    /**
+     * Guarda la firma manuscrita (PNG base64) del vendedor offline y/o gestor en una devolución.
+     */
+    public function apiSignDevolution(int $id, Request $request): JsonResponse
+    {
+        /** @var \App\Models\User|null $user */
+        $user = auth()->user();
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+
+        $devolution = Devolution::with('seller')->findOrFail($id);
+        if (! $user->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para firmar esta devolución.'], 403);
+        }
+
+        $validated = $request->validate([
+            'seller_signature' => ['required', 'string'],
+            'manager_signature' => ['nullable', 'string'],
+        ]);
+
+        $savePng = function (string $dataUrl, string $prefix) use ($devolution): string {
+            if (! preg_match('/^data:image\/png;base64,(.+)$/i', $dataUrl, $m)) {
+                throw new \InvalidArgumentException('La firma debe enviarse en formato PNG base64.');
+            }
+            $bin = base64_decode($m[1], true);
+            if ($bin === false || strlen($bin) < 64) {
+                throw new \InvalidArgumentException('Imagen de firma inválida o vacía.');
+            }
+            $dir = storage_path('app/public/devolution-signatures');
+            if (! is_dir($dir)) {
+                mkdir($dir, 0755, true);
+            }
+            $filename = 'dev_'.$devolution->id.'_'.$prefix.'_'.time().'.png';
+            file_put_contents($dir.'/'.$filename, $bin);
+
+            return 'devolution-signatures/'.$filename;
+        };
+
+        try {
+            $devolution->seller_signature_path = $savePng($validated['seller_signature'], 'seller');
+            $devolution->seller_signed_at = now();
+            if (! empty($validated['manager_signature'])) {
+                $devolution->manager_signature_path = $savePng($validated['manager_signature'], 'manager');
+                $devolution->manager_signed_at = now();
+            }
+            $devolution->save();
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Firma guardada correctamente. El PDF oficial ya incluye la firma.',
+            'seller_signed_at' => $devolution->seller_signed_at?->format('d/m/Y H:i'),
+            'pdf_url' => \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.devolution', ['id' => $devolution->id]),
+        ]);
+    }
+
+    /**
+     * Envía por email el justificante PDF (con firma si existe) al vendedor offline.
+     */
+    public function apiSendSignedEmail(int $id, Request $request, \App\Services\DevolutionSinglePdfService $pdfHelper): JsonResponse
+    {
+        /** @var \App\Models\User|null $user */
+        $user = auth()->user();
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+
+        $devolution = Devolution::with(['seller', 'entity', 'lottery'])->findOrFail($id);
+        if (! $user->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para enviar este documento.'], 403);
+        }
+
+        $email = trim((string) ($request->input('email') ?: $devolution->seller?->email ?: ''));
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return response()->json(['success' => false, 'message' => 'El vendedor no tiene un correo electrónico válido.'], 422);
+        }
+
+        $built = $pdfHelper->build($devolution->id);
+        $devCode = 'DEV-'.str_pad((string) $devolution->id, 4, '0', STR_PAD_LEFT);
+        $entityName = $devolution->entity?->name ?? 'Entidad';
+        $lotteryName = $devolution->lottery?->name ?? 'Sorteo';
+
+        \Illuminate\Support\Facades\Mail::raw(
+            "Hola,\n\nAdjuntamos el justificante oficial en PDF de tu devolución {$devCode} ({$entityName} · {$lotteryName}).\n\nUn saludo,\nEquipo de Gestión · PARTILOT",
+            function ($message) use ($email, $devCode, $built) {
+                $message->to($email)
+                    ->subject("Justificante oficial de devolución {$devCode} - PARTILOT")
+                    ->attachData($built['binary'], $built['filename'], ['mime' => 'application/pdf']);
+            }
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "Justificante PDF enviado correctamente a {$email}.",
+        ]);
+    }
+
+    /**
+     * El vendedor online acepta desde la App un ingreso parcial / liquidación.
+     */
+    public function apiAcceptSellerSettlement(int $id): JsonResponse
+    {
+        /** @var \App\Models\User|null $user */
+        $user = auth()->user();
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+
+        $ss = SellerSettlement::with(['seller.entities', 'payments'])->findOrFail($id);
+        $entityId = (int) ($ss->seller?->entities?->first()?->id ?? 0);
+        $isSellerOwner = $ss->seller && (int) $ss->seller->user_id === (int) $user->id;
+        $canManage = $entityId && $user->canManageEntityDevolutions($entityId);
+        if (! $isSellerOwner && ! $canManage) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para confirmar esta liquidación.'], 403);
+        }
+
+        if (! $ss->seller_accepted_at) {
+            $ss->seller_accepted_at = now();
+            $ss->seller_accepted_by_user_id = (int) $user->id;
+            $ss->save();
+        }
+
+        $lastPayment = $ss->payments->sortByDesc('id')->first();
+        $pdfUrl = $lastPayment
+            ? \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.seller-payment', ['settlementPaymentId' => $lastPayment->id])
+            : null;
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Ingreso / liquidación aceptada correctamente.',
+            'seller_accepted_at' => $ss->seller_accepted_at->format('d/m/Y H:i'),
+            'pdf_url' => $pdfUrl,
+        ]);
+    }
+
+    /**
+     * Guarda la firma manuscrita (PNG base64) del vendedor offline en un ingreso parcial / liquidación.
+     */
+    public function apiSignSellerSettlement(int $id, Request $request): JsonResponse
+    {
+        /** @var \App\Models\User|null $user */
+        $user = auth()->user();
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+
+        $ss = SellerSettlement::with(['seller.entities', 'payments'])->findOrFail($id);
+        $entityId = (int) ($ss->seller?->entities?->first()?->id ?? 0);
+        if (! $entityId || ! $user->canManageEntityDevolutions($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para firmar esta liquidación.'], 403);
+        }
+
+        $validated = $request->validate([
+            'seller_signature' => ['required', 'string'],
+        ]);
+
+        if (! preg_match('/^data:image\/png;base64,(.+)$/i', $validated['seller_signature'], $m)) {
+            return response()->json(['success' => false, 'message' => 'La firma debe enviarse en formato PNG base64.'], 422);
+        }
+        $bin = base64_decode($m[1], true);
+        if ($bin === false || strlen($bin) < 64) {
+            return response()->json(['success' => false, 'message' => 'Imagen de firma inválida o vacía.'], 422);
+        }
+
+        $dir = storage_path('app/public/devolution-signatures');
+        if (! is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+        $filename = 'ss_'.$ss->id.'_seller_'.time().'.png';
+        file_put_contents($dir.'/'.$filename, $bin);
+
+        $ss->seller_signature_path = 'devolution-signatures/'.$filename;
+        $ss->seller_signed_at = now();
+        $ss->save();
+
+        $lastPayment = $ss->payments->sortByDesc('id')->first();
+        $pdfUrl = $lastPayment
+            ? \Illuminate\Support\Facades\URL::signedRoute('devolutions.qr.seller-payment', ['settlementPaymentId' => $lastPayment->id])
+            : null;
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Firma guardada correctamente. El justificante PDF ya incluye la firma.',
+            'seller_signed_at' => $ss->seller_signed_at->format('d/m/Y H:i'),
+            'pdf_url' => $pdfUrl,
+        ]);
+    }
+
+    /**
+     * Envía por email el justificante PDF de ingreso/liquidación al vendedor offline.
+     */
+    public function apiSendSellerSettlementSignedEmail(int $id, Request $request, \App\Services\DevolutionSinglePdfService $pdfHelper): JsonResponse
+    {
+        /** @var \App\Models\User|null $user */
+        $user = auth()->user();
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+
+        $ss = SellerSettlement::with(['seller.entities', 'lottery', 'payments'])->findOrFail($id);
+        $entity = $ss->seller?->entities?->first();
+        $entityId = (int) ($entity?->id ?? 0);
+        if (! $entityId || ! $user->canManageEntityDevolutions($entityId)) {
+            return response()->json(['success' => false, 'message' => 'Sin permisos para enviar este documento.'], 403);
+        }
+
+        $email = trim((string) ($request->input('email') ?: $ss->seller?->email ?: ''));
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return response()->json(['success' => false, 'message' => 'El vendedor no tiene un correo electrónico válido.'], 422);
+        }
+
+        $lastPayment = $ss->payments->sortByDesc('id')->firstOrFail();
+        $pdfResp = $this->renderSellerSettlementPaymentPdfResponse((int) $lastPayment->id, $pdfHelper, $user, false);
+        $code = 'LIQ-V-'.str_pad((string) $lastPayment->id, 4, '0', STR_PAD_LEFT);
+        $entityName = $entity?->name ?? 'Entidad';
+        $lotteryName = $ss->lottery?->name ?? 'Sorteo';
+
+        \Illuminate\Support\Facades\Mail::raw(
+            "Hola,\n\nAdjuntamos el justificante oficial en PDF de tu ingreso / liquidación {$code} ({$entityName} · {$lotteryName}).\n\nUn saludo,\nEquipo de Gestión · PARTILOT",
+            function ($message) use ($email, $code, $lastPayment, $pdfResp) {
+                $message->to($email)
+                    ->subject("Justificante de liquidación {$code} - PARTILOT")
+                    ->attachData($pdfResp->getContent(), 'justificante_pago_vendedor_'.$lastPayment->id.'.pdf', ['mime' => 'application/pdf']);
+            }
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "Justificante PDF enviado correctamente a {$email}.",
+        ]);
+    }
+
+    /**
      * Procesar anulación de participaciones
      */
     private function procesarAnulacion(Request $request)
     {
-        \Log::info("=== INICIANDO PROCESAMIENTO DE ANULACIÓN ===");
+        Log::info("=== INICIANDO PROCESAMIENTO DE ANULACIÓN ===");
 
         if ($resp = $this->jsonUnlessDevolutionsWebAccess()) {
             return $resp;
@@ -3989,7 +6529,7 @@ class DevolutionsController extends Controller
 
         try {
             DB::beginTransaction();
-            \Log::info("Transacción de anulación iniciada");
+            Log::info("Transacción de anulación iniciada");
 
             $data = $request->validate([
                 'entity_id' => 'required|exists:entities,id',
@@ -4001,7 +6541,7 @@ class DevolutionsController extends Controller
                 'motivo' => 'required|string|max:500'
             ]);
 
-            if (!auth()->user()->canAccessEntity((int) $data['entity_id'])) {
+            if (!$this->currentUser()->canAccessEntity((int) $data['entity_id'])) {
                 DB::rollBack();
                 return response()->json([
                     'success' => false,
@@ -4081,7 +6621,7 @@ class DevolutionsController extends Controller
                 ]);
             }
             // Crear registro de devolución para auditoría
-            \Log::info("Creando registro de devolución para anulación", [
+            Log::info("Creando registro de devolución para anulación", [
                 'entity_id' => $data['entity_id'],
                 'lottery_id' => $data['lottery_id'],
                 'participations_count' => $participations->count()
@@ -4104,12 +6644,12 @@ class DevolutionsController extends Controller
                 'notes' => "Anulación de {$participations->count()} participaciones"
             ]);
             
-            \Log::info("Devolución creada exitosamente", [
+            Log::info("Devolución creada exitosamente", [
                 'devolution_id' => $devolution->id
             ]);
 
             // Crear detalles de anulación
-            \Log::info("Creando detalles de anulación", [
+            Log::info("Creando detalles de anulación", [
                 'devolution_id' => $devolution->id,
                 'participations_count' => $participations->count()
             ]);
@@ -4124,13 +6664,13 @@ class DevolutionsController extends Controller
                 ])->values()->all());
             }
             
-            \Log::info("Detalles de anulación creados exitosamente");
+            Log::info("Detalles de anulación creados exitosamente");
 
             DB::commit();
 
             $this->notifyEntityManagerOfAnnulment((int) $data['entity_id'], $participations->count(), $data['motivo']);
             
-            \Log::info("=== TRANSACCIÓN DE ANULACIÓN CONFIRMADA EXITOSAMENTE ===", [
+            Log::info("=== TRANSACCIÓN DE ANULACIÓN CONFIRMADA EXITOSAMENTE ===", [
                 'devolution_id' => $devolution->id,
                 'participaciones_anuladas' => $participations->count()
             ]);
@@ -4146,7 +6686,7 @@ class DevolutionsController extends Controller
 
         } catch (\Exception $e) {
             DB::rollback();
-            \Log::error('Error en anulación de participaciones', [
+            Log::error('Error en anulación de participaciones', [
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
                 'request' => $request->all()
