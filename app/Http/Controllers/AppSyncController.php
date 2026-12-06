@@ -29,6 +29,8 @@ class AppSyncController extends Controller
             'success' => true,
             'server_time' => now()->toIso8601String(),
             'authenticated' => false,
+            /** Si false, la app no aplica el modal de acceso solo desde España. */
+            'spain_location_gate' => (bool) config('partilot.spain_location_gate', false),
         ];
 
         $resultMax = null;

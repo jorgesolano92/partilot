@@ -29,4 +29,17 @@ return [
     |--------------------------------------------------------------------------
     */
     'webapp_url' => rtrim((string) env('PARTILOT_WEBAPP_URL', 'https://partilot.es/panel'), '/'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Restricción territorial España (app móvil)
+    |--------------------------------------------------------------------------
+    | Si es true, la app muestra el modal de geolocalización y solo permite
+    | acceso desde territorio español. Por defecto false (revisión de tiendas
+    | / pruebas globales). Controlado por PARTILOT_SPAIN_LOCATION_GATE en .env.
+    */
+    'spain_location_gate' => filter_var(
+        env('PARTILOT_SPAIN_LOCATION_GATE', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
 ];
