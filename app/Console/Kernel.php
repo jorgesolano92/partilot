@@ -28,9 +28,10 @@ class Kernel extends ConsoleKernel
         $schedule->command('sipart:lottery-deadline-closure')
             ->dailyAt('00:30')
             ->when(fn () => (bool) config('lottery.auto_deadline_closure.enabled', false));
-        // Resultados SELAE: sorteos con fecha pasada sin resultado → publicar automáticamente.
+        // Resultados SELAE: cada hora (todos los días). Solo sorteos recientes sin resultado;
+        // si ya están cargados, el comando sale casi en vacío y no satura la API.
         $schedule->command('sipart:fetch-lottery-results')
-            ->dailyAt('21:30')
+            ->hourly()
             ->timezone('Europe/Madrid')
             ->withoutOverlapping();
         // $schedule->command('sipart:new-lotteries-announce')->weeklyOn(1, '10:00');
