@@ -295,4 +295,39 @@ function deleteItem(type, id) {
 }
 </script>
 
+@if(session('entity_created_modal'))
+@php
+  $ecm = session('entity_created_modal');
+@endphp
+<div class="modal fade" id="entityCreatedModal" tabindex="-1" aria-labelledby="entityCreatedModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered" style="max-width: 460px;">
+    <div class="modal-content border-0 text-center" style="border-radius: 26px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); padding: 12px 16px;">
+      <div class="modal-body px-4 py-4">
+        <h3 class="fw-bold text-dark mb-3" id="entityCreatedModalLabel" style="font-size: 26px; line-height: 1.2;">Entidad<br>creada con éxito</h3>
+        <p class="text-dark mb-3" style="font-size: 15.5px; line-height: 1.55;">
+          La Entidad <strong>{{ $ecm['entity_name'] }}</strong><br>
+          ha sido dada de alta con éxito.<br>
+          Se ha enviado una invitación al usuario <strong>{{ $ecm['manager_email'] }}</strong><br>
+          para que acepte el rol de gestor.
+        </p>
+        <p class="text-dark mb-4" style="font-size: 15px; line-height: 1.5;">
+          Recibirá la confirmación en cuanto el usuario complete la aceptación.
+        </p>
+        <button type="button" data-bs-dismiss="modal"
+                class="btn fw-bold text-dark px-5 py-2"
+                style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; min-width: 220px; font-size: 15px;">
+          Aceptar
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const el = document.getElementById('entityCreatedModal');
+  if (el) new bootstrap.Modal(el).show();
+});
+</script>
+@endif
+
 @endsection

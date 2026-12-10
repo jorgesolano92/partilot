@@ -38,6 +38,7 @@ use Carbon\Carbon;
 
 class DevolutionsController extends Controller
 {
+    use \App\Support\VerifiesActionIdentity;
     private function currentUser(): ?User
     {
         /** @var User|null $user */
@@ -76,6 +77,44 @@ class DevolutionsController extends Controller
         }
 
         return round(ceil(($amount - 0.0001) / $ticketPrice) * $ticketPrice, 2);
+    }
+
+    /**
+     * Campos de desglose económico y redondeo a décimos para el resumen de liquidación.
+     *
+     * @return array<string, float|int>
+     */
+    private static function buildEconomicBreakdownFields(
+        float $playedExact,
+        float $donationAmount,
+        float $totalLiquidation,
+        float $registeredPayments,
+        ?Lottery $lottery,
+        ?string $tipoDevolucion
+    ): array {
+        $isAdminFlow = $tipoDevolucion !== 'vendedor';
+        $ticketPrice = (float) ($lottery?->ticket_price ?? 0);
+        if ($ticketPrice <= 0) {
+            $ticketPrice = 20.0;
+        }
+        $fullDecimosCount = ($isAdminFlow && $playedExact > 0.009)
+            ? (int) ceil(($playedExact - 0.0001) / $ticketPrice)
+            : 0;
+        $decimoRoundingDiff = $isAdminFlow
+            ? max(0.0, round($totalLiquidation - $playedExact, 2))
+            : 0.0;
+        $saldoExact = round($totalLiquidation - $registeredPayments, 2);
+        $surplusAmount = ($isAdminFlow && $saldoExact < -0.009) ? round(abs($saldoExact), 2) : 0.0;
+
+        return [
+            'played_exact' => round($playedExact, 2),
+            'donation_amount' => round($donationAmount, 2),
+            'total_pvp' => round($playedExact + $donationAmount, 2),
+            'ticket_price' => round($ticketPrice, 2),
+            'full_decimos_count' => $fullDecimosCount,
+            'decimo_rounding_diff' => $decimoRoundingDiff,
+            'surplus_amount' => $surplusAmount,
+        ];
     }
 
     /**
@@ -5413,11 +5452,14 @@ class DevolutionsController extends Controller
 
             // Liquidar sin devolver: importe = físicas no devueltas + digitales vendidas × precio por set
             $totalLiquidationReserve = 0.0;
+            $playedExactReserve = 0.0;
+            $donationReserve = 0.0;
             $setsInReserve = Set::forUser(auth()->user())
                 ->whereIn('id', $setIds)
                 ->orderBy('set_number')
                 ->orderBy('id')
                 ->get();
+            $lotteryForRound = Lottery::find((int) $lotteryId, ['id', 'ticket_price']);
             if ($tipoDevolucion !== 'vendedor') {
                 // Entidad→admin: físicas no devueltas (incluye ya vendidas) + digitales SOLO vendidas
                 foreach ($setsInReserve as $set) {
@@ -5435,8 +5477,9 @@ class DevolutionsController extends Controller
                     $count = $fisicas + $digitalesVendidas;
                     $price = self::administrationLiquidationUnitPrice($set);
                     $totalLiquidationReserve += $count * $price;
+                    $playedExactReserve += $count * (float) ($set->played_amount ?? 0);
+                    $donationReserve += $count * (float) ($set->donation_amount ?? 0);
                 }
-                $lotteryForRound = Lottery::find((int) $lotteryId, ['id', 'ticket_price']);
                 $totalLiquidationReserve = self::roundUpToDecimo($totalLiquidationReserve, $lotteryForRound);
             } else if ($sellerId) {
                 // Vendedor: TODAS las participaciones del vendedor (disponible+asignada+vendida) × PVP (jugado+donación)
@@ -5448,6 +5491,8 @@ class DevolutionsController extends Controller
                     $count = $q->count();
                     $price = self::pricePerParticipationSet($set);
                     $totalLiquidationReserve += $count * $price;
+                    $playedExactReserve += $count * (float) ($set->played_amount ?? 0);
+                    $donationReserve += $count * (float) ($set->donation_amount ?? 0);
                 }
             }
 
@@ -5481,6 +5526,27 @@ class DevolutionsController extends Controller
                 'donation_amount' => round((float) ($firstSetInfo->donation_amount ?? 0), 2),
             ];
 
+            $paymentFieldsReserve = $tipoDevolucion === 'vendedor'
+                ? $this->sellerLiquidationPaymentFields(
+                    $tipoDevolucion,
+                    $sellerId,
+                    $lotteryId,
+                    (float) $totalLiquidationReserve,
+                    [],
+                    true,
+                    $reserveId ? $this->reserveIdsForInventoryPool((int) $reserveId) : null
+                )
+                : (function () use ($entityId, $lotteryId, $reserveId, $totalLiquidationReserve) {
+                    $reserveIdsPool = $this->reserveIdsForInventoryPool((int) $reserveId);
+                    $paid = $this->entityAdministrationNetPaid((int) $entityId, (int) $lotteryId, $reserveIdsPool);
+
+                    return [
+                        'registered_payments' => $paid,
+                        'total_to_pay' => max(0, round((float) $totalLiquidationReserve - $paid, 2)),
+                        'refund_to_seller' => 0.0,
+                    ];
+                })();
+
             return response()->json([
                 'success' => true,
                 'summary' => $this->appendSpecialPrizeSummaryFields(array_merge([
@@ -5504,27 +5570,14 @@ class DevolutionsController extends Controller
                     'participation_info' => $participationInfo,
                     'total_liquidation' => $totalLiquidationReserve,
                     'sets_info' => [],
-                ], $tipoDevolucion === 'vendedor'
-                    ? $this->sellerLiquidationPaymentFields(
-                        $tipoDevolucion,
-                        $sellerId,
-                        $lotteryId,
-                        (float) $totalLiquidationReserve,
-                        [],
-                        true,
-                        $reserveId ? $this->reserveIdsForInventoryPool((int) $reserveId) : null
-                    )
-                    : (function () use ($entityId, $lotteryId, $reserveId, $totalLiquidationReserve) {
-                        $reserveIdsPool = $this->reserveIdsForInventoryPool((int) $reserveId);
-                        $paid = $this->entityAdministrationNetPaid((int) $entityId, (int) $lotteryId, $reserveIdsPool);
-
-                        return [
-                            'registered_payments' => $paid,
-                            'total_to_pay' => max(0, round((float) $totalLiquidationReserve - $paid, 2)),
-                            'refund_to_seller' => 0.0,
-                        ];
-                    })()
-                ), $tipoDevolucion, (int) $lotteryId, $setIds),
+                ], $paymentFieldsReserve, self::buildEconomicBreakdownFields(
+                    $playedExactReserve,
+                    $donationReserve,
+                    (float) $totalLiquidationReserve,
+                    (float) ($paymentFieldsReserve['registered_payments'] ?? 0),
+                    $lotteryForRound,
+                    $tipoDevolucion
+                )), $tipoDevolucion, (int) $lotteryId, $setIds),
             ]);
         }
 
@@ -5565,8 +5618,11 @@ class DevolutionsController extends Controller
                 $toLiquidate = $fisicasNoDevueltas + $digitalesVendidas;
             }
             $totalLiquidation = $toLiquidate * $pricePerParticipation;
+            $playedExactSet = $toLiquidate * (float) ($set->played_amount ?? 0);
+            $donationSet = $toLiquidate * (float) ($set->donation_amount ?? 0);
+            $lotteryForSet = Lottery::find((int) $lotteryId, ['id', 'ticket_price']);
             if ($tipoDevolucion !== 'vendedor') {
-                $totalLiquidation = self::roundUpToDecimo($totalLiquidation, Lottery::find((int) $lotteryId, ['id', 'ticket_price']));
+                $totalLiquidation = self::roundUpToDecimo($totalLiquidation, $lotteryForSet);
             }
 
             $summaryCounts = $tipoDevolucion !== 'vendedor'
@@ -5577,6 +5633,15 @@ class DevolutionsController extends Controller
                     'returned_digitales_auto' => 0,
                     'returned_fisicas_manual' => 0,
                 ];
+
+            $paymentFieldsSet = $this->sellerLiquidationPaymentFields(
+                $tipoDevolucion,
+                $sellerId,
+                $lotteryId,
+                (float) $totalLiquidation,
+                [],
+                $tipoDevolucion === 'vendedor'
+            );
 
             return response()->json([
                 'success' => true,
@@ -5603,13 +5668,13 @@ class DevolutionsController extends Controller
                         'price_per_participation' => $pricePerParticipation,
                         'liquidation' => $totalLiquidation
                     ]]
-                ], $this->sellerLiquidationPaymentFields(
-                    $tipoDevolucion,
-                    $sellerId,
-                    $lotteryId,
+                ], $paymentFieldsSet, self::buildEconomicBreakdownFields(
+                    $playedExactSet,
+                    $donationSet,
                     (float) $totalLiquidation,
-                    [],
-                    $tipoDevolucion === 'vendedor'
+                    (float) ($paymentFieldsSet['registered_payments'] ?? 0),
+                    $lotteryForSet,
+                    $tipoDevolucion
                 )), $tipoDevolucion, (int) $lotteryId, [(int) $setId]),
             ]);
         }
@@ -5647,6 +5712,8 @@ class DevolutionsController extends Controller
                     $totalFisicas = (clone $baseQueryReserve)->whereRaw("(participation_code IS NULL OR participation_code NOT LIKE '1D/%')")->count();
                     $totalDigitales = (clone $baseQueryReserve)->whereRaw("participation_code LIKE '1D/%'")->count();
                     $ventasRegistradas = (clone $baseQueryReserve)->sold()->count();
+                    $digitalesVendidasCount = (clone $baseQueryReserve)->sold()->whereRaw("participation_code LIKE '1D/%'")->count();
+                    $fisicasVendidasCount = max(0, $ventasRegistradas - $digitalesVendidasCount);
                     $devueltas = (clone $baseQueryReserve)->where('status', 'devuelta')->count();
                     $disponibles = (clone $baseQueryReserve)->whereIn('status', ['disponible', 'asignada'])->count();
 
@@ -5656,6 +5723,8 @@ class DevolutionsController extends Controller
                         ->get();
                     $setIdsFromSelected = $participations->pluck('set_id')->unique()->toArray();
                     $totalLiquidation = 0.0;
+                    $playedExactOp = 0.0;
+                    $donationOp = 0.0;
                     $totalReturnedThisOp = 0;
                     $totalRemainingWithSeller = 0;
                     $idsToReturn = $participations->pluck('id')->toArray();
@@ -5678,6 +5747,8 @@ class DevolutionsController extends Controller
                                 ->count();
                             $remainingWithSeller = max(0, $totalSellerInSet - $returnedInSet);
                             $totalLiquidation += $remainingWithSeller * $price;
+                            $playedExactOp += $remainingWithSeller * (float) ($set->played_amount ?? 0);
+                            $donationOp += $remainingWithSeller * (float) ($set->donation_amount ?? 0);
                             $totalRemainingWithSeller += $remainingWithSeller;
                         } else {
                             // Físicas: las que quedan (no devueltas en esta operación). Digitales: SOLO las vendidas (precio según LOTTERY_DONATION_RECIPIENT)
@@ -5697,12 +5768,16 @@ class DevolutionsController extends Controller
                                 ->sold()
                                 ->whereRaw("participation_code LIKE '1D/%'")
                                 ->count();
-                            $totalLiquidation += ($toLiquidateFisicas + $digitalesVendidasInSet) * $price;
+                            $qtyOp = $toLiquidateFisicas + $digitalesVendidasInSet;
+                            $totalLiquidation += $qtyOp * $price;
+                            $playedExactOp += $qtyOp * (float) ($set->played_amount ?? 0);
+                            $donationOp += $qtyOp * (float) ($set->donation_amount ?? 0);
                         }
                         $totalReturnedThisOp += $returnedInSet;
                     }
+                    $lotteryForOp = Lottery::find((int) $lotteryId, ['id', 'ticket_price']);
                     if ($tipoDevolucion !== 'vendedor') {
-                        $totalLiquidation = self::roundUpToDecimo($totalLiquidation, Lottery::find((int) $lotteryId, ['id', 'ticket_price']));
+                        $totalLiquidation = self::roundUpToDecimo($totalLiquidation, $lotteryForOp);
                     }
 
                     if ($tipoDevolucion !== 'vendedor') {
@@ -5719,6 +5794,27 @@ class DevolutionsController extends Controller
                             'returned_fisicas_manual' => $totalReturnedThisOp,
                         ];
                     }
+                    $paymentFieldsOp = $tipoDevolucion === 'vendedor'
+                        ? $this->sellerLiquidationPaymentFields(
+                            $tipoDevolucion,
+                            $sellerId,
+                            $lotteryId,
+                            (float) $totalLiquidation,
+                            $idsToReturn,
+                            true,
+                            $reserveId ? $this->reserveIdsForInventoryPool((int) $reserveId) : null
+                        )
+                        : (function () use ($entityId, $lotteryId, $reserveId, $totalLiquidation) {
+                            $reserveIdsPool = $this->reserveIdsForInventoryPool((int) $reserveId);
+                            $paid = $this->entityAdministrationNetPaid((int) $entityId, (int) $lotteryId, $reserveIdsPool);
+
+                            return [
+                                'registered_payments' => $paid,
+                                'total_to_pay' => max(0, round((float) $totalLiquidation - $paid, 2)),
+                                'refund_to_seller' => 0.0,
+                            ];
+                        })();
+
                     return response()->json([
                         'success' => true,
                         'summary' => $this->appendSpecialPrizeSummaryFields(array_merge([
@@ -5726,35 +5822,24 @@ class DevolutionsController extends Controller
                             'total_fisicas' => $totalFisicas,
                             'total_digitales' => $totalDigitales,
                             'ventas_registradas' => $ventasRegistradas,
+                            'fisicas_vendidas' => $fisicasVendidasCount,
+                            'digitales_vendidas' => $digitalesVendidasCount,
                             'sold_participations' => $ventasRegistradas,
                             'returned_participations' => $summaryCounts['returned_participations'],
                             'returned_digitales_auto' => $summaryCounts['returned_digitales_auto'],
                             'returned_fisicas_manual' => $summaryCounts['returned_fisicas_manual'],
                             'available_participations' => $summaryCounts['available_participations'],
-                    'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
+                            'available_participations_list' => $summaryCounts['available_participations_list'] ?? [],
                             'total_liquidation' => $totalLiquidation,
                             'sets_info' => [],
-                        ], $tipoDevolucion === 'vendedor'
-                            ? $this->sellerLiquidationPaymentFields(
-                                $tipoDevolucion,
-                                $sellerId,
-                                $lotteryId,
-                                (float) $totalLiquidation,
-                                $idsToReturn,
-                                true,
-                                $reserveId ? $this->reserveIdsForInventoryPool((int) $reserveId) : null
-                            )
-                            : (function () use ($entityId, $lotteryId, $reserveId, $totalLiquidation) {
-                                $reserveIdsPool = $this->reserveIdsForInventoryPool((int) $reserveId);
-                                $paid = $this->entityAdministrationNetPaid((int) $entityId, (int) $lotteryId, $reserveIdsPool);
-
-                                return [
-                                    'registered_payments' => $paid,
-                                    'total_to_pay' => max(0, round((float) $totalLiquidation - $paid, 2)),
-                                    'refund_to_seller' => 0.0,
-                                ];
-                            })()
-                        ), $tipoDevolucion, (int) $lotteryId, $setIdsReserve),
+                        ], $paymentFieldsOp, self::buildEconomicBreakdownFields(
+                            $playedExactOp,
+                            $donationOp,
+                            (float) $totalLiquidation,
+                            (float) ($paymentFieldsOp['registered_payments'] ?? 0),
+                            $lotteryForOp,
+                            $tipoDevolucion
+                        )), $tipoDevolucion, (int) $lotteryId, $setIdsReserve),
                     ]);
                 }
             }
@@ -5775,6 +5860,8 @@ class DevolutionsController extends Controller
         $totalSold = 0;
         $totalReturned = 0;
         $totalLiquidation = 0;
+        $playedExactFallback = 0.0;
+        $donationFallback = 0.0;
         $totalSellerParticipations = 0;   // solo para vendedor: total asignadas al vendedor en el set
         $totalRemainingWithSeller = 0;     // solo para vendedor: las que quedan a liquidar
 
@@ -5817,6 +5904,8 @@ class DevolutionsController extends Controller
                     ->count();
                 $remainingWithSeller = max(0, $totalSellerInSet - $returnedInSet);
                 $setLiquidation = $remainingWithSeller * $pricePerParticipation;
+                $playedExactFallback += $remainingWithSeller * (float) ($set->played_amount ?? 0);
+                $donationFallback += $remainingWithSeller * (float) ($set->donation_amount ?? 0);
                 $soldInSet = $remainingWithSeller;
                 $totalSellerParticipations += $totalSellerInSet;
                 $totalRemainingWithSeller += $remainingWithSeller;
@@ -5839,7 +5928,10 @@ class DevolutionsController extends Controller
                     ->whereRaw("participation_code LIKE '1D/%'")
                     ->count();
                 $soldInSet = $allInSet - $returnedInSet;
-                $setLiquidation = ($toLiquidateFisicas + $digitalesVendidasInSet) * $pricePerParticipation;
+                $qtyFallback = $toLiquidateFisicas + $digitalesVendidasInSet;
+                $setLiquidation = $qtyFallback * $pricePerParticipation;
+                $playedExactFallback += $qtyFallback * (float) ($set->played_amount ?? 0);
+                $donationFallback += $qtyFallback * (float) ($set->donation_amount ?? 0);
             }
 
             Log::info("Set $setId stats:", [
@@ -5875,6 +5967,20 @@ class DevolutionsController extends Controller
         // Devolución vendedor: mostrar total del vendedor en el set (ej. 100), no solo las devueltas
         $totalParticipationsDisplay = $tipoDevolucion === 'vendedor' ? $totalSellerParticipations : $totalParticipations;
 
+        $lotteryForFallback = Lottery::find((int) $lotteryId, ['id', 'ticket_price']);
+        if ($tipoDevolucion !== 'vendedor') {
+            $totalLiquidation = self::roundUpToDecimo((float) $totalLiquidation, $lotteryForFallback);
+        }
+
+        $paymentFieldsFallback = $this->sellerLiquidationPaymentFields(
+            $tipoDevolucion,
+            $sellerId,
+            $lotteryId,
+            (float) $totalLiquidation,
+            $participations->pluck('id')->map(fn ($id) => (int) $id)->all(),
+            $tipoDevolucion === 'vendedor'
+        );
+
         $summary = $this->appendSpecialPrizeSummaryFields(array_merge([
             'total_participations' => $totalParticipationsDisplay,
             'sold_participations' => $totalSold,
@@ -5883,13 +5989,13 @@ class DevolutionsController extends Controller
             'available_participations' => 0,
             'total_liquidation' => $totalLiquidation,
             'sets_info' => $setsInfo,
-        ], $this->sellerLiquidationPaymentFields(
-            $tipoDevolucion,
-            $sellerId,
-            $lotteryId,
+        ], $paymentFieldsFallback, self::buildEconomicBreakdownFields(
+            $playedExactFallback,
+            $donationFallback,
             (float) $totalLiquidation,
-            $participations->pluck('id')->map(fn ($id) => (int) $id)->all(),
-            $tipoDevolucion === 'vendedor'
+            (float) ($paymentFieldsFallback['registered_payments'] ?? 0),
+            $lotteryForFallback,
+            $tipoDevolucion
         )), $tipoDevolucion, (int) $lotteryId, $setIds);
 
         Log::info('Final summary:', $summary);
@@ -6250,12 +6356,15 @@ class DevolutionsController extends Controller
     /**
      * El vendedor online acepta desde la App su devolución registrada.
      */
-    public function apiAcceptDevolution(int $id): JsonResponse
+    public function apiAcceptDevolution(int $id, Request $request): JsonResponse
     {
         /** @var \App\Models\User|null $user */
         $user = auth()->user();
         if (! $user) {
             return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
         }
 
         $devolution = Devolution::with('seller')->findOrFail($id);
@@ -6382,12 +6491,15 @@ class DevolutionsController extends Controller
     /**
      * El vendedor online acepta desde la App un ingreso parcial / liquidación.
      */
-    public function apiAcceptSellerSettlement(int $id): JsonResponse
+    public function apiAcceptSellerSettlement(int $id, Request $request): JsonResponse
     {
         /** @var \App\Models\User|null $user */
         $user = auth()->user();
         if (! $user) {
             return response()->json(['success' => false, 'message' => 'No autenticado.'], 401);
+        }
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
         }
 
         $ss = SellerSettlement::with(['seller.entities', 'payments'])->findOrFail($id);

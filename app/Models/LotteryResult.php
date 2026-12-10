@@ -23,6 +23,9 @@ class LotteryResult extends Model
         'extracciones_dos_cifras',
         'reintegros',
         'pedreas',
+        'official_list_pdf_path',
+        'official_list_pdf_url',
+        'official_list_pdf_downloaded_at',
         'results_date',
         'is_published'
     ];
@@ -40,6 +43,7 @@ class LotteryResult extends Model
         'extracciones_dos_cifras' => 'array',
         'reintegros' => 'array',
         'pedreas' => 'array',
+        'official_list_pdf_downloaded_at' => 'datetime',
         'results_date' => 'datetime',
         'is_published' => 'boolean',
     ];

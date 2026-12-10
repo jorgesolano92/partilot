@@ -322,6 +322,14 @@
                                                                         <button type="button" class="btn btn-sm btn-outline-info" onclick="showPrizeDetails('{{ $result->winning_number }}', {{ json_encode($result->winning_categories) }}, {{ $decimosDeEsteSet }}, {{ $result->premio_por_decimo }}, {{ $result->premio_por_participacion }})">
                                                                             <i class="ri-eye-line"></i>
                                                                         </button>
+                                                                        @if(!$scrutiny->is_saved)
+                                                                            <button type="button"
+                                                                                class="btn btn-sm btn-outline-warning ms-1"
+                                                                                title="Corregir número o importe (bajo responsabilidad)"
+                                                                                onclick="openAdjustResultModal({{ $result->id }}, '{{ $result->winning_number }}', {{ (float) $result->premio_por_decimo }}, {{ (int) $result->total_participations }}, {{ (float) ($resultSet->played_amount ?? 0) }}, {{ (float) ($lottery->ticket_price ?? 0) }})">
+                                                                                <i class="ri-edit-line"></i> Corregir
+                                                                            </button>
+                                                                        @endif
                                                                     </div>
                                                                 </div>
                                                         </td>
@@ -473,7 +481,118 @@ function formatCurrency(amount) {
         currency: 'EUR'
     }).format(amount);
 }
+
+let adjustModalContext = {
+    participations: 0,
+    playedAmount: 0,
+    ticketPrice: 0
+};
+
+function openAdjustResultModal(detailedResultId, winningNumber, premioPorDecimo, participations, playedAmount, ticketPrice) {
+    const form = document.getElementById('adjustDetailedResultForm');
+    if (!form) return;
+
+    const actionTemplate = form.getAttribute('data-action-template');
+    form.action = actionTemplate.replace('__DETAIL_ID__', String(detailedResultId));
+
+    document.getElementById('adjustWinningNumber').value = winningNumber || '';
+    document.getElementById('adjustPremioPorDecimo').value = Number(premioPorDecimo || 0).toFixed(2);
+    document.getElementById('adjustReason').value = '';
+    document.getElementById('adjustConfirmationWord').value = '';
+    document.getElementById('adjustSubmitBtn').disabled = true;
+
+    adjustModalContext = {
+        participations: Number(participations || 0),
+        playedAmount: Number(playedAmount || 0),
+        ticketPrice: Number(ticketPrice || 0)
+    };
+    updateAdjustPreview();
+
+    new bootstrap.Modal(document.getElementById('adjustDetailedResultModal')).show();
+}
+
+function updateAdjustPreview() {
+    const premioDecimo = parseFloat(document.getElementById('adjustPremioPorDecimo').value || '0');
+    let premioPart = premioDecimo;
+    if (adjustModalContext.ticketPrice > 0 && adjustModalContext.playedAmount > 0) {
+        premioPart = premioDecimo * (adjustModalContext.playedAmount / adjustModalContext.ticketPrice);
+    }
+    premioPart = Math.round(premioPart * 100) / 100;
+    const total = Math.round(premioPart * adjustModalContext.participations * 100) / 100;
+    document.getElementById('adjustPreviewText').textContent =
+        `Premio/participación estimado: ${formatCurrency(premioPart)} · Total línea (${adjustModalContext.participations} part.): ${formatCurrency(total)}`;
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const wordInput = document.getElementById('adjustConfirmationWord');
+    const submitBtn = document.getElementById('adjustSubmitBtn');
+    const premioInput = document.getElementById('adjustPremioPorDecimo');
+    if (wordInput && submitBtn) {
+        wordInput.addEventListener('input', function() {
+            submitBtn.disabled = wordInput.value.trim() !== 'CONFIRMAR';
+        });
+    }
+    if (premioInput) {
+        premioInput.addEventListener('input', updateAdjustPreview);
+    }
+});
 </script>
+
+@if(!$scrutiny->is_saved)
+<!-- Modal para corregir número o importe en borrador de escrutinio -->
+<div class="modal fade" id="adjustDetailedResultModal" tabindex="-1" aria-labelledby="adjustDetailedResultModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form id="adjustDetailedResultForm"
+                  method="POST"
+                  data-action-template="{{ route('lottery.adjust-detailed-result', [$lottery->id, '__DETAIL_ID__']) }}">
+                @csrf
+                <div class="modal-header bg-warning-subtle">
+                    <h5 class="modal-title" id="adjustDetailedResultModalLabel">
+                        <i class="ri-alert-line text-warning me-1"></i>
+                        Corregir resultado (bajo responsabilidad)
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-warning small">
+                        <strong>Atención:</strong> Estás modificando resultados oficiales antes de confirmar el escrutinio. Esta acción quedará registrada en auditoría (usuario, IP, fecha y valores anterior/nuevo) y enviará un aviso automático al SuperAdmin.
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="adjustWinningNumber" class="form-label fw-semibold">Número premiado (5 dígitos)</label>
+                        <input type="text" class="form-control" id="adjustWinningNumber" name="winning_number" maxlength="5" pattern="\d{1,5}" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="adjustPremioPorDecimo" class="form-label fw-semibold">Premio por décimo (€)</label>
+                        <input type="number" step="0.01" min="0" class="form-control" id="adjustPremioPorDecimo" name="premio_por_decimo" required>
+                        <div class="form-text" id="adjustPreviewText"></div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="adjustReason" class="form-label fw-semibold">Motivo de la corrección (opcional)</label>
+                        <textarea class="form-control" id="adjustReason" name="reason" rows="2" maxlength="1000" placeholder="Ej. Error en dígito o importe detectado en lista oficial"></textarea>
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="adjustConfirmationWord" class="form-label fw-semibold text-danger">
+                            Escribe <code>CONFIRMAR</code> para aplicar este cambio:
+                        </label>
+                        <input type="text" class="form-control" id="adjustConfirmationWord" name="confirmation_word" autocomplete="off" placeholder="CONFIRMAR" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" id="adjustSubmitBtn" class="btn btn-warning fw-semibold" disabled>
+                        Guardar corrección
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endif
 
 <style>
 @media print {

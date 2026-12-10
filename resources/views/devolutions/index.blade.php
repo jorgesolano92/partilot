@@ -375,23 +375,16 @@
                                                         @endunless
                                                     @elseif($canManageEconomicEntries)
                                                         @if($row['economic_enabled'])
-                                                            <button type="button"
-                                                                class="pl-row-action-btn btn-economic-entries"
-                                                                data-entity-id="{{ $row['entity_id'] }}"
-                                                                data-lottery-id="{{ $row['lottery_id'] }}"
-                                                                data-reserve-id="{{ $row['anchor_reserve_id'] }}"
-                                                                data-entity-name="{{ $row['entity_name'] }}"
-                                                                data-lottery-name="{{ $row['lottery_name'] }}"
-                                                                data-numero-label="{{ $row['numero_label'] }}"
-                                                                data-saldo="{{ $row['saldo'] }}"
-                                                                title="Apuntes económicos">
+                                                            <a href="{{ route('devolutions.create', ['entity_id' => $row['entity_id'], 'lottery_id' => $row['lottery_id'], 'reserve_id' => $row['anchor_reserve_id'], 'tipo' => 'administracion', 'step' => 'liquidacion']) }}"
+                                                                class="pl-row-action-btn"
+                                                                title="Liquidación económica">
                                                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                                     <path d="M9 6h6l-1 3h-4L9 6z"/>
                                                                     <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
                                                                     <path d="M12 12v5"/>
                                                                     <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
                                                                 </svg>
-                                                            </button>
+                                                            </a>
                                                         @else
                                                             <span class="pl-row-action-btn is-disabled" title="Liquidación completada">
                                                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

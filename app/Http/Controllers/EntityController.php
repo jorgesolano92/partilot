@@ -454,7 +454,11 @@ class EntityController extends Controller
             ->with(
                 'success',
                 'Entidad creada. Se ha enviado el contrato marco al email del firmante autorizado. Cuando firme, se notificará al gestor responsable; el acceso al panel de la entidad se enviará después de que el gestor acepte el cargo.'
-            );
+            )
+            ->with('entity_created_modal', [
+                'entity_name' => $entity->name,
+                'manager_email' => $managerUser->email,
+            ]);
     }
 
     /**
@@ -1044,12 +1048,13 @@ class EntityController extends Controller
                 return true;
             }
 
-            // Mostrar siempre el gestor principal aunque sea la cuenta panel de la entidad.
-            if ($m->is_primary) {
-                return true;
+            // La cuenta panel de la entidad (nombre = entidad) no es un gestor persona:
+            // ocultarla en Gestores aunque legacy la tenga como is_primary.
+            if ($u->panel_account_type === 'entity' && (int) $u->panel_account_id === (int) $entity->id) {
+                return false;
             }
 
-            return ! ($u->panel_account_type === 'entity' && (int) $u->panel_account_id === (int) $entity->id);
+            return true;
         })->values();
 
         $entityPanelUser = User::where('panel_account_type', 'entity')

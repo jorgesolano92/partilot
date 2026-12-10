@@ -437,4 +437,41 @@ function deleteItem(type, id, forceWord) {
 }
 </script>
 
+@if(session('set_created_modal'))
+@php
+  $scm = session('set_created_modal');
+@endphp
+<div class="modal fade" id="setCreatedModal" tabindex="-1" aria-labelledby="setCreatedModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered" style="max-width: 460px;">
+    <div class="modal-content border-0 text-center" style="border-radius: 26px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); padding: 12px 16px;">
+      <div class="modal-body px-4 py-4">
+        <h3 class="fw-bold text-dark mb-3" id="setCreatedModalLabel" style="font-size: 25px; line-height: 1.2;">Set de participaciones<br>generado con éxito</h3>
+        <p class="text-dark mb-3" style="font-size: 15px; line-height: 1.5;">
+          Has creado correctamente un nuevo set de participaciones
+        </p>
+        <div class="mb-4" style="font-size: 15px; line-height: 1.7; color: #1e293b;">
+          <div>Entidad: <strong>{{ $scm['entity_name'] }}</strong></div>
+          <div>Nombre del set: <strong>{{ $scm['set_name'] }}</strong></div>
+          <div>Importe jugado: <strong>{{ $scm['played_amount'] }}€</strong> (por número)</div>
+          <div>Importe donativo: <strong>{{ $scm['donation_amount'] }}€</strong></div>
+          <div>Cantidad de Participaciones: <strong>{{ $scm['total_participations'] }}</strong></div>
+          <div>Tipo: <strong>{{ $scm['type_label'] }}</strong></div>
+        </div>
+        <button type="button" data-bs-dismiss="modal"
+                class="btn fw-bold text-dark px-5 py-2"
+                style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; min-width: 220px; font-size: 15px;">
+          Aceptar
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const el = document.getElementById('setCreatedModal');
+  if (el) new bootstrap.Modal(el).show();
+});
+</script>
+@endif
+
 @endsection

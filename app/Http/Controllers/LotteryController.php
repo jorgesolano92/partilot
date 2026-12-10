@@ -8,7 +8,6 @@ use App\Models\Administration;
 use App\Models\LotteryResult;
 use App\Jobs\NotifyLotteryResultsPublishedJob;
 use App\Services\EntityLotteryPrizeService;
-use App\Services\LotteryResultsFetchService;
 use App\Services\NavidadScrapingService;
 use App\Support\LotteryPanelAccess;
 use App\Rules\ValidCalendarDate;
@@ -23,10 +22,6 @@ class LotteryController extends Controller
 
     /** @var array{ok: bool, warning: ?string, kept_existing: bool, count: int, sources: array}|null */
     private ?array $lastPedreasFetchMeta = null;
-
-    public function __construct(
-        private LotteryResultsFetchService $lotteryResultsFetch
-    ) {}
 
     /**
      * Mostrar lista de sorteos
@@ -503,41 +498,27 @@ class LotteryController extends Controller
         try {
             $request->validate([
                 'lottery_id' => 'required|integer|exists:lotteries,id',
-                'api_url' => 'required|url'
+                'api_url' => 'nullable|url'
             ]);
 
             $lottery = Lottery::findOrFail($request->lottery_id);
+            $syncService = app(\App\Services\LotteryResultSyncService::class);
+            $res = $syncService->syncSingleLottery(
+                $lottery,
+                $request->input('api_url'),
+                auth()->id()
+            );
 
-            // Realizar petición a la API
-            $response = Http::withOptions(['verify' => config('app.http_verify_ssl')])
-                ->timeout(30)
-                ->get($request->api_url);
-
-            if (!$response->successful()) {
+            if (!$res['ok']) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Error al obtener datos de la API: ' . $response->status()
-                ], 400);
-            }
-
-            $data = $response->json();
-
-            // Verificar si ya existe un resultado para este sorteo
-            $existingResult = LotteryResult::where('lottery_id', $lottery->id)->first();
-
-            if ($existingResult) {
-                // Actualizar resultado existente
-                $this->updateLotteryResult($existingResult, $data);
-                $message = 'Resultados actualizados exitosamente';
-            } else {
-                // Crear nuevo resultado
-                $this->createLotteryResult($lottery, $data);
-                $message = 'Resultados guardados exitosamente';
+                    'message' => $res['message'],
+                ], 404);
             }
 
             return response()->json([
                 'success' => true,
-                'message' => $message,
+                'message' => $res['message'],
                 'lottery_id' => $lottery->id
             ]);
 
@@ -550,6 +531,137 @@ class LotteryController extends Controller
     }
 
     /**
+     * Importar resultados de un sorteo pegando el JSON oficial de SELAE desde el navegador.
+     */
+    public function importResultsFromJson(Request $request)
+    {
+        try {
+            $request->validate([
+                'lottery_id' => 'required|integer|exists:lotteries,id',
+                'raw_json' => 'required|string|min:10',
+            ]);
+
+            $lottery = Lottery::findOrFail($request->lottery_id);
+            $syncService = app(\App\Services\LotteryResultSyncService::class);
+            $res = $syncService->importFromJsonPayload(
+                $lottery,
+                (string) $request->input('raw_json'),
+                auth()->id()
+            );
+
+            if (!$res['ok']) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $res['message'],
+                ], 422);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => $res['message'],
+                'lottery_id' => $lottery->id,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Error al importar JSON: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Sirve el PDF de lista oficial almacenado en el panel o intenta descargarlo de SELAE al momento.
+     */
+    public function downloadOfficialListPdf(Lottery $lottery)
+    {
+        $result = $lottery->result;
+        if (!$result) {
+            return redirect()->back()->with('error', 'Este sorteo aún no tiene resultados.');
+        }
+
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+        if ($result->official_list_pdf_path && $disk->exists($result->official_list_pdf_path)) {
+            $fullPath = $disk->path($result->official_list_pdf_path);
+
+            return response()->file($fullPath, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="' . basename($fullPath) . '"',
+            ]);
+        }
+
+        $syncService = app(\App\Services\LotteryResultSyncService::class);
+        $downloaded = $syncService->downloadAndStoreOfficialListPdf($lottery, $result);
+
+        if ($downloaded['ok'] && !empty($downloaded['path']) && $disk->exists($downloaded['path'])) {
+            $fullPath = $disk->path($downloaded['path']);
+
+            return response()->file($fullPath, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="' . basename($fullPath) . '"',
+            ]);
+        }
+
+        $fallbackUrl = $downloaded['url'] ?? $syncService->buildOfficialListPdfUrl($lottery);
+        if ($fallbackUrl) {
+            return redirect()->away($fallbackUrl);
+        }
+
+        return redirect()->back()->with('error', $downloaded['message'] ?? 'No se pudo obtener la lista oficial PDF.');
+    }
+
+    /**
+     * Descarga desde SELAE o guarda un PDF de lista oficial subido manualmente.
+     */
+    public function syncOfficialListPdf(Request $request, Lottery $lottery)
+    {
+        $result = $lottery->result;
+        if (!$result) {
+            return redirect()->back()->with('error', 'Primero deben existir resultados para este sorteo.');
+        }
+
+        $syncService = app(\App\Services\LotteryResultSyncService::class);
+
+        if ($request->hasFile('official_list_pdf_file')) {
+            $request->validate([
+                'official_list_pdf_file' => 'required|file|mimes:pdf|max:15360',
+            ]);
+            $file = $request->file('official_list_pdf_file');
+            $syncService->storeUploadedOfficialListPdf(
+                $result,
+                (string) file_get_contents($file->getRealPath()),
+                (string) $file->getClientOriginalName()
+            );
+
+            return redirect()->back()->with('success', 'Lista oficial PDF guardada en base de datos y almacenamiento.');
+        }
+
+        $res = $syncService->downloadAndStoreOfficialListPdf($lottery, $result);
+        if ($res['ok']) {
+            return redirect()->back()->with('success', $res['message']);
+        }
+
+        return redirect()->back()->with('error', $res['message'] . ' Puedes abrir la URL oficial en tu navegador y subir el PDF manualmente.');
+    }
+
+    /**
+     * Fuerza manualmente la generación/actualización de borradores de escrutinio para todas las administraciones del sorteo.
+     */
+    public function generateDraftScrutinies(Lottery $lottery)
+    {
+        if (!$lottery->result) {
+            return redirect()->back()->with('error', 'El sorteo aún no tiene resultados publicados.');
+        }
+
+        $count = app(LotteryScrutinyController::class)
+            ->generateDraftScrutiniesForLottery($lottery, auth()->id());
+
+        return redirect()->back()->with(
+            'success',
+            "Borradores de escrutinio generados/actualizados para {$count} " . ($count === 1 ? 'administración' : 'administraciones') . '.'
+        );
+    }
+
+    /**
      * Obtener resultados específicos de un sorteo desde la API
      */
     public function fetchSpecificResults(Request $request)
@@ -557,36 +669,125 @@ class LotteryController extends Controller
         try {
             $request->validate([
                 'lottery_id' => 'required|integer|exists:lotteries,id',
-                'api_url' => 'required|url',
+                'api_url' => 'required|url'
             ]);
 
             $lottery = Lottery::findOrFail($request->lottery_id);
-            $result = $this->lotteryResultsFetch->fetchAndPersist(
-                $lottery,
-                $request->api_url,
-                auth()->id()
-            );
 
-            if (! ($result['success'] ?? false)) {
-                $status = ! empty($result['skipped']) ? 404 : 400;
+            // Realizar petición a la API
+            $response = Http::withOptions(['verify' => config('app.http_verify_ssl')])
+            ->withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+                'Accept' => 'application/json, text/plain, */*',
+                'Accept-Language' => 'es-ES,es;q=0.9,en;q=0.8',
+                'Accept-Encoding' => 'gzip, deflate, br',
+                'Connection' => 'keep-alive',
+                'Upgrade-Insecure-Requests' => '1',
+            ])
+            ->timeout(30)
+            ->get(html_entity_decode($request->api_url));
 
+            if (!$response->successful()) {
                 return response()->json([
                     'success' => false,
-                    'message' => $result['message'] ?? 'No se pudieron obtener resultados',
-                ], $status);
+                    'message' => 'Error al obtener datos de la API: ' . $response->status()
+                ], 400);
+            }
+
+            $data = $response->json();
+
+            // return response()->json($data,422);
+
+            // Filtrar por el número de sorteo específico
+            $filteredData = null;
+            if (is_array($data)) {
+                // Extraer el número de sorteo del name (formato: "102/25" -> "102")
+                $nameParts = explode('/', $lottery->name);
+                $lotteryNumSorteo = isset($nameParts[0]) ? ltrim($nameParts[0], '0') : '';
+                
+                \Log::info("Buscando sorteo - Lottery name: {$lottery->name}, Num sorteo extraído: {$lotteryNumSorteo}");
+                \Log::info("Total sorteos en respuesta: " . count($data));
+                
+                foreach ($data as $sorteo) {
+                    // Comparar el num_sorteo del JSON con el número extraído del name
+                    $jsonNumSorteo = isset($sorteo['num_sorteo']) ? ltrim($sorteo['num_sorteo'], '0') : '';
+                    
+                    \Log::info("Comparando - JSON num_sorteo: '{$jsonNumSorteo}' vs Lottery num_sorteo: '{$lotteryNumSorteo}'");
+                    
+                    if ($jsonNumSorteo == $lotteryNumSorteo) {
+                        $filteredData = $sorteo;
+                        \Log::info("¡Sorteo encontrado! num_sorteo: {$jsonNumSorteo}");
+                        break;
+                    }
+                }
+            }
+
+            if (!$filteredData || !isset($filteredData['primerPremio']['decimo'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No se encontraron resultados para el sorteo número ' . $lottery->name
+                ], 404);
+            }
+
+            // Verificar si ya existe un resultado para este sorteo
+            $existingResult = LotteryResult::where('lottery_id', $lottery->id)->first();
+
+            if ($existingResult) {
+                // Actualizar resultado existente
+                \Log::info("Actualizando resultados para sorteo: " . $lottery->name . " (ID: " . $lottery->id . ")");
+                $this->updateLotteryResult($existingResult, $filteredData);
+                $message = 'Resultados actualizados exitosamente';
+            } else {
+                // Crear nuevo resultado
+                \Log::info("Creando nuevos resultados para sorteo: " . $lottery->name . " (ID: " . $lottery->id . ")");
+                $this->createLotteryResult($lottery, $filteredData);
+                $message = 'Resultados guardados exitosamente';
+            }
+
+            // Obtener los datos guardados de la base de datos para incluir las pedreas
+            $savedResult = LotteryResult::where('lottery_id', $lottery->id)->first();
+            
+            $responseData = $filteredData; // Datos originales de la API
+
+            if (isset($responseData['extraccionesDeCincoCifras'])) {
+                $responseData['extraccionesDeCincoCifras'] = $this->removeDuplicateExtractions($responseData['extraccionesDeCincoCifras']);
+            }
+
+            $pedreasMeta = $this->lastPedreasFetchMeta ?? [
+                'ok' => true,
+                'warning' => null,
+                'kept_existing' => false,
+                'count' => 0,
+                'sources' => [],
+            ];
+            
+            if ($savedResult) {
+                // Agregar las pedreas a la respuesta si existen
+                if (!empty($savedResult->pedreas)) {
+                    $responseData['pedreas'] = $savedResult->pedreas;
+                    $pedreasMeta['count'] = count($savedResult->pedreas);
+                    \Log::info("Pedreas agregadas a la respuesta: " . count($savedResult->pedreas) . " elementos");
+                } else {
+                    \Log::info("No hay pedreas en el resultado guardado");
+                }
+            }
+
+            if (!empty($pedreasMeta['warning'])) {
+                $message .= '. ' . $pedreasMeta['warning'];
             }
 
             return response()->json([
                 'success' => true,
-                'message' => $result['message'],
-                'lottery_id' => $result['lottery_id'],
-                'data' => $result['data'] ?? null,
-                'pedreas_meta' => $result['pedreas_meta'] ?? null,
+                'message' => $message,
+                'lottery_id' => $lottery->id,
+                'data' => $responseData,
+                'pedreas_meta' => $pedreasMeta,
             ]);
+
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Error: '.$e->getMessage(),
+                'message' => 'Error: ' . $e->getMessage()
             ], 500);
         }
     }
@@ -628,6 +829,12 @@ class LotteryController extends Controller
 
         LotteryResult::create($resultData);
 
+        try {
+            app(LotteryScrutinyController::class)->generateDraftScrutiniesForLottery($lottery, auth()->id());
+        } catch (\Throwable $e) {
+            \Log::warning('Error generando borradores tras createLotteryResult: ' . $e->getMessage());
+        }
+
         NotifyLotteryResultsPublishedJob::dispatch($lottery->id, auth()->id());
     }
 
@@ -665,6 +872,12 @@ class LotteryController extends Controller
         $updateData['pedreas'] = $this->resolvePedreasForNavidad($data, $result->pedreas ?? []);
 
         $result->update($updateData);
+
+        try {
+            app(LotteryScrutinyController::class)->generateDraftScrutiniesForLottery($result->lottery, auth()->id());
+        } catch (\Throwable $e) {
+            \Log::warning('Error generando borradores tras updateLotteryResult: ' . $e->getMessage());
+        }
 
         NotifyLotteryResultsPublishedJob::dispatch((int) $result->lottery_id, auth()->id());
     }
@@ -1055,6 +1268,12 @@ class LotteryController extends Controller
                 // Crear nuevo resultado
                 LotteryResult::create($resultData);
                 $message = 'Resultados guardados exitosamente';
+            }
+
+            try {
+                app(LotteryScrutinyController::class)->generateDraftScrutiniesForLottery($lottery, auth()->id());
+            } catch (\Throwable $e) {
+                \Log::warning('Error generando borradores tras saveResults: ' . $e->getMessage());
             }
 
             return response()->json([

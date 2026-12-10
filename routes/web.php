@@ -458,6 +458,13 @@ Route::group(['prefix' => 'entity-prize-funds', 'as' => 'entity-prize-funds.'], 
     Route::get('/{prizeFund}/pdf', [\App\Http\Controllers\EntityPrizeFundsController::class, 'downloadPdf'])->name('pdf');
 });
 
+Route::group(['prefix' => 'pago-ventanilla', 'as' => 'counter-payments.'], function () {
+    Route::get('/', [\App\Http\Controllers\CounterPrizePaymentsController::class, 'index'])->name('index');
+    Route::post('/resolve', [\App\Http\Controllers\CounterPrizePaymentsController::class, 'resolve'])->name('resolve');
+    Route::post('/pay', [\App\Http\Controllers\CounterPrizePaymentsController::class, 'pay'])->name('pay');
+    Route::post('/payments/{payment}/cancel', [\App\Http\Controllers\CounterPrizePaymentsController::class, 'cancel'])->name('cancel');
+});
+
 Route::group(['prefix' => 'entities'], function() {
     //
     Route::get('/', [EntityController::class, 'index'])->name('entities.index');
@@ -586,6 +593,7 @@ Route::group(['prefix' => 'lottery'], function() {
     Route::get('/scrutiny/{lottery}', [LotteryScrutinyController::class, 'show'])->name('lottery.scrutiny');
     Route::post('/scrutiny/{lottery}/process', [LotteryScrutinyController::class, 'process'])->name('lottery.process-scrutiny');
     Route::post('/scrutiny/{lottery}/save', [LotteryScrutinyController::class, 'save'])->name('lottery.save-scrutiny');
+    Route::post('/scrutiny/{lottery}/detailed-result/{detailedResult}/adjust', [LotteryScrutinyController::class, 'adjustDetailedResult'])->name('lottery.adjust-detailed-result');
     Route::get('/scrutiny/{lottery}/administration/{administration}', [LotteryScrutinyController::class, 'showResults'])->name('lottery.show-administration-scrutiny');
     Route::get('/scrutiny/{lottery}/administration/{administration}/pdf', [LotteryScrutinyController::class, 'downloadPdf'])->name('lottery.scrutiny-pdf');
     Route::delete('/scrutiny/{lottery}/administration/{administration}', [LotteryScrutinyController::class, 'delete'])->name('lottery.delete-scrutiny');
@@ -594,6 +602,10 @@ Route::group(['prefix' => 'lottery'], function() {
     
     // Rutas para resultados de lotería
     Route::post('/fetch-results', [LotteryController::class, 'fetchAndSaveResults'])->name('lottery.fetch-results');
+    Route::post('/import-results-json', [LotteryController::class, 'importResultsFromJson'])->name('lottery.import-results-json');
+    Route::get('/results/{lottery}/official-list-pdf', [LotteryController::class, 'downloadOfficialListPdf'])->name('lottery.official-list-pdf');
+    Route::post('/results/{lottery}/official-list-pdf/sync', [LotteryController::class, 'syncOfficialListPdf'])->name('lottery.official-list-pdf.sync');
+    Route::post('/results/{lottery}/generate-draft-scrutinies', [LotteryController::class, 'generateDraftScrutinies'])->name('lottery.generate-draft-scrutinies');
     Route::post('/fetch-specific-results', [LotteryController::class, 'fetchSpecificResults'])->name('lottery.fetch-specific-results');
     Route::post('/save-results', [LotteryController::class, 'saveResults'])->name('lottery.save-results');
     Route::get('/results/{lottery}', [LotteryController::class, 'showResults'])->name('lottery.show-results');
@@ -635,6 +647,7 @@ Route::group(['prefix' => 'reserves', 'middleware' => 'role:super_admin,administ
     Route::delete('/destroy/{reserve}', [ReserveController::class, 'destroy'])->name('reserves.destroy');
     Route::get('/delete/{reserve}', [ReserveController::class, 'destroy'])->name('reserves.delete');
     Route::post('/change-status/{reserve}', [ReserveController::class, 'changeStatus'])->name('reserves.change-status');
+    Route::post('/{reserve}/send-receipt', [ReserveController::class, 'sendReceipt'])->name('reserves.send-receipt');
 });
 
 Route::group(['prefix' => 'sets', 'middleware' => 'role:super_admin,administration,entity'], function() {
@@ -670,6 +683,10 @@ Route::group(['prefix' => 'participations'], function() {
     Route::patch('/view/{id}/notes', [ParticipationController::class, 'updateNotes'])->name('participations.update-notes');
     Route::get('/view/{id}/seller', [ParticipationController::class, 'show_seller'])->name('participations.show-seller');
     Route::get('/book/{set_id}/{book_number}/participations', [ParticipationController::class, 'getBookParticipations'])->name('participations.book-participations');
+    Route::get('/cancel/candidates', [ParticipationController::class, 'getCancellationCandidates'])->name('participations.cancel.candidates');
+    Route::post('/cancel', [ParticipationController::class, 'cancelParticipations'])->name('participations.cancel.store');
+    Route::get('/cancel/{entity?}', [ParticipationController::class, 'showCancelPage'])->name('participations.cancel.page');
+    Route::get('/apunte/{entity?}', [ParticipationController::class, 'showApuntePage'])->name('participations.apunte.page');
     
     // Rutas para historial de actividades
     Route::get('/{id}/activity-log', [ParticipationActivityLogController::class, 'show'])->name('participations.activity-log');

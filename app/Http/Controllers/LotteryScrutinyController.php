@@ -7,7 +7,11 @@ use App\Models\LotteryResult;
 use App\Models\Administration;
 use App\Models\Entity;
 use App\Models\Reserve;
+use App\Mail\ScrutinyResultModifiedAlertMail;
 use App\Models\AdministrationLotteryScrutiny;
+use App\Models\ScrutinyDetailedResult;
+use App\Models\ScrutinyResultAuditLog;
+use App\Models\User;
 use App\Services\EntityLotteryPrizePaymentService;
 use App\Services\EntityLotteryPrizeService;
 use App\Services\Scrutiny\LotteryPrizeCalculator;
@@ -16,6 +20,8 @@ use App\Models\ScrutinyEntityResult;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use App\Models\Participation;
 use App\Models\Set;
 use App\Models\Devolution;
@@ -362,11 +368,15 @@ class LotteryScrutinyController extends Controller
      * Calcula el escrutinio de una administración y regenera sus resultados detallados.
      * Debe llamarse dentro de una transacción.
      */
-    public function runScrutiny(Lottery $lottery, int $administrationId, array $attributes = []): AdministrationLotteryScrutiny
+    public function runScrutiny(Lottery $lottery, int $administrationId, array $attributes = [], bool $bypassUserScope = false): AdministrationLotteryScrutiny
     {
         $lotteryId = $lottery->id;
 
-        $entitiesWithReserves = Entity::forUser(auth()->user())
+        $entityQuery = ($bypassUserScope || !auth()->check())
+            ? Entity::query()
+            : Entity::forUser(auth()->user());
+
+        $entitiesWithReserves = $entityQuery
             ->where('administration_id', $administrationId)
             ->whereHas('reserves', function ($query) use ($lottery) {
                 $query->where('lottery_id', $lottery->id)
@@ -414,6 +424,55 @@ class LotteryScrutinyController extends Controller
         $this->saveDetailedScrutinyResults($scrutiny, $scrutinyResultsByEntity, $lottery);
 
         return $scrutiny;
+    }
+
+    /**
+     * Genera o actualiza automáticamente el borrador de escrutinio (is_scrutinized = true, is_saved = false)
+     * para todas las administraciones con reservas confirmadas en el sorteo, respetando los ya confirmados.
+     */
+    public function generateDraftScrutiniesForLottery(Lottery $lottery, ?int $actorUserId = null): int
+    {
+        $lottery->loadMissing(['lotteryType', 'result']);
+        if (!$lottery->result) {
+            return 0;
+        }
+
+        $administrationIds = Entity::query()
+            ->whereNotNull('administration_id')
+            ->whereHas('reserves', function ($query) use ($lottery) {
+                $query->where('lottery_id', $lottery->id)
+                    ->where('status', 1);
+            })
+            ->distinct()
+            ->pluck('administration_id');
+
+        $generated = 0;
+        foreach ($administrationIds as $administrationId) {
+            $administrationId = (int) $administrationId;
+            if ($administrationId <= 0) {
+                continue;
+            }
+
+            $existing = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
+                ->where('lottery_id', $lottery->id)
+                ->first();
+
+            // Nunca sobrescribir un escrutinio ya confirmado por la Administración
+            if ($existing && $existing->is_saved) {
+                continue;
+            }
+
+            $this->runScrutiny($lottery, $administrationId, [
+                'is_scrutinized' => true,
+                'scrutinized_at' => now(),
+                'scrutinized_by' => $actorUserId,
+                'is_saved' => false,
+            ], true);
+
+            $generated++;
+        }
+
+        return $generated;
     }
 
     /**
@@ -1407,6 +1466,155 @@ class LotteryScrutinyController extends Controller
             return redirect()->back()
                 ->with('error', 'Error al guardar el escrutinio: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Permite a la Administración corregir un número o importe en su borrador de escrutinio
+     * antes de confirmarlo (is_saved = false), registrando auditoría y avisando al SuperAdmin.
+     */
+    public function adjustDetailedResult(Request $request, $lotteryId, $detailedResultId)
+    {
+        $administrationId = session('selected_administration.id');
+        if (!$administrationId) {
+            return redirect()->route('lottery.administrations')
+                ->with('error', 'Debe seleccionar una administración primero');
+        }
+
+        $administration = Administration::forUser(auth()->user())->findOrFail($administrationId);
+
+        $scrutiny = AdministrationLotteryScrutiny::where('administration_id', $administration->id)
+            ->where('lottery_id', $lotteryId)
+            ->firstOrFail();
+
+        if (!$scrutiny->is_scrutinized) {
+            return redirect()->route('lottery.scrutiny', $lotteryId)
+                ->with('error', 'El escrutinio aún no ha sido generado');
+        }
+
+        if ($scrutiny->is_saved) {
+            return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administration->id])
+                ->with('error', 'El escrutinio ya está confirmado y no puede modificarse');
+        }
+
+        $validated = $request->validate([
+            'winning_number' => ['required', 'string', 'regex:/^\d{1,5}$/'],
+            'premio_por_decimo' => ['required', 'numeric', 'min:0'],
+            'confirmation_word' => ['required', 'string', 'in:CONFIRMAR'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'winning_number.regex' => 'El número premiado debe tener entre 1 y 5 dígitos.',
+            'confirmation_word.in' => 'Debes escribir exactamente la palabra CONFIRMAR para aplicar el cambio.',
+        ]);
+
+        $detailedResult = ScrutinyDetailedResult::with('set')
+            ->where('id', $detailedResultId)
+            ->where('scrutiny_id', $scrutiny->id)
+            ->firstOrFail();
+
+        $lottery = Lottery::findOrFail($lotteryId);
+
+        $newWinningNumber = PrizeTaxService::padNumber($validated['winning_number']);
+        $newPremioPorDecimo = round((float) $validated['premio_por_decimo'], 2);
+
+        $ticketPrice = (float) ($lottery->ticket_price ?? 0);
+        $playedAmount = (float) ($detailedResult->set?->played_amount ?? 0);
+        $totalParticipations = (int) $detailedResult->total_participations;
+
+        if ($ticketPrice > 0 && $playedAmount > 0) {
+            $newPremioPorParticipacion = round($newPremioPorDecimo * ($playedAmount / $ticketPrice), 2);
+        } elseif ((float) $detailedResult->premio_por_decimo > 0) {
+            $ratio = (float) $detailedResult->premio_por_participacion / (float) $detailedResult->premio_por_decimo;
+            $newPremioPorParticipacion = round($newPremioPorDecimo * $ratio, 2);
+        } else {
+            $newPremioPorParticipacion = round($newPremioPorDecimo, 2);
+        }
+
+        $newPremioTotal = round($newPremioPorParticipacion * $totalParticipations, 2);
+
+        $auditLog = DB::transaction(function () use (
+            $scrutiny,
+            $detailedResult,
+            $lottery,
+            $administration,
+            $newWinningNumber,
+            $newPremioPorDecimo,
+            $newPremioPorParticipacion,
+            $newPremioTotal,
+            $validated,
+            $request
+        ) {
+            $log = ScrutinyResultAuditLog::create([
+                'scrutiny_id' => $scrutiny->id,
+                'detailed_result_id' => $detailedResult->id,
+                'lottery_id' => $lottery->id,
+                'administration_id' => $administration->id,
+                'entity_id' => $detailedResult->entity_id,
+                'set_id' => $detailedResult->set_id,
+                'user_id' => Auth::id(),
+                'action' => 'update_detailed_result',
+                'old_winning_number' => $detailedResult->winning_number,
+                'new_winning_number' => $newWinningNumber,
+                'old_premio_por_decimo' => $detailedResult->premio_por_decimo,
+                'new_premio_por_decimo' => $newPremioPorDecimo,
+                'old_premio_por_participacion' => $detailedResult->premio_por_participacion,
+                'new_premio_por_participacion' => $newPremioPorParticipacion,
+                'old_premio_total' => $detailedResult->premio_total,
+                'new_premio_total' => $newPremioTotal,
+                'confirmation_word' => $validated['confirmation_word'],
+                'reason' => $validated['reason'] ?? null,
+                'ip_address' => $request->ip(),
+            ]);
+
+            $categories = is_array($detailedResult->winning_categories) ? $detailedResult->winning_categories : [];
+            $categories[] = [
+                'categoria' => 'Corrección manual Administración',
+                'premio_decimo' => $newPremioPorDecimo,
+                'key' => 'manual_admin_override',
+                'updated_at' => now()->toIso8601String(),
+                'user_id' => Auth::id(),
+            ];
+
+            $detailedResult->update([
+                'winning_number' => $newWinningNumber,
+                'premio_por_decimo' => $newPremioPorDecimo,
+                'premio_por_participacion' => $newPremioPorParticipacion,
+                'premio_total' => $newPremioTotal,
+                'winning_categories' => $categories,
+            ]);
+
+            $summary = is_array($scrutiny->scrutiny_summary) ? $scrutiny->scrutiny_summary : [];
+            $summary['total_prize_amount'] = (float) ScrutinyDetailedResult::where('scrutiny_id', $scrutiny->id)->sum('premio_total');
+            $scrutiny->update(['scrutiny_summary' => $summary]);
+
+            return $log;
+        });
+
+        $auditLog->load(['lottery', 'administration', 'entity', 'user']);
+
+        // Notificar por correo a todos los SuperAdmin
+        try {
+            $superAdminEmails = User::query()
+                ->where('role', User::ROLE_SUPER_ADMIN)
+                ->whereNotNull('email')
+                ->pluck('email')
+                ->filter()
+                ->unique()
+                ->values();
+
+            $panelUrl = route('lottery.show-results', $lottery->id);
+            foreach ($superAdminEmails as $email) {
+                Mail::to($email)->send(new ScrutinyResultModifiedAlertMail($auditLog, $panelUrl));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo enviar alerta de modificación de escrutinio al SuperAdmin', [
+                'audit_log_id' => $auditLog->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return redirect()
+            ->route('lottery.show-administration-scrutiny', [$lotteryId, $administration->id])
+            ->with('success', 'Resultado corregido bajo responsabilidad de la administración. Se ha registrado en auditoría y avisado al SuperAdmin.');
     }
 
     /**

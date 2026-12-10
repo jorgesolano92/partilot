@@ -96,38 +96,49 @@
             .ui-pnotify {
                 opacity: 1 !important;
                 z-index: 20000 !important;
-                top: 103px !important;
+                top: 96px !important;
             }
             .ui-pnotify.partilot-notify .ui-pnotify-container,
             .ui-pnotify .alert {
                 opacity: 1 !important;
                 background-image: none !important;
-                box-shadow: 0 10px 22px rgba(0, 0, 0, 0.18) !important;
-                border: 1px solid rgba(0, 0, 0, 0.08) !important;
-                border-radius: 999px !important;
-                width: min(460px, calc(100vw - 48px)) !important;
+                box-shadow: 0 14px 32px rgba(15, 23, 42, 0.12) !important;
+                border: 1px solid #e2e8f0 !important;
+                border-left-width: 4px !important;
+                border-radius: 16px !important;
+                width: min(420px, calc(100vw - 40px)) !important;
                 min-width: 0 !important;
-                max-width: calc(100vw - 48px) !important;
-                padding: 14px 20px 14px 20px !important;
-                font-size: 15px !important;
-                font-weight: 600 !important;
+                max-width: calc(100vw - 40px) !important;
+                padding: 14px 44px 14px 18px !important;
+                font-size: 13.5px !important;
+                font-weight: 500 !important;
+                line-height: 1.45 !important;
+            }
+            .ui-pnotify .ui-pnotify-title {
+                font-size: 14px !important;
+                font-weight: 700 !important;
+                margin-bottom: 3px !important;
+            }
+            .ui-pnotify .ui-pnotify-text {
+                font-size: 13.5px !important;
+                font-weight: 500 !important;
             }
             .ui-pnotify.partilot-notify .ui-pnotify-closer,
             .ui-pnotify .ui-pnotify-closer {
                 visibility: visible !important;
                 opacity: 1 !important;
-                right: 6px !important;
-                top: 50% !important;
-                transform: translateY(-50%) !important;
-                border-radius: 999px !important;
+                right: 12px !important;
+                top: 12px !important;
+                transform: none !important;
+                border-radius: 50% !important;
                 width: 24px !important;
                 height: 24px !important;
                 display: inline-flex !important;
                 align-items: center !important;
                 justify-content: center !important;
                 cursor: pointer !important;
-                border: 1px solid rgba(15, 118, 110, 0.35) !important;
-                background: rgba(255, 255, 255, 0.65) !important;
+                border: 1px solid rgba(15, 23, 42, 0.12) !important;
+                background: rgba(255, 255, 255, 0.85) !important;
                 position: absolute !important;
             }
             .ui-pnotify.partilot-notify .ui-pnotify-closer > span,
@@ -142,57 +153,62 @@
             .ui-pnotify.partilot-notify .ui-pnotify-closer > span::before,
             .ui-pnotify .ui-pnotify-closer > span::before {
                 content: "×";
-                font-size: 18px !important;
+                font-size: 16px !important;
                 line-height: 1 !important;
                 font-weight: 700 !important;
-                color: #0f766e !important;
+                color: #475569 !important;
                 position: absolute !important;
                 inset: 0 !important;
                 display: inline-flex !important;
                 align-items: center !important;
                 justify-content: center !important;
             }
-            .ui-pnotify .alert-success {
-                background-color: #c7efe9 !important;
-                color: #0f766e !important;
-                border-color: #8fd7cd !important;
+            .ui-pnotify .alert-success,
+            .ui-pnotify .ui-pnotify-container.brighttheme-success,
+            .ui-pnotify.brighttheme-success .ui-pnotify-container {
+                background-color: #ffffff !important;
+                color: #0f172a !important;
+                border-color: #e2e8f0 !important;
+                border-left-color: #16a34a !important;
             }
-            .ui-pnotify .alert-danger {
-                background-color: #f8d7da !important;
-                color: #842029 !important;
-                border-color: #f1aeb5 !important;
+            .ui-pnotify .alert-success .ui-pnotify-title,
+            .ui-pnotify.brighttheme-success .ui-pnotify-title {
+                color: #15803d !important;
+            }
+            .ui-pnotify .alert-danger,
+            .ui-pnotify .ui-pnotify-container.brighttheme-error,
+            .ui-pnotify.brighttheme-error .ui-pnotify-container {
+                background-color: #ffffff !important;
+                color: #0f172a !important;
+                border-color: #e2e8f0 !important;
+                border-left-color: #dc2626 !important;
+            }
+            .ui-pnotify .alert-danger .ui-pnotify-title,
+            .ui-pnotify.brighttheme-error .ui-pnotify-title {
+                color: #b91c1c !important;
             }
             .ui-pnotify .alert-warning,
             .ui-pnotify .alert-notice,
-            .ui-pnotify .ui-pnotify-notice {
-                background-color: #fff3cd !important;
-                color: #7a5a00 !important;
-                border-color: #ffe69c !important;
+            .ui-pnotify .ui-pnotify-notice,
+            .ui-pnotify .ui-pnotify-container.brighttheme-notice,
+            .ui-pnotify.brighttheme-notice .ui-pnotify-container {
+                background-color: #ffffff !important;
+                color: #0f172a !important;
+                border-color: #e2e8f0 !important;
+                border-left-color: #f59e0b !important;
+            }
+            .ui-pnotify .alert-warning .ui-pnotify-title,
+            .ui-pnotify .ui-pnotify-notice .ui-pnotify-title,
+            .ui-pnotify.brighttheme-notice .ui-pnotify-title {
+                color: #b45309 !important;
             }
             .ui-pnotify .alert-info,
             .ui-pnotify .ui-pnotify-info {
-                background-color: #cff4fc !important;
-                color: #055160 !important;
-                border-color: #9eeaf9 !important;
+                background-color: #ffffff !important;
+                color: #0f172a !important;
+                border-color: #e2e8f0 !important;
+                border-left-color: #0284c7 !important;
                 opacity: 1 !important;
-            }
-            .ui-pnotify .ui-pnotify-container.brighttheme-success,
-            .ui-pnotify.brighttheme-success .ui-pnotify-container {
-                background-color: #c7efe9 !important;
-                color: #0f766e !important;
-                border-color: #8fd7cd !important;
-            }
-            .ui-pnotify .ui-pnotify-container.brighttheme-error,
-            .ui-pnotify.brighttheme-error .ui-pnotify-container {
-                background-color: #f8d7da !important;
-                color: #842029 !important;
-                border-color: #f1aeb5 !important;
-            }
-            .ui-pnotify .ui-pnotify-container.brighttheme-notice,
-            .ui-pnotify.brighttheme-notice .ui-pnotify-container {
-                background-color: #fff3cd !important;
-                color: #7a5a00 !important;
-                border-color: #ffe69c !important;
             }
             .ui-pnotify .ui-pnotify-container.brighttheme-info,
             .ui-pnotify.brighttheme-info .ui-pnotify-container {
@@ -1284,6 +1300,20 @@
                                 </div>
                             </li>
                         @elseif($currentUser && $currentUser->isEntity())
+                            @php
+                                $hasPresencialPrizePayment = false;
+                                try {
+                                    $entityIdsMenu = $currentUser->accessibleEntityIds();
+                                    if ($entityIdsMenu !== []) {
+                                        $hasPresencialPrizePayment = \App\Models\EntityLotteryPrizeSetting::query()
+                                            ->whereIn('entity_id', $entityIdsMenu)
+                                            ->where('prize_payment_mode', \App\Models\EntityLotteryPrizeSetting::MODE_PRESENCIAL)
+                                            ->exists();
+                                    }
+                                } catch (\Throwable) {
+                                    $hasPresencialPrizePayment = false;
+                                }
+                            @endphp
                             <li class="menu-item @if (Request::is('entity-prize-funds/*') || Request::is('entity-prize-funds')) menuitem-active @php $selected = 1; @endphp @endif">
                                 <a href="{{ route('entity-prize-funds.index') }}" class="menu-link">
                                     <span class="menu-icon">
@@ -1293,6 +1323,17 @@
                                     @php $selected = null; @endphp
                                 </a>
                             </li>
+                            @if($hasPresencialPrizePayment)
+                                <li class="menu-item @if (Request::is('pago-ventanilla/*') || Request::is('pago-ventanilla')) menuitem-active @php $selected = 1; @endphp @endif">
+                                    <a href="{{ route('counter-payments.index') }}" class="menu-link">
+                                        <span class="menu-icon">
+                                            <i class="ri-hand-coin-line" style="font-size: 18px; position: relative; top: 3px;"></i>
+                                        </span>
+                                        <span class="menu-text"> Pago ventanilla </span>
+                                        @php $selected = null; @endphp
+                                    </a>
+                                </li>
+                            @endif
                         @endif
 
                     </ul>
@@ -1662,6 +1703,31 @@
                             <strong>Modo solo consulta.</strong>
                             La cuenta de panel de la entidad puede revisar la misma información que el gestor; no puede realizar cambios (tramitación solo con el usuario del gestor responsable).
                         </div>
+                    @endif
+
+                    @if(auth()->check() && auth()->user()->isSuperAdmin())
+                        @php
+                            $overdueMissingLotteries = app(\App\Services\LotteryResultSyncService::class)->getOverdueLotteriesWithoutResults(24, 30);
+                        @endphp
+                        @if($overdueMissingLotteries->isNotEmpty())
+                            <div class="alert alert-danger mx-3 mt-3 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert" style="border-radius: 14px;">
+                                <div>
+                                    <i class="ri-error-warning-line me-1"></i>
+                                    <strong>Aviso de resultados (&gt;24h):</strong>
+                                    El sistema no ha podido obtener automáticamente desde SELAE los resultados de:
+                                    <span class="ms-1">
+                                        @foreach($overdueMissingLotteries as $ovLottery)
+                                            <a href="{{ route('lottery.show-results', $ovLottery->id) }}" class="badge bg-danger text-white text-decoration-none me-1">
+                                                {{ $ovLottery->name }} ({{ $ovLottery->draw_date ? $ovLottery->draw_date->format('d/m/Y') : '—' }})
+                                            </a>
+                                        @endforeach
+                                    </span>
+                                </div>
+                                <a href="{{ route('lottery.show-results', $overdueMissingLotteries->first()->id) }}" class="btn btn-sm btn-danger rounded-pill px-3">
+                                    Revisar / Cargar manualmente
+                                </a>
+                            </div>
+                        @endif
                     @endif
 
                     @yield('content')

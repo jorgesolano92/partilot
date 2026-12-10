@@ -618,8 +618,24 @@ class SetController extends Controller
         // Limpiar sesión
         $request->session()->forget(['selected_entity', 'selected_reserve', 'selected_entity_id', 'selected_reserve_id']);
 
+        $fmtAmount = static fn (float $v): string => fmod($v, 1.0) === 0.0
+            ? number_format($v, 0, ',', '.')
+            : number_format($v, 2, ',', '.');
+
+        $hasPhys = (int) ($set->physical_participations ?? 0) > 0;
+        $hasDig = (int) ($set->digital_participations ?? 0) > 0;
+        $typeLabel = ($hasPhys && $hasDig) ? 'Físicas y Digitales' : ($hasDig ? 'Digitales' : 'Físicas');
+
         return redirect()->route('sets.index')
-            ->with('success', 'Set creado exitosamente');
+            ->with('success', 'Set creado exitosamente')
+            ->with('set_created_modal', [
+                'entity_name' => $entity->name,
+                'set_name' => $set->set_name,
+                'played_amount' => $fmtAmount((float) $set->played_amount),
+                'donation_amount' => $fmtAmount((float) ($set->donation_amount ?? 0)),
+                'total_participations' => (int) $set->total_participations,
+                'type_label' => $typeLabel,
+            ]);
     }
 
     /**

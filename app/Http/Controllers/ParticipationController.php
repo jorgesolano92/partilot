@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use App\Models\Entity;
 use App\Models\Participation;
+use App\Models\ParticipationActivityLog;
+use App\Models\Set;
 use App\Models\Seller;
 use App\Models\SellerSettlement;
 use App\Models\SellerSettlementPayment;
@@ -42,6 +44,7 @@ use App\Models\EntityLotteryPrizeActivationLog;
 class ParticipationController extends Controller
 {
     use \App\Http\Controllers\Concerns\AutoSelectsPanelScope;
+    use \App\Support\VerifiesActionIdentity;
 
     /**
      * Calcula resumen de estados para un set.
@@ -2168,9 +2171,31 @@ class ParticipationController extends Controller
         $token = ParticipationCollection::generateConfirmationToken();
         $expiresAt = now()->addHours(ParticipationCollection::verificationExpiryHours());
 
+        $verificationMethod = (string) $request->input('verification_method', '');
+        $verifiedInApp = false;
+
+        if ($verificationMethod === 'password') {
+            $password = (string) $request->input('password', '');
+            if ($password === '' || ! \Illuminate\Support\Facades\Hash::check($password, (string) $user->password)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'La contraseña introducida no es correcta.',
+                ], 422);
+            }
+            $verifiedInApp = true;
+        } elseif ($verificationMethod === 'biometric') {
+            if (! $request->boolean('biometric_confirmed')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No se ha podido verificar tu identidad biométrica.',
+                ], 422);
+            }
+            $verifiedInApp = true;
+        }
+
         try {
             // Transacción con bloqueo pesimista para evitar doble solicitud por doble clic concurrente
-            $collection = DB::transaction(function () use ($participationIds, $participations, $user, $request, $importeTotal, $token, $expiresAt, $apiController) {
+            $collection = DB::transaction(function () use ($participationIds, $participations, $user, $request, $importeTotal, $token, $expiresAt, $apiController, $verifiedInApp) {
                 $locked = Participation::query()
                     ->whereIn('id', $participationIds)
                     ->lockForUpdate()
@@ -2214,13 +2239,26 @@ class ParticipationController extends Controller
                     ]);
                 }
 
+                if ($verifiedInApp) {
+                    $col->markVerified();
+                }
+
                 return $col;
             });
         } catch (\RuntimeException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        // Email con enlace de confirmación / cancelación
+        if ($verifiedInApp) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Tu solicitud de cobro ha sido verificada y registrada correctamente.',
+                'pending_verification' => false,
+                'collected_count' => count($participationIds),
+            ]);
+        }
+
+        // Flujo legacy sin verificación in-app: Email con enlace de confirmación / cancelación
         try {
             $collection->load('user');
             app(CommunicationEmailService::class)->sendAndLog(
@@ -2397,6 +2435,10 @@ class ParticipationController extends Controller
                 'success' => false,
                 'message' => 'No hay ninguna administración disponible para generar códigos de recarga en este momento. Dona el importe total sin generar código.',
             ], 422);
+        }
+
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
         }
 
         $certificadoFiscal = (bool) $request->boolean('certificado_fiscal');
@@ -3435,6 +3477,10 @@ class ParticipationController extends Controller
         if ($deny = $this->denyUnlessPersonalAppUser($user)) {
             return $deny;
         }
+
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
+        }
         if ($authError = ParticipationTicketReference::authenticationError(
             $request->referencia,
             $request->input('sig')
@@ -3521,6 +3567,10 @@ class ParticipationController extends Controller
             return $deny;
         }
 
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
+        }
+
         try {
             $pending = $pendingService->claimByLinkCode($user, (string) $request->link_code);
         } catch (\InvalidArgumentException $e) {
@@ -3558,6 +3608,10 @@ class ParticipationController extends Controller
         $user = $request->user();
         if ($deny = $this->denyUnlessPersonalAppUser($user)) {
             return $deny;
+        }
+
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
         }
 
         $userId = (string) $user->id;
@@ -3622,6 +3676,10 @@ class ParticipationController extends Controller
             return $deny;
         }
 
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
+        }
+
         $giftService->attachPendingGiftsToUser($user);
 
         $gift = ParticipationGift::find($giftId);
@@ -3650,6 +3708,10 @@ class ParticipationController extends Controller
         $user = $request->user();
         if ($deny = $this->denyUnlessPersonalAppUser($user)) {
             return $deny;
+        }
+
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
         }
 
         $giftService->attachPendingGiftsToUser($user);
@@ -3681,6 +3743,10 @@ class ParticipationController extends Controller
             return $deny;
         }
 
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
+        }
+
         $gift = ParticipationGift::find($giftId);
         if (! $gift) {
             return response()->json(['success' => false, 'message' => 'Regalo no encontrado.'], 404);
@@ -3706,6 +3772,10 @@ class ParticipationController extends Controller
         $user = $request->user();
         if ($deny = $this->denyUnlessPersonalAppUser($user)) {
             return $deny;
+        }
+
+        if ($denyIdentity = $this->verifyActionIdentityIfPresent($request, $user)) {
+            return $denyIdentity;
         }
 
         app(ParticipationGiftService::class)->attachPendingGiftsToUser($user);
@@ -4094,5 +4164,330 @@ class ParticipationController extends Controller
             $request,
             $context
         );
+    }
+
+    /**
+     * Muestra la pantalla dedicada de Anulación de Participaciones (diseño por rango / unidad).
+     */
+    public function showCancelPage(Request $request, ?Entity $entity = null)
+    {
+        $user = auth()->user();
+        if ($user && $user->isPanelAccount() && $user->panel_account_type === 'entity') {
+            abort(403, 'La cuenta de solo lectura de la entidad no puede anular participaciones.');
+        }
+
+        if (!$entity) {
+            $sessionEntity = $request->session()->get('selected_entity');
+            if ($sessionEntity && isset($sessionEntity->id)) {
+                $entity = Entity::find($sessionEntity->id);
+            }
+        }
+
+        if (!$entity || !$user || !$user->canAccessEntity((int) $entity->id)) {
+            return redirect()->route('participations.index')
+                ->with('error', 'Debe seleccionar una entidad válida primero.');
+        }
+
+        $designFormats = \App\Models\DesignFormat::query()
+            ->where('entity_id', $entity->id)
+            ->with(['set.reserve.lottery'])
+            ->whereHas('set')
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($designFormats as $df) {
+            $set = $df->set;
+            if (!$set) {
+                continue;
+            }
+            $counts = Participation::where('set_id', $set->id)
+                ->selectRaw("
+                    COUNT(*) as total,
+                    SUM(CASE WHEN status IN ('vendida', 'pagada') THEN 1 ELSE 0 END) as sold,
+                    SUM(CASE WHEN status = 'devuelta' THEN 1 ELSE 0 END) as returned,
+                    SUM(CASE WHEN status = 'anulada' THEN 1 ELSE 0 END) as cancelled,
+                    SUM(CASE WHEN status IN ('disponible', 'asignada') THEN 1 ELSE 0 END) as available
+                ")
+                ->first();
+
+            $df->set_stats = [
+                'total' => (int) ($counts->total ?? 0),
+                'sold' => (int) ($counts->sold ?? 0),
+                'returned' => (int) ($counts->returned ?? 0),
+                'cancelled' => (int) ($counts->cancelled ?? 0),
+                'available' => (int) ($counts->available ?? 0),
+            ];
+        }
+
+        return view('participations.cancel', compact('entity', 'designFormats'));
+    }
+
+    /**
+     * Muestra la pantalla dedicada de Apunte Económico (ingresos parciales Entidad → Administración).
+     */
+    public function showApuntePage(Request $request, ?Entity $entity = null)
+    {
+        $user = auth()->user();
+        if (!$user || (!$user->isSuperAdmin() && !$user->isAdministration())) {
+            abort(403, 'Solo Administración o Super Administrador pueden registrar apuntes económicos.');
+        }
+
+        if (!$entity) {
+            $sessionEntity = $request->session()->get('selected_entity');
+            if ($sessionEntity && isset($sessionEntity->id)) {
+                $entity = Entity::find($sessionEntity->id);
+            }
+        }
+
+        if (!$entity || !$user->canAccessEntity((int) $entity->id)) {
+            return redirect()->route('participations.index')
+                ->with('error', 'Debe seleccionar una entidad válida primero.');
+        }
+
+        $sets = Set::query()
+            ->where('entity_id', $entity->id)
+            ->with(['reserve.lottery'])
+            ->whereHas('reserve.lottery')
+            ->orderByDesc('id')
+            ->get();
+
+        $paidByReserveId = \App\Models\DevolutionPayment::query()
+            ->join('devolutions', 'devolution_payments.devolution_id', '=', 'devolutions.id')
+            ->where('devolutions.entity_id', $entity->id)
+            ->whereNull('devolutions.seller_id')
+            ->whereNotNull('devolutions.reserve_id')
+            ->selectRaw('devolutions.reserve_id, SUM(devolution_payments.amount) as paid_total')
+            ->groupBy('devolutions.reserve_id')
+            ->pluck('paid_total', 'reserve_id')
+            ->map(fn ($v) => (float) $v)
+            ->all();
+
+        $designFormats = $sets->map(function (Set $set) use ($paidByReserveId) {
+            $counts = Participation::where('set_id', $set->id)
+                ->selectRaw("
+                    COUNT(*) as total,
+                    SUM(CASE WHEN status IN ('vendida', 'pagada') THEN 1 ELSE 0 END) as sold,
+                    SUM(CASE WHEN status IN ('vendida', 'pagada') AND (participation_code IS NULL OR participation_code NOT LIKE '1D/%') THEN 1 ELSE 0 END) as fisicas_sold,
+                    SUM(CASE WHEN status IN ('vendida', 'pagada') AND participation_code LIKE '1D/%' THEN 1 ELSE 0 END) as digitales_sold,
+                    SUM(CASE WHEN status = 'devuelta' THEN 1 ELSE 0 END) as returned,
+                    SUM(CASE WHEN status = 'anulada' THEN 1 ELSE 0 END) as cancelled,
+                    SUM(CASE WHEN status IN ('disponible', 'asignada') THEN 1 ELSE 0 END) as available
+                ")
+                ->first();
+
+            $wrapper = new \stdClass();
+            $wrapper->set = $set;
+            $wrapper->set_stats = [
+                'total' => (int) ($counts->total ?? 0),
+                'sold' => (int) ($counts->sold ?? 0),
+                'fisicas_sold' => (int) ($counts->fisicas_sold ?? 0),
+                'digitales_sold' => (int) ($counts->digitales_sold ?? 0),
+                'returned' => (int) ($counts->returned ?? 0),
+                'cancelled' => (int) ($counts->cancelled ?? 0),
+                'available' => (int) ($counts->available ?? 0),
+                'paid_amount' => (float) ($paidByReserveId[(int) $set->reserve_id] ?? 0.0),
+            ];
+
+            return $wrapper;
+        })->values();
+
+        $preselectReserveId = (int) $request->query('reserve_id', 0);
+        $preselectLotteryId = (int) $request->query('lottery_id', 0);
+        $backUrl = $request->query('from') === 'devolutions'
+            ? route('devolutions.index', ['tipo' => 'administracion'])
+            : route('participations.create');
+
+        return view('participations.apunte', compact(
+            'entity',
+            'designFormats',
+            'preselectReserveId',
+            'preselectLotteryId',
+            'backUrl'
+        ));
+    }
+
+    /**
+     * Lista participaciones candidatas a anulación dentro de un set/reserva.
+     * Entidad/Administración solo pueden anular disponibles/asignadas; SuperAdmin también vendidas.
+     */
+    public function getCancellationCandidates(Request $request)
+    {
+        $validated = $request->validate([
+            'set_id' => 'required|integer|exists:sets,id',
+            'desde' => 'nullable|integer|min:1',
+            'hasta' => 'nullable|integer|min:1',
+            'participation_number' => 'nullable|string|max:30',
+        ]);
+
+        $user = auth()->user();
+        $set = Set::with(['entity', 'reserve.lottery'])->findOrFail((int) $validated['set_id']);
+
+        if (!$user || !$user->canAccessEntity((int) $set->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'No tienes permisos sobre esta entidad.'], 403);
+        }
+
+        $isSuperAdmin = $user->isSuperAdmin();
+
+        $query = Participation::query()
+            ->where('set_id', $set->id)
+            ->with(['seller.user:id,name,last_name'])
+            ->orderBy('participation_number');
+
+        if (!empty($validated['desde']) && !empty($validated['hasta'])) {
+            $min = min((int) $validated['desde'], (int) $validated['hasta']);
+            $max = max((int) $validated['desde'], (int) $validated['hasta']);
+            $query->whereBetween('participation_number', [$min, $max]);
+        } elseif (!empty($validated['desde'])) {
+            $query->where('participation_number', (int) $validated['desde']);
+        } elseif (!empty($validated['participation_number'])) {
+            $needle = trim((string) $validated['participation_number']);
+            if (str_contains($needle, '/')) {
+                $parts = explode('/', $needle);
+                $needle = end($parts) ?: $needle;
+            }
+            $numInt = (int) ltrim(preg_replace('/\D/', '', $needle), '0');
+            if ($numInt > 0) {
+                $query->where('participation_number', $numInt);
+            } else {
+                $query->where('participation_code', 'like', '%' . $needle . '%');
+            }
+        }
+
+        $items = $query->limit(250)->get()->map(function (Participation $p) use ($isSuperAdmin) {
+            $status = (string) $p->status;
+            $canCancel = false;
+            $blockedReason = null;
+
+            if (in_array($status, ['anulada', 'devuelta', 'pagada'], true)) {
+                $blockedReason = 'Estado "' . $status . '" no anulable';
+            } elseif ($status === 'vendida') {
+                if ($isSuperAdmin) {
+                    $canCancel = true;
+                } else {
+                    $blockedReason = 'Vendida (solo SuperAdmin puede anular)';
+                }
+            } elseif (in_array($status, ['disponible', 'asignada'], true)) {
+                $canCancel = true;
+            } else {
+                $blockedReason = 'Estado "' . $status . '" no anulable';
+            }
+
+            $sellerName = $p->seller?->user
+                ? trim(($p->seller->user->name ?? '') . ' ' . ($p->seller->user->last_name ?? ''))
+                : '—';
+
+            return [
+                'id' => $p->id,
+                'code' => $p->display_participation_code ?: $p->participation_code,
+                'number' => $p->participation_number,
+                'status' => $status,
+                'seller' => $sellerName ?: '—',
+                'can_cancel' => $canCancel,
+                'blocked_reason' => $blockedReason,
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'is_super_admin' => $isSuperAdmin,
+            'items' => $items,
+        ]);
+    }
+
+    /**
+     * Anula participaciones desde el módulo de Participaciones con motivo obligatorio.
+     */
+    public function cancelParticipations(Request $request)
+    {
+        $validated = $request->validate([
+            'set_id' => 'required|integer|exists:sets,id',
+            'participation_ids' => 'required|array|min:1',
+            'participation_ids.*' => 'integer|exists:participations,id',
+            'motivo' => 'required|string|min:3|max:500',
+        ], [
+            'motivo.required' => 'Debe indicar el motivo de la anulación.',
+            'motivo.min' => 'El motivo de la anulación debe tener al menos 3 caracteres.',
+        ]);
+
+        $user = auth()->user();
+        $set = Set::findOrFail((int) $validated['set_id']);
+
+        if (!$user || !$user->canAccessEntity((int) $set->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'No tienes permisos sobre esta entidad.'], 403);
+        }
+
+        if ($user->isPanelAccount() && $user->panel_account_type === 'entity') {
+            return response()->json(['success' => false, 'message' => 'La cuenta de solo lectura de la entidad no puede anular participaciones.'], 403);
+        }
+
+        $isSuperAdmin = $user->isSuperAdmin();
+        $ids = array_values(array_unique(array_map('intval', $validated['participation_ids'])));
+        $motivo = trim((string) $validated['motivo']);
+
+        try {
+            $cancelledCount = DB::transaction(function () use ($set, $ids, $isSuperAdmin, $motivo, $user) {
+                $participations = Participation::where('set_id', $set->id)
+                    ->whereIn('id', $ids)
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($participations->isEmpty()) {
+                    throw new \RuntimeException('No se encontraron participaciones válidas en el set seleccionado.');
+                }
+
+                $nonCancellablePermanent = $participations->whereIn('status', ['anulada', 'devuelta', 'pagada']);
+                if ($nonCancellablePermanent->isNotEmpty()) {
+                    throw new \RuntimeException('No se pueden anular participaciones ya anuladas, devueltas o pagadas.');
+                }
+
+                $soldOnes = $participations->where('status', 'vendida');
+                if ($soldOnes->isNotEmpty() && !$isSuperAdmin) {
+                    throw new \DomainException('Solo el Super Administrador puede anular participaciones vendidas.');
+                }
+
+                $now = now();
+                foreach ($participations->pluck('id')->chunk(500) as $chunk) {
+                    Participation::whereIn('id', $chunk->all())->update([
+                        'status' => 'anulada',
+                        'cancellation_reason' => $motivo,
+                        'cancelled_by' => $user->id,
+                        'cancellation_date' => $now->format('Y-m-d'),
+                        'updated_at' => $now,
+                    ]);
+                }
+
+                foreach ($participations as $p) {
+                    ParticipationActivityLog::log($p->id, 'cancelled', [
+                        'entity_id' => $p->entity_id,
+                        'seller_id' => $p->seller_id,
+                        'old_status' => $p->status,
+                        'new_status' => 'anulada',
+                        'description' => 'Participación anulada: ' . $motivo,
+                        'metadata' => [
+                            'cancellation_reason' => $motivo,
+                            'cancelled_by' => $user->id,
+                            'cancellation_date' => $now->format('Y-m-d'),
+                            'source' => 'participations_module',
+                        ],
+                    ]);
+                }
+
+                return $participations->count();
+            });
+
+            return response()->json([
+                'success' => true,
+                'cancelled_count' => $cancelledCount,
+                'message' => "Se han anulado correctamente {$cancelledCount} " . ($cancelledCount === 1 ? 'participación' : 'participaciones') . '.',
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 403);
+        } catch (\RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error anulando participaciones: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Error al procesar la anulación.'], 500);
+        }
     }
 }

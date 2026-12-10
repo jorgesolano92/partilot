@@ -1123,25 +1123,30 @@
                                                         </div>
                                                     </div>
 
-                                                    <!-- Liquidación Actual -->
-                                                    <div id="liquidacion-actual-section" class="mb-3" style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 14px 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
-                                                        <h5 class="card-title mb-2">Liquidación Actual</h5>
+                                                    <!-- Liquidación Actual (estética unificada tabla pl-table) -->
+                                                    <div id="liquidacion-actual-section" class="mb-3" style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 12px 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
                                                         <div class="table-responsive">
                                                             <table class="table pl-table mb-0 w-100">
                                                                 <thead>
                                                                     <tr>
-                                                                        <th>Físicas Vendidas</th>
-                                                                        <th>Digitales Vendidas</th>
+                                                                        <th>Físicas Vend.</th>
+                                                                        <th>Digitales Vend.</th>
+                                                                        <th>Jugado Exacto</th>
+                                                                        <th>Donativo</th>
+                                                                        <th class="col-decimo-rounding">Décimos / Redondeo</th>
                                                                         <th>Total Liquidación</th>
                                                                         <th>Pagos Registrados</th>
-                                                                        <th id="liquidacion-total-pagar-label">Pendiente de Abonar</th>
+                                                                        <th id="liquidacion-total-pagar-label">Saldo Pendiente</th>
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody>
                                                                     <tr>
                                                                         <td class="fw-semibold" id="liquidacion-part-vendidas">0</td>
                                                                         <td class="fw-semibold" id="liquidacion-dig-vendidas">0</td>
-                                                                        <td class="fw-semibold" id="liquidacion-total-liquidacion">0,00€</td>
+                                                                        <td class="fw-semibold" id="liquidacion-jugado-exacto">0,00€</td>
+                                                                        <td class="fw-semibold text-muted" id="liquidacion-donativo-vendido">0,00€</td>
+                                                                        <td class="fw-semibold text-dark col-decimo-rounding" id="liquidacion-decimos-info">0 décimos</td>
+                                                                        <td class="fw-bold text-dark" id="liquidacion-total-liquidacion">0,00€</td>
                                                                         <td class="fw-semibold text-success" id="liquidacion-pagos-registrados">0,00€</td>
                                                                         <td class="fw-bold text-danger" id="liquidacion-total-pagar">0,00€</td>
                                                                     </tr>
@@ -1378,17 +1383,30 @@
 <!-- End Content-->
 
 <div class="modal fade" id="modal-premio-especial-obligatorio" tabindex="-1" aria-labelledby="modal-premio-especial-obligatorio-label" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-body text-center p-4">
-                <div class="alert alert-danger mb-3">
-                    <h5 class="mb-0" id="modal-premio-especial-obligatorio-label">Atención: se requiere serie y fracción</h5>
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 500px;">
+        <div class="modal-content border-0 text-center" style="border-radius: 26px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); padding: 10px 14px;">
+            <div class="modal-body px-4 py-4">
+                <div class="mb-4 px-3 py-3" style="background-color: #ff0000; color: #ffffff; border-radius: 12px;">
+                    <h4 class="fw-bold mb-0 text-white" id="modal-premio-especial-obligatorio-label" style="font-size: 21px; line-height: 1.25;">
+                        ⚠️ ¡Atención! Se requiere Serie y fracción
+                    </h4>
                 </div>
-                <p class="mb-2">Este sorteo incluye un premio especial único y la información de series/fracciones vendidas es obligatoria.</p>
-                <p class="mb-0">Completa la asignación para poder cerrar la liquidación.</p>
-                <div class="d-flex justify-content-center gap-2 mt-4">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
-                    <button type="button" class="btn btn-warning" id="btn-modal-premio-especial-gestionar">Gestionar</button>
+                <p class="text-dark mb-2" style="font-size: 15px; line-height: 1.5;">
+                    El sorteo que está liquidando incluye un <strong>Premio Especial a serie y fracción</strong>.
+                </p>
+                <p class="text-dark mb-4" style="font-size: 14.5px; line-height: 1.5;">
+                    Para completar la liquidación, es necesario indicar las series y fracciones concretas vendidas a la entidad.
+                    Sin esta información, el sistema no podrá calcular correctamente la posible asignación de premios a las participaciones.
+                </p>
+                <div class="d-flex justify-content-center gap-3">
+                    <button type="button" class="btn fw-bold text-white px-4 py-2" data-bs-dismiss="modal"
+                            style="background-color: #1e2329; border-color: #1e2329; border-radius: 30px; min-width: 150px; font-size: 15px;">
+                        Cerrar
+                    </button>
+                    <button type="button" class="btn fw-bold text-dark px-4 py-2" id="btn-modal-premio-especial-gestionar"
+                            style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; min-width: 150px; font-size: 15px;">
+                        Gestionar
+                    </button>
                 </div>
             </div>
         </div>
@@ -1396,41 +1414,50 @@
 </div>
 
 <div class="modal fade" id="modal-disponibles-antes-liquidar" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header bg-warning text-dark">
-                <h5 class="modal-title fw-bold">
-                    <i class="ri-alert-line me-1"></i> Participaciones aún disponibles sin devolver (<span id="modal-disponibles-count">0</span>)
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-            </div>
-            <div class="modal-body">
-                <div class="alert alert-warning small mb-3">
-                    Estas participaciones aún figuran como <strong>Disponible</strong> o <strong>DISPONIBLE DV</strong> (sin vender ni devolver).
-                    Si procedes con la liquidación, <strong>se considerarán automáticamente como vendidas</strong>.
-                    Puedes volver para añadirlas a la devolución o continuar si realmente están vendidas.
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 520px;">
+        <div class="modal-content border-0 text-center" style="border-radius: 26px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); padding: 10px 14px;">
+            <div class="modal-body px-4 py-4">
+                <h3 class="fw-bold text-dark mb-3" style="font-size: 25px;">Liquidación</h3>
+                <p class="text-dark mb-1" style="font-size: 15.5px; line-height: 1.5;">
+                    <strong>¡IMPORTANTE! Todas las participaciones que estén disponibles pasarán a considerarse vendidas.</strong>
+                </p>
+                <p class="text-muted mb-3" style="font-size: 14.5px;">
+                    Seguidamente te enviamos al panel de liquidación (<span id="modal-disponibles-count">0</span> disponibles).
+                </p>
+
+                <div class="text-start mb-3">
+                    <button class="btn btn-sm btn-light border rounded-pill px-3 w-100" type="button" data-bs-toggle="collapse" data-bs-target="#collapseDisponiblesList" aria-expanded="false">
+                        <i class="ri-list-check me-1"></i> Ver detalle de participaciones disponibles
+                    </button>
+                    <div class="collapse mt-2" id="collapseDisponiblesList">
+                        <div class="table-responsive border rounded" style="max-height: 200px; overflow-y: auto; border-radius: 12px !important;">
+                            <table class="table table-sm table-striped align-middle mb-0">
+                                <thead class="table-light sticky-top">
+                                    <tr>
+                                        <th>Participación</th>
+                                        <th>Set</th>
+                                        <th>Estado actual</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="modal-disponibles-tbody"></tbody>
+                            </table>
+                        </div>
+                        <small id="modal-disponibles-trunc-note" class="text-muted d-none mt-1 d-block">
+                            Mostrando las primeras 250 participaciones disponibles.
+                        </small>
+                    </div>
                 </div>
-                <div class="table-responsive" style="max-height: 290px; overflow-y: auto;">
-                    <table class="table table-sm table-striped align-middle mb-0">
-                        <thead class="table-light sticky-top">
-                            <tr>
-                                <th>Participación</th>
-                                <th>Set</th>
-                                <th>Estado actual</th>
-                            </tr>
-                        </thead>
-                        <tbody id="modal-disponibles-tbody"></tbody>
-                    </table>
+
+                <div class="d-grid gap-2 mx-auto" style="max-width: 240px;">
+                    <button type="button" class="btn fw-bold text-dark py-2" id="btn-continuar-desde-disponibles"
+                            style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; font-size: 15px;">
+                        Aceptar
+                    </button>
+                    <button type="button" class="btn fw-bold text-white py-2" data-bs-dismiss="modal"
+                            style="background-color: #1e2329; border-color: #1e2329; border-radius: 30px; font-size: 15px;">
+                        Cancelar
+                    </button>
                 </div>
-                <small id="modal-disponibles-trunc-note" class="text-muted d-none mt-2 d-block">
-                    Mostrando las primeras 250 participaciones disponibles.
-                </small>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" style="border-radius: 30px;">Volver y revisar</button>
-                <button type="button" class="btn btn-warning fw-semibold" id="btn-continuar-desde-disponibles" style="border-radius: 30px;">
-                    Continuar con la liquidación
-                </button>
             </div>
         </div>
     </div>
@@ -2655,12 +2682,40 @@ $(document).ready(function() {
                     }
                     $('#liquidacion-part-vendidas').text(summary.fisicas_vendidas ?? 0);
                     $('#liquidacion-dig-vendidas').text(summary.digitales_vendidas ?? 0);
-                    $('#liquidacion-total-liquidacion').text(summary.total_liquidation.toFixed(2) + '€');
-                    $('#liquidacion-pagos-registrados').text(summary.registered_payments.toFixed(2) + '€');
+                    const playedExactVal = parseFloat(summary.played_exact ?? 0) || 0;
+                    const donationVal = parseFloat(summary.donation_amount ?? 0) || 0;
+                    const fullDecimos = parseInt(summary.full_decimos_count ?? 0, 10) || 0;
+                    const roundingDiff = parseFloat(summary.decimo_rounding_diff ?? 0) || 0;
+                    const ticketPriceVal = parseFloat(summary.ticket_price ?? 20) || 20;
+                    $('#liquidacion-jugado-exacto').text(playedExactVal.toFixed(2) + '€');
+                    $('#liquidacion-donativo-vendido').text(donationVal.toFixed(2) + '€');
+                    if (tipoDevolucion !== 'vendedor') {
+                        $('.col-decimo-rounding').show();
+                        let decimoTxt = `${fullDecimos} × ${ticketPriceVal.toFixed(0)}€`;
+                        if (roundingDiff > 0.009) {
+                            decimoTxt += ` (+${roundingDiff.toFixed(2)}€)`;
+                        }
+                        $('#liquidacion-decimos-info').text(decimoTxt);
+                    } else {
+                        $('.col-decimo-rounding').hide();
+                    }
+                    $('#liquidacion-total-liquidacion').text((parseFloat(summary.total_liquidation || 0) || 0).toFixed(2) + '€');
+                    $('#liquidacion-pagos-registrados').text((parseFloat(summary.registered_payments || 0) || 0).toFixed(2) + '€');
                     const refundToSeller = parseFloat(summary.refund_to_seller || 0) || 0;
-                    const displayAmount = refundToSeller > 0.009 ? refundToSeller : (parseFloat(summary.total_to_pay || 0) || 0);
-                    $('#liquidacion-total-pagar-label').text(refundToSeller > 0.009 ? 'A devolver al vendedor:' : 'Total a Pagar:');
-                    $('#liquidacion-total-pagar').text(displayAmount.toFixed(2) + '€');
+                    const surplusAmount = parseFloat(summary.surplus_amount || 0) || 0;
+                    const isPositiveCredit = refundToSeller > 0.009 || surplusAmount > 0.009;
+                    const displayAmount = refundToSeller > 0.009
+                        ? refundToSeller
+                        : (surplusAmount > 0.009 ? surplusAmount : (parseFloat(summary.total_to_pay || 0) || 0));
+                    $('#liquidacion-total-pagar-label').text(
+                        refundToSeller > 0.009
+                            ? 'A devolver al vendedor:'
+                            : (surplusAmount > 0.009 ? 'Superávit a devolver:' : 'Saldo Pendiente:')
+                    );
+                    $('#liquidacion-total-pagar')
+                        .text(displayAmount.toFixed(2) + '€')
+                        .toggleClass('text-success', isPositiveCredit)
+                        .toggleClass('text-danger', !isPositiveCredit);
                     $('#liquidacion-importe-total').text(displayAmount.toFixed(2) + '€');
 
                     specialPrizeRequirement = summary.special_prize_requirement || { required: false, max_series: 0 };

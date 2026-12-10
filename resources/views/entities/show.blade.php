@@ -746,7 +746,7 @@
                     				<div class="tab-pane fade" id="gestores">
 
                     					<div id="all-managers">
-	                    					<div class="form-card bs" style="min-height: 658px;">
+	                    					<div class="form-card bs">
 				                    			<h4 class="mb-0 mt-1">
 				                    				Administración de gestores
 
@@ -887,6 +887,9 @@
 							                                		$statusClass = $manager->statusBadgeClass();
 							                                		$managerPending = $manager->isPendingActivation();
 							                                		$managerRoleLegalOk = $manager->hasAcceptedRoleLegal();
+							                                		$isEntityPanelManager = $manager->user
+							                                			&& $manager->user->panel_account_type === 'entity'
+							                                			&& (int) $manager->user->panel_account_id === (int) $entity->id;
 							                                		if ($managerPending) {
 							                                			$newStatus = 1;
 							                                			$newStatusText = 'Activar';
@@ -910,8 +913,9 @@
 							                                	@elseif($managerPending)
 							                                		<br><small class="text-warning">Pendiente de aceptación</small>
 							                                	@endif
-							                                	@if(! $managerRoleLegalOk && ! $manager->isInvitationRejected())
-							                                		<br><small class="text-warning">Marco legal no firmado</small>
+							                                	{{-- Aviso de aceptación de rol (no confundir con contrato marco de la entidad) --}}
+							                                	@if(! $isEntityPanelManager && ! $managerRoleLegalOk && ! $manager->isInvitationRejected())
+							                                		<br><small class="text-warning">Aceptación de rol pendiente</small>
 							                                	@endif
 							                                	@if(!$manager->is_primary && !$manager->pending_primary && ! $manager->isInvitationRejected() && !empty($canManageManagers))
 							                                		<button class="btn btn-sm {{ $newStatusBtnClass }} toggle-manager-status ms-2" 

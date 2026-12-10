@@ -465,7 +465,10 @@ class AdministratorController extends Controller
         return redirect('administrations')->with(
             'success',
             'Administración creada correctamente. Se ha enviado el contrato SaaS al correo de contacto. Envíe el correo de acceso al panel desde la ficha cuando corresponda.'
-        );
+        )->with('administration_created_modal', [
+            'administration_name' => $newAdministration->name,
+            'email' => $newAdministration->email ?: ($newAdministration->manager?->email ?? '—'),
+        ]);
     }
 
     /**

@@ -404,32 +404,76 @@ class ReserveController extends Controller
             return redirect()->back()->withErrors($validationError)->withInput();
         }
 
-        // Comunicación pendiente (según especificación): email al gestor principal de la entidad
-        // al guardar la reserva.
-        try {
-            $entityManagerUser = $entity->manager?->user;
-            if ($entityManagerUser && ! empty($entityManagerUser->email)) {
-                app(CommunicationEmailService::class)->sendAndLog(
-                    recipientEmail: (string) $entityManagerUser->email,
-                    recipientRole: 'gestor_entidad',
-                    recipientUser: $entityManagerUser,
-                    messageType: 'reservation_saved',
-                    templateKey: null,
-                    mailClass: ReserveSavedToEntityManagerMail::class,
-                    mailPayload: ['reserve_id' => $reserve->id],
-                    context: ['reserve_id' => $reserve->id, 'entity_id' => $entity->id, 'lottery_id' => $lottery->id],
-                );
-            }
-        } catch (\Throwable $e) {
-            // No bloquear creación de la reserva si falla el email
-            \Log::warning('Fallo enviando email reserva a gestor entidad: '.$e->getMessage());
-        }
-
         // Limpiar sesión
         $request->session()->forget(['selected_entity', 'selected_lottery', 'selected_entity_id', 'selected_lottery_id']);
 
+        $amountFormatted = fmod((float) $reserve->reservation_amount, 1.0) === 0.0
+            ? number_format((float) $reserve->reservation_amount, 0, ',', '.')
+            : number_format((float) $reserve->reservation_amount, 2, ',', '.');
+
         return redirect()->route('reserves.index')
-            ->with('success', 'Reserva creada exitosamente');
+            ->with('reserve_created_modal', [
+                'reserve_id' => $reserve->id,
+                'entity_name' => $entity->name,
+                'lottery_name' => $lottery->description ?: $lottery->name,
+                'draw_date' => $lottery->draw_date ? $lottery->draw_date->format('d/m/Y') : '—',
+                'numbers' => implode(' - ', $reserve->reservation_numbers ?? []),
+                'amount' => $amountFormatted,
+                'tickets' => (int) $reserve->reservation_tickets,
+                'has_email' => (bool) ($entity->manager?->user?->email || $entity->email),
+            ]);
+    }
+
+    /**
+     * Envía el justificante de reserva por correo a la entidad (activado desde el modal de confirmación).
+     */
+    public function sendReceipt(Reserve $reserve)
+    {
+        $this->ensureCanManageReserves();
+        if (! auth()->user()->canAccessEntity($reserve->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'No autorizado.'], 403);
+        }
+
+        $reserve->loadMissing(['entity.manager.user', 'lottery']);
+        $entity = $reserve->entity;
+        $entityManagerUser = $entity?->manager?->user;
+        $recipientEmail = trim((string) ($entityManagerUser?->email ?: ($entity?->email ?? '')));
+
+        if ($recipientEmail === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'La entidad no tiene correo configurado para enviar el justificante.',
+            ], 422);
+        }
+
+        try {
+            app(CommunicationEmailService::class)->sendAndLog(
+                recipientEmail: $recipientEmail,
+                recipientRole: 'gestor_entidad',
+                recipientUser: $entityManagerUser,
+                messageType: 'reservation_saved',
+                templateKey: null,
+                mailClass: ReserveSavedToEntityManagerMail::class,
+                mailPayload: ['reserve_id' => $reserve->id],
+                context: [
+                    'reserve_id' => $reserve->id,
+                    'entity_id' => $reserve->entity_id,
+                    'lottery_id' => $reserve->lottery_id,
+                ],
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Justificante enviado por correo a ' . $recipientEmail . '.',
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Fallo enviando justificante de reserva a entidad: ' . $e->getMessage());
+
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo enviar el justificante por correo.',
+            ], 500);
+        }
     }
 
     /**

@@ -248,38 +248,67 @@
     $(this).css('background-color', '');
   });
 
-  // Eliminar sorteo (delegación: botones en páginas siguientes del DataTable)
+  // Eliminar sorteo (delegación: comprobar primero si tiene reservas y mostrar Aviso)
   $('#example2').on('click', '.delete-btn', function(e) {
     e.preventDefault();
     e.stopPropagation(); // Evitar que se active el clic de la fila
     var id = $(this).data('id');
     var name = $(this).data('name');
-    $('#delete-warning').addClass('d-none');
-    $('#delete-message').text('');
-    $('#delete-modal').modal('show');
-    $('#delete-item-name').text(name);
-    $('#confirm-delete').data('id', id).data('type', 'lottery');
+
+    $.ajax({
+      url: '/api/check-delete/lottery/' + id,
+      method: 'GET',
+      success: function(response) {
+        if (response && response.can_delete) {
+          $('#delete-aviso-body').html(
+            'El sorteo<br><strong class="text-dark">' + $('<div>').text(name).html() + '</strong>.<br>será eliminado, esta acción no podrá deshacerse'
+          );
+          $('#confirm-delete').data('id', id).data('type', 'lottery').removeClass('d-none');
+          $('#cancel-delete-btn').removeClass('d-none');
+          $('#blocked-accept-btn').addClass('d-none');
+        } else {
+          $('#delete-aviso-body').text(
+            'El sorteo seleccionado no se puede eliminar, porque hay reservas activas, elimine las reservas antes de eliminar.'
+          );
+          $('#confirm-delete').addClass('d-none');
+          $('#cancel-delete-btn').addClass('d-none');
+          $('#blocked-accept-btn').removeClass('d-none');
+        }
+        $('#delete-modal').modal('show');
+      },
+      error: function() {
+        alert('Error al verificar si el sorteo puede eliminarse.');
+      }
+    });
   });
 
 </script>
 
-<!-- Modal de confirmación de eliminación -->
+<!-- Modal de Aviso (eliminación de sorteo) -->
 <div class="modal fade" id="delete-modal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
-  <div class="modal-dialog">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title" id="deleteModalLabel">Confirmar eliminación</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">
-        <p>¿Estás seguro de que quieres eliminar <strong id="delete-item-name"></strong>?</p>
-        <div id="delete-warning" class="alert alert-warning d-none" role="alert">
-          <strong>Advertencia:</strong> <span id="delete-message"></span>
+  <div class="modal-dialog modal-dialog-centered" style="max-width: 440px;">
+    <div class="modal-content border-0 text-center" style="border-radius: 26px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); padding: 12px 16px;">
+      <div class="modal-body px-4 py-4">
+        <h3 class="fw-bold text-dark mb-3" id="deleteModalLabel" style="font-size: 26px;">Aviso</h3>
+        <p id="delete-aviso-body" class="text-dark mb-4" style="font-size: 16px; line-height: 1.5;"></p>
+
+        <div class="d-grid gap-2 mx-auto" style="max-width: 240px;">
+          <button type="button" id="confirm-delete"
+                  class="btn fw-bold text-dark py-2"
+                  style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; font-size: 15px;">
+            Aceptar
+          </button>
+          <button type="button" id="cancel-delete-btn" data-bs-dismiss="modal"
+                  class="btn fw-bold text-white py-2"
+                  style="background-color: #1e2329; border-color: #1e2329; border-radius: 30px; font-size: 15px;">
+            Cancelar
+          </button>
+          <button type="button" id="blocked-accept-btn" data-bs-dismiss="modal"
+                  class="btn fw-bold text-dark py-2 d-none"
+                  style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; font-size: 15px;">
+            Aceptar
+          </button>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-        <button type="button" class="btn btn-danger" id="confirm-delete">Eliminar</button>
       </div>
     </div>
   </div>
@@ -289,29 +318,9 @@
 $('#confirm-delete').on('click', function() {
   var id = $(this).data('id');
   var type = $(this).data('type');
-  // Llamar a la función de verificación y eliminación
-  checkAndDelete(type, id);
+  $(this).prop('disabled', true);
+  deleteItem(type, id);
 });
-
-function checkAndDelete(type, id) {
-  $.ajax({
-    url: '/api/check-delete/' + type + '/' + id,
-    method: 'GET',
-    success: function(response) {
-      if (response.can_delete) {
-        // Proceder a eliminar
-        deleteItem(type, id);
-      } else {
-        // Mostrar mensaje de advertencia
-        $('#delete-message').text(response.message);
-        $('#delete-warning').removeClass('d-none');
-      }
-    },
-    error: function() {
-      alert('Error al verificar eliminación.');
-    }
-  });
-}
 
 function deleteItem(type, id) {
   $.ajax({
@@ -325,6 +334,7 @@ function deleteItem(type, id) {
       location.reload(); // Recargar la página
     },
     error: function() {
+      $('#confirm-delete').prop('disabled', false);
       alert('Error al eliminar el elemento.');
     }
   });

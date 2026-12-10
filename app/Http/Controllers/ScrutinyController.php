@@ -3,10 +3,14 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Models\Administration;
+use App\Models\AdministrationLotteryScrutiny;
+use App\Models\Entity;
 use App\Models\Lottery;
 use App\Models\LotteryResult;
 use App\Models\LotteryType;
 use App\Services\Scrutiny\LotteryPrizeCalculator;
+use Illuminate\Support\Facades\DB;
 
 class ScrutinyController extends Controller
 {
@@ -16,13 +20,61 @@ class ScrutinyController extends Controller
     public function index()
     {
         $lotteries = Lottery::with(['lotteryType', 'result'])
-            ->whereHas('result')
             ->orderBy('draw_date', 'desc')
             ->get();
 
         $lotteryTypes = LotteryType::orderBy('name')->get();
 
-        return view('scrutiny.index', compact('lotteries', 'lotteryTypes'));
+        $user = auth()->user();
+        $isSuperAdmin = $user && $user->isSuperAdmin();
+        $administrations = $isSuperAdmin
+            ? Administration::orderBy('name')->get(['id', 'name'])
+            : collect();
+
+        $selectedAdministrationId = session('selected_administration.id');
+        $adminScrutinyStatusByLottery = [];
+        if ($selectedAdministrationId) {
+            $adminScrutinyStatusByLottery = AdministrationLotteryScrutiny::where('administration_id', $selectedAdministrationId)
+                ->get(['lottery_id', 'is_scrutinized', 'is_saved'])
+                ->keyBy('lottery_id')
+                ->all();
+        }
+
+        $expectedAdminsByLottery = [];
+        $generatedScrutiniesByLottery = [];
+        $savedScrutiniesByLottery = [];
+        if ($isSuperAdmin) {
+            $expectedAdminsByLottery = DB::table('reserves')
+                ->join('entities', 'reserves.entity_id', '=', 'entities.id')
+                ->where('reserves.status', 1)
+                ->whereNotNull('entities.administration_id')
+                ->selectRaw('reserves.lottery_id, COUNT(DISTINCT entities.administration_id) as total')
+                ->groupBy('reserves.lottery_id')
+                ->pluck('total', 'lottery_id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+
+            $scrutinyStats = AdministrationLotteryScrutiny::query()
+                ->selectRaw('lottery_id, SUM(CASE WHEN is_scrutinized = 1 THEN 1 ELSE 0 END) as generated_count, SUM(CASE WHEN is_saved = 1 THEN 1 ELSE 0 END) as saved_count')
+                ->groupBy('lottery_id')
+                ->get();
+
+            foreach ($scrutinyStats as $st) {
+                $generatedScrutiniesByLottery[(int) $st->lottery_id] = (int) $st->generated_count;
+                $savedScrutiniesByLottery[(int) $st->lottery_id] = (int) $st->saved_count;
+            }
+        }
+
+        return view('scrutiny.index', compact(
+            'lotteries',
+            'lotteryTypes',
+            'isSuperAdmin',
+            'administrations',
+            'adminScrutinyStatusByLottery',
+            'expectedAdminsByLottery',
+            'generatedScrutiniesByLottery',
+            'savedScrutiniesByLottery'
+        ));
     }
 
     /**

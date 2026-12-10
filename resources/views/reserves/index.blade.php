@@ -306,4 +306,100 @@ function deleteItem(type, id) {
 }
 </script>
 
+@if(session('reserve_created_modal'))
+@php
+  $rcm = session('reserve_created_modal');
+@endphp
+<div class="modal fade" id="reserveCreatedModal" tabindex="-1" aria-labelledby="reserveCreatedModalLabel" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered" style="max-width: 520px;">
+    <div class="modal-content border-0 text-center" style="border-radius: 26px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); padding: 12px 16px;">
+      <div class="modal-body px-4 py-4">
+        <h3 class="fw-bold text-dark mb-3" id="reserveCreatedModalLabel" style="font-size: 24px;">Reserva realizada con éxito</h3>
+
+        <p class="text-dark mb-3" style="font-size: 15px; line-height: 1.55;">
+          Has realizado una reserva para la entidad <strong>{{ $rcm['entity_name'] }}</strong>
+          para el <strong>{{ $rcm['lottery_name'] }}</strong>
+          del día <strong>{{ $rcm['draw_date'] }}</strong>
+        </p>
+
+        <div class="fw-bold text-dark text-decoration-underline mb-2" style="font-size: 15px;">
+          Detalles de la reserva:
+        </div>
+
+        <div class="mb-4" style="font-size: 15px; line-height: 1.7; color: #1e293b;">
+          <div>Número/s: <strong>{{ $rcm['numbers'] }}</strong></div>
+          <div>Importe: <strong>{{ $rcm['amount'] }}€</strong> (por número)</div>
+          <div>Cantidad: <strong>{{ $rcm['tickets'] }} {{ (int) $rcm['tickets'] === 1 ? 'Décimo' : 'Décimos' }}</strong> (por número)</div>
+        </div>
+
+        <div class="mx-auto mb-4 d-flex align-items-center justify-content-center gap-3 px-4 py-2"
+             style="border: 1px solid #475569; border-radius: 16px; max-width: 420px; background: #ffffff;">
+          <div class="form-check form-switch m-0 d-flex align-items-center gap-2">
+            <input class="form-check-input" type="checkbox" role="switch" id="sendReserveReceiptSwitch"
+                   style="width: 44px; height: 24px; cursor: pointer;" {{ empty($rcm['has_email']) ? 'disabled' : '' }}>
+            <label class="form-check-label text-dark mb-0" for="sendReserveReceiptSwitch" style="font-size: 14px; cursor: pointer;">
+              Enviar justificante por correo a la Entidad
+            </label>
+          </div>
+        </div>
+
+        <div id="reserveReceiptFeedback" class="small mb-2 d-none"></div>
+
+        <button type="button" id="acceptReserveModalBtn"
+                class="btn fw-bold text-dark px-5 py-2"
+                style="background-color: #f59e0b; border-color: #f59e0b; border-radius: 30px; min-width: 210px; font-size: 15px;">
+          Aceptar
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const modalEl = document.getElementById('reserveCreatedModal');
+  if (!modalEl) return;
+  const bsModal = new bootstrap.Modal(modalEl);
+  bsModal.show();
+
+  const acceptBtn = document.getElementById('acceptReserveModalBtn');
+  const receiptSwitch = document.getElementById('sendReserveReceiptSwitch');
+  const feedback = document.getElementById('reserveReceiptFeedback');
+
+  acceptBtn.addEventListener('click', function() {
+    if (!receiptSwitch || !receiptSwitch.checked) {
+      bsModal.hide();
+      return;
+    }
+
+    acceptBtn.disabled = true;
+    acceptBtn.textContent = 'Enviando justificante...';
+    feedback.classList.add('d-none');
+
+    $.ajax({
+      url: '{{ route("reserves.send-receipt", $rcm["reserve_id"]) }}',
+      method: 'POST',
+      headers: {
+        'X-CSRF-TOKEN': '{{ csrf_token() }}'
+      },
+      success: function(res) {
+        bsModal.hide();
+        if (res && res.message) {
+          const alertHtml = `<div class="alert alert-success alert-dismissible fade show mt-2" role="alert">${res.message}<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>`;
+          $('.container-fluid').first().prepend(alertHtml);
+        }
+      },
+      error: function(xhr) {
+        acceptBtn.disabled = false;
+        acceptBtn.textContent = 'Aceptar';
+        const msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'No se pudo enviar el justificante por correo.';
+        feedback.textContent = msg;
+        feedback.className = 'small mb-2 text-danger';
+      }
+    });
+  });
+});
+</script>
+@endif
+
 @endsection

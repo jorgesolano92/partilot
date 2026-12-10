@@ -2175,8 +2175,26 @@ table.pl-table thead th:not(.no-sort) {
         overflow: clip !important;
     }
 
+    /* Scroll en la tarjeta directa O en wrappers (#all-managers / #all-options)
+       usados por la pestaña Gestores; si no, overflow:clip recorta el contenido. */
+    .entity-detail-row>.col-md-9 .tab-pane>#all-managers,
+    .entity-detail-row>.col-md-9 .tab-pane>#all-options,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-managers,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-options {
+        height: 100% !important;
+        max-height: 100% !important;
+        min-height: 0 !important;
+        overflow: clip !important;
+        display: flex !important;
+        flex-direction: column !important;
+    }
+
     .entity-detail-row>.col-md-9 .tab-pane>.form-card,
-    .pl-detail-row>.col-md-9 .tab-pane>.form-card {
+    .entity-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card,
+    .entity-detail-row>.col-md-9 .tab-pane>#all-options>.form-card,
+    .pl-detail-row>.col-md-9 .tab-pane>.form-card,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-options>.form-card {
         height: 100% !important;
         max-height: 100% !important;
         min-height: 0 !important;
@@ -2185,15 +2203,24 @@ table.pl-table thead th:not(.no-sort) {
         scrollbar-gutter: stable;
         scrollbar-width: thin;
         scrollbar-color: #cbd5e1 transparent;
+        padding-bottom: 28px !important;
     }
 
     .entity-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar,
-    .pl-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar {
+    .entity-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar,
+    .entity-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar,
+    .pl-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar {
         width: 6px;
     }
 
     .entity-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar-thumb,
-    .pl-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar-thumb {
+    .entity-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar-thumb,
+    .entity-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar-thumb,
+    .pl-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar-thumb,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar-thumb,
+    .pl-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar-thumb {
         background: #cbd5e1;
         border-radius: 999px;
     }
