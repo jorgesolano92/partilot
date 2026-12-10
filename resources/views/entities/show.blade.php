@@ -540,13 +540,14 @@
 			                    				</div>
 			                    			@endif
 
+			                    			@if($entity->manager && $entity->manager->user)
 			                    			<div class="form-group mt-2 mb-3 admin-box">
 
 			                    				<div class="row">
 			                    					<div class="col-1">
 			                    						
-					                    				<div class="photo-preview-2 logo-round" @if($entity->image) style="background-image: url('{{ asset('uploads/' . $entity->image) }}');" @endif>
-					                    					@if(!$entity->image)
+					                    				<div class="photo-preview-2 logo-round" @if($entity->manager->user->image) style="background-image: url('{{ asset('manager/' . $entity->manager->user->image) }}');" @elseif($entity->image) style="background-image: url('{{ asset('uploads/' . $entity->image) }}');" @endif>
+					                    					@if(!($entity->manager->user->image || $entity->image))
 					                    						<i class="ri-account-circle-fill"></i>
 					                    					@endif
 					                    				</div>
@@ -556,16 +557,14 @@
 
 			                    					<div class="col-4 text-center">
 
-			                    						<h4 class="mt-0 mb-0">{{ $entity->name ?? 'Sin gestor' }}</h4>
+			                    						<h4 class="mt-0 mb-0">{{ trim(($entity->manager->user->name ?? '').' '.($entity->manager->user->last_name ?? '').' '.($entity->manager->user->last_name2 ?? '')) ?: 'Gestor' }}</h4>
 
-			                    						<small>{{ ($entity->manager && $entity->manager->user) ? ($entity->manager->user->name . ' ' . $entity->manager->user->last_name) : 'Sin gestor asignado' }}</small> <br>
+			                    						<small>{{ $entity->manager->user->email }}</small> <br>
 
-			                    						@if($entity->manager)
-			                    							@if(empty($hideAdministrationDetail))
-			                    							<i style="position: relative; top: 3px; font-size: 16px; color: #333" class="ri-computer-line"></i> {{ $entity->administration->receiving ?? '' }}
-			                    							@else
-			                    							<i style="position: relative; top: 3px; font-size: 16px; color: #333" class="ri-map-pin-line"></i> {{ $entity->province ?? 'Sin provincia' }}
-			                    							@endif
+			                    						@if(empty($hideAdministrationDetail))
+			                    						<i style="position: relative; top: 3px; font-size: 16px; color: #333" class="ri-computer-line"></i> {{ $entity->administration->receiving ?? '' }}
+			                    						@else
+			                    						<i style="position: relative; top: 3px; font-size: 16px; color: #333" class="ri-map-pin-line"></i> {{ $entity->province ?? 'Sin provincia' }}
 			                    						@endif
 			                    						
 			                    					</div>
@@ -573,12 +572,8 @@
 			                    					<div class="col-4">
 
 			                    						<div class="mt-2">
-			                    							@if($entity->manager)
 			                    								Provincia: {{ $entity->province ?? 'No especificada' }} <br>
 			                    								Dirección: {{ $entity->address ?? 'No especificada' }}
-			                    							@else
-			                    								Sin gestor asignado
-			                    							@endif
 			                    						</div>
 			                    						
 			                    					</div>
@@ -586,12 +581,8 @@
 			                    					<div class="col-3">
 
 			                    						<div class="mt-2">
-			                    							@if($entity->manager)
 			                    								Ciudad: {{ $entity->city ?? 'No especificada' }} <br>
-			                    								Tel: {{ $entity->phone ?? 'No especificado' }}
-			                    							@else
-			                    								Sin gestor asignado
-			                    							@endif
+			                    								Tel: {{ $entity->manager->user->phone ?? $entity->phone ?? 'No especificado' }}
 			                    						</div>
 			                    						
 			                    					</div>
@@ -615,7 +606,7 @@
 							                                      	<img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ ($entity->manager && $entity->manager->user) ? $entity->manager->user->name : '' }}" class="form-control" type="text" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $entity->manager->user->name ?? '' }}" class="form-control" type="text" placeholder="Nombre" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -629,7 +620,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $entity->manager && $entity->manager->user ? $entity->manager->user->last_name : '' }}" class="form-control" type="text" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $entity->manager->user->last_name ?? '' }}" class="form-control" type="text" placeholder="Primer Apellido" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -644,7 +635,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/11.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ ($entity->manager && $entity->manager->user) ? $entity->manager->user->last_name2 : '' }}" class="form-control" type="text" placeholder="Segundo Apellido" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $entity->manager->user->last_name2 ?? '' }}" class="form-control" type="text" placeholder="Segundo Apellido" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -659,7 +650,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ ($entity->manager && $entity->manager->user) ? $entity->manager->user->nif_cif : '' }}" class="form-control" type="text" placeholder="B26262626" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $entity->manager->user->nif_cif ?? '' }}" class="form-control" type="text" placeholder="B26262626" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -674,7 +665,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/12.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ ($entity->manager && $entity->manager->user && $entity->manager->user->birthday) ? $entity->manager->user->birthday->format('Y-m-d') : '' }}" class="form-control" type="date" placeholder="01/01/1990" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ ($entity->manager->user->birthday) ? $entity->manager->user->birthday->format('Y-m-d') : '' }}" class="form-control" type="date" placeholder="01/01/1990" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -689,7 +680,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/9.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ $entity->manager && $entity->manager->user ? $entity->manager->user->email : '' }}" class="form-control" type="email" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $entity->manager->user->email ?? '' }}" class="form-control" type="email" placeholder="ejemplo@cuentaemail.com" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -704,7 +695,7 @@
 							                                        <img src="{{url('assets/form-groups/admin/10.svg')}}" alt="">
 							                                    </div>
 
-							                                    <input readonly="" value="{{ ($entity->manager && $entity->manager->user) ? $entity->manager->user->phone : '' }}" class="form-control" type="phone" placeholder="940 200 200" style="border-radius: 0 30px 30px 0;">
+							                                    <input readonly="" value="{{ $entity->manager->user->phone ?? '' }}" class="form-control" type="phone" placeholder="940 200 200" style="border-radius: 0 30px 30px 0;">
 							                                </div>
 						                    			</div>
 			                    					</div>
@@ -724,11 +715,12 @@
 			                    					<div class="form-group mt-2">
 						                    			<label class="label-control">Comentario</label>
 						                    			<div class="input-group input-group-merge group-form" style="border: none">
-						                                    <textarea readonly="" class="form-control" placeholder="Añade tu comentario" name="" id="" rows="6">{{ ($entity->manager && $entity->manager->user) ? ($entity->manager->user->comment ?? '') : '' }}</textarea>
+						                                    <textarea readonly="" class="form-control" placeholder="Añade tu comentario" name="" id="" rows="6">{{ $entity->manager->user->comment ?? '' }}</textarea>
 						                                </div>
 					                    			</div>
 			                    				</div>
 			                    			</div>
+			                    			@endif
 			                    			@endif
 			                    			
 
@@ -937,7 +929,7 @@
 							                                		@endif
 							                                	@elseif(!$manager->is_primary && !empty($canManageManagers) && ! $managerPending)
 							                                		@php
-							                                			$hasPrimary = $entity->managers->where('is_primary', true)->count() > 0;
+							                                			$hasPrimary = ($managersVisible ?? collect())->where('is_primary', true)->count() > 0;
 							                                			$confirmMessage = $hasPrimary 
 							                                				? '¿Asignar a este gestor como principal? El actual principal pasará a ser gestor secundario.' 
 							                                				: '¿Asignar a este gestor como principal?';
@@ -989,9 +981,9 @@
 							                            <tr>
 							                                <td colspan="6" class="text-center">
 									@if(!empty($entityPanelUser))
-										No hay gestores adicionales. La cuenta de acceso al panel de la entidad no se muestra en esta lista. Use <strong>Añadir</strong> para invitar al gestor responsable (si aún no hay) o a gestores secundarios.
+										No hay gestores. La cuenta de acceso al panel es solo informativa y no aparece en esta lista. Use <strong>Añadir</strong> para invitar o registrar al gestor responsable.
 									@else
-										No hay gestores asignados
+										No hay gestores asignados. Use <strong>Añadir</strong> para invitar o registrar al gestor responsable.
 									@endif
 								</td>
 							                            </tr>

@@ -176,13 +176,28 @@ class Entity extends Model
     }
 
     /**
-     * Relación con Manager (singular - devuelve el gestor principal)
+     * Relación con Manager (singular - gestor principal persona).
+     * La cuenta panel de la entidad es solo informativa: nunca cuenta como responsable.
      */
     public function manager()
     {
         return $this->hasOne(Manager::class, 'entity_id', 'id')
             ->where('is_primary', true)
-            ->notInvitationRejected();
+            ->notInvitationRejected()
+            ->whereDoesntHave('user', function ($q) {
+                $q->where('panel_account_type', 'entity')
+                    ->whereColumn('users.panel_account_id', 'managers.entity_id');
+            });
+    }
+
+    /**
+     * True si el usuario es la cuenta de acceso al panel (solo consulta) de esta entidad.
+     */
+    public function isOwnPanelAccount(?User $user): bool
+    {
+        return $user
+            && $user->panel_account_type === 'entity'
+            && (int) $user->panel_account_id === (int) $this->id;
     }
 
     /**
