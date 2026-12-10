@@ -238,6 +238,22 @@ class PrizeFundsReconciliationService
         $directPaymentsCount = (int) $full['codes_count'];
         $donationsCount = (int) $full['donations_count'];
 
+        $counterPaidCount = 0;
+        $counterPaidAmount = 0.0;
+        if ($setting->isModePresencial()) {
+            $counterAgg = \App\Models\EntityCounterPayment::query()
+                ->where('entity_id', (int) $setting->entity_id)
+                ->where('lottery_id', (int) $setting->lottery_id)
+                ->active()
+                ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(prize_amount), 0) as total')
+                ->first();
+            $counterPaidCount = (int) ($counterAgg?->cnt ?? 0);
+            $counterPaidAmount = round((float) ($counterAgg?->total ?? 0), 2);
+        }
+
+        $isArchived = $lifecycle['code'] === 'paid_completed'
+            || (! empty($full['is_expired_for_settlement']) && (float) $full['total_to_return_to_entity'] <= 0);
+
         return [
             'setting_id' => (int) $setting->id,
             'entity_name' => $full['entity_name'],
@@ -245,6 +261,10 @@ class PrizeFundsReconciliationService
             'draw_date_label' => $full['draw_date_label'],
             'expiry_date_label' => $full['expiry_date_label'],
             'is_expired_for_settlement' => $full['is_expired_for_settlement'],
+            'is_presencial_mode' => $setting->isModePresencial(),
+            'is_archived' => $isArchived,
+            'counter_paid_count' => $counterPaidCount,
+            'counter_paid_amount' => $counterPaidAmount,
             'mode_label' => $full['mode_label'],
             'lifecycle_code' => $lifecycle['code'],
             'lifecycle_label' => $lifecycle['label'],

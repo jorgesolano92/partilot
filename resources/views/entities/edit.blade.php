@@ -295,19 +295,44 @@
 				                    			</div>
 	                    					</div>
 
-	                    					@if(auth()->user()?->isSuperAdmin())
-	                    					<div class="col-4">
+	                    					@php
+	                    						$editIbanClean = strtoupper(preg_replace('/\s+/', '', (string) old('billing_iban', $entity->billing_iban ?? '')) ?? '');
+	                    						$editIbanFormatted = $editIbanClean !== '' ? trim(chunk_split($editIbanClean, 4, ' ')) : '';
+	                    					@endphp
+	                    					<div class="col-md-4">
 	                    						<div class="form-group mt-2 mb-3">
-	                    							<label class="label-control">IBAN cuenta de ingreso (solo SuperAdmin)</label>
+	                    							<label class="label-control">Cuenta Bancaria de Liquidación (IBAN)</label>
 					                    			<div class="input-group input-group-merge group-form">
 					                                    <div class="input-group-text" style="border-radius: 30px 0 0 30px;">
 					                                        <i class="ri-bank-line"></i>
 					                                    </div>
-					                                    <input class="form-control" name="billing_iban" value="{{ old('billing_iban', $entity->billing_iban) }}" type="text" placeholder="ES00 0000 0000 0000 0000 0000" style="border-radius: 0 30px 30px 0;">
+					                                    <input class="form-control font-monospace" name="billing_iban" value="{{ $editIbanFormatted }}" type="text" placeholder="ES00 0000 0000 0000 0000 0000" style="border-radius: 0 30px 30px 0;">
+					                                </div>
+					                                <small class="text-muted">Para recibir sobrantes y donaciones tras el plazo de cobro.</small>
+				                    			</div>
+	                    					</div>
+	                    					<div class="col-md-4">
+	                    						<div class="form-group mt-2 mb-3">
+	                    							<label class="label-control">Titular de la cuenta</label>
+					                    			<div class="input-group input-group-merge group-form">
+					                                    <div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+					                                        <i class="ri-user-line"></i>
+					                                    </div>
+					                                    <input class="form-control" name="billing_account_holder" value="{{ old('billing_account_holder', $entity->billing_account_holder ?? $entity->name) }}" type="text" placeholder="Titular de la cuenta" style="border-radius: 0 30px 30px 0;">
 					                                </div>
 				                    			</div>
 	                    					</div>
-	                    					@endif
+	                    					<div class="col-md-4">
+	                    						<div class="form-group mt-2 mb-3">
+	                    							<label class="label-control">NIF/CIF del titular</label>
+					                    			<div class="input-group input-group-merge group-form">
+					                                    <div class="input-group-text" style="border-radius: 30px 0 0 30px;">
+					                                        <img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
+					                                    </div>
+					                                    <input class="form-control" name="billing_account_nif" value="{{ old('billing_account_nif', $entity->billing_account_nif ?? $entity->nif_cif) }}" type="text" placeholder="NIF/CIF titular" style="border-radius: 0 30px 30px 0;">
+					                                </div>
+				                    			</div>
+	                    					</div>
 
 								@php
 									$entityHasPanel = \App\Models\User::where('panel_account_type', 'entity')->where('panel_account_id', $entity->id)->exists();

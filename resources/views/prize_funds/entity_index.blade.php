@@ -30,6 +30,55 @@
     .pl-tabular {
         font-variant-numeric: tabular-nums;
     }
+    .pl-tab-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        border-bottom: 1px solid #eef0f4;
+        padding-bottom: 14px;
+        margin-bottom: 16px;
+    }
+    .pl-tab-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 18px;
+        border-radius: 999px;
+        border: 1px solid #e2e6ec;
+        background: #f8f9fb;
+        color: #475569;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .pl-tab-btn:hover {
+        background: #eef1f5;
+        color: #0f172a;
+    }
+    .pl-tab-btn.active {
+        background: #1e2329;
+        border-color: #1e2329;
+        color: #ffffff;
+    }
+    .pl-tab-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        background: rgba(15, 23, 42, 0.1);
+        color: inherit;
+    }
+    .pl-tab-btn.active .pl-tab-count {
+        background: #e78307;
+        color: #ffffff;
+    }
 </style>
 
 <div class="container-fluid">
@@ -127,62 +176,94 @@
         </div>
     </div>
 
+    @php
+        $activeItems = $items->filter(fn ($r) => empty($r['is_archived']))->values();
+        $archivedItems = $items->filter(fn ($r) => !empty($r['is_archived']))->values();
+    @endphp
+
     <div class="pl-page-card p-3 p-md-4">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>Sorteo</th>
-                        <th>Estado y caducidad (3m)</th>
-                        <th class="text-end">Ingresado</th>
-                        <th class="text-end">Pagado (tiempo real)</th>
-                        <th class="text-end">Donado</th>
-                        <th class="text-end">Saldo pendiente</th>
-                        <th class="text-end">Total a recuperar</th>
-                        <th class="text-end">Informe</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse($items as $row)
-                        <tr>
-                            <td>
-                                <strong>{{ $row['lottery_name'] }}</strong><br>
-                                <small class="text-muted">{{ $row['entity_name'] }} · {{ $row['mode_label'] }}</small>
-                            </td>
-                            <td class="pl-tabular">
-                                <span class="badge {{ $row['lifecycle_badge'] }}">{{ $row['lifecycle_label'] }}</span><br>
-                                <small class="text-muted">Caducidad: {{ $row['expiry_date_label'] }}</small>
-                                @if(!empty($row['settlement_paid_at_label']))
-                                    <br><small class="text-success fw-semibold">Abonado: {{ $row['settlement_paid_at_label'] }}</small>
-                                @endif
-                            </td>
-                            <td class="text-end fw-semibold pl-tabular">
-                                {{ number_format($row['initial_deposited_amount'], 2, ',', '.') }} €
-                                @if($row['lifecycle_code'] === 'pending_deposit' && $row['funds_required_amount'] > 0)
-                                    <br><small class="text-warning fw-semibold">Pendiente: {{ number_format($row['funds_required_amount'], 2, ',', '.') }} €</small>
-                                @endif
-                            </td>
-                            <td class="text-end fw-semibold pl-tabular">
-                                {{ number_format($row['total_paid_out'], 2, ',', '.') }} €
-                            </td>
-                            <td class="text-end text-primary fw-semibold pl-tabular">
-                                {{ number_format($row['donations_amount'], 2, ',', '.') }} €
-                            </td>
-                            <td class="text-end pl-tabular">{{ number_format($row['remaining_unclaimed'], 2, ',', '.') }} €</td>
-                            <td class="text-end fw-bold text-success pl-tabular">{{ number_format($row['total_to_return_to_entity'], 2, ',', '.') }} €</td>
-                            <td class="text-end">
-                                <a href="{{ route('entity-prize-funds.pdf', $row['setting_id']) }}" class="btn btn-sm btn-outline-dark rounded-pill px-3">
-                                    <i class="ri-file-pdf-line me-1"></i> Imprimir PDF
-                                </a>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="8" class="text-center text-muted py-4">Aún no hay liquidaciones de fondos de premios disponibles para tu entidad.</td>
-                        </tr>
-                    @endforelse
-                </tbody>
-            </table>
+        <div class="pl-tab-bar" id="entityPrizeTabs" role="tablist">
+            <button class="pl-tab-btn active" id="tab-active-btn" data-bs-toggle="pill" data-bs-target="#tab-active-pane" type="button" role="tab" aria-selected="true">
+                <span>En curso</span>
+                <span class="pl-tab-count">{{ $activeItems->count() }}</span>
+            </button>
+            <button class="pl-tab-btn" id="tab-history-btn" data-bs-toggle="pill" data-bs-target="#tab-history-pane" type="button" role="tab" aria-selected="false">
+                <span>Histórico / Cerrados</span>
+                <span class="pl-tab-count">{{ $archivedItems->count() }}</span>
+            </button>
+        </div>
+
+        <div class="tab-content">
+            @foreach([['id' => 'tab-active-pane', 'active' => true, 'rows' => $activeItems, 'empty' => 'No tienes sorteos activos en curso.'], ['id' => 'tab-history-pane', 'active' => false, 'rows' => $archivedItems, 'empty' => 'Aún no hay sorteos finalizados o liquidados en el histórico.']] as $pane)
+                <div class="tab-pane fade {{ $pane['active'] ? 'show active' : '' }}" id="{{ $pane['id'] }}" role="tabpanel">
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Sorteo</th>
+                                    <th>Estado y caducidad (3m)</th>
+                                    <th class="text-end">Ingresado</th>
+                                    <th class="text-end">Pagado (tiempo real)</th>
+                                    <th class="text-end">Donado</th>
+                                    <th class="text-end">Saldo pendiente</th>
+                                    <th class="text-end">Total a recuperar</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @forelse($pane['rows'] as $row)
+                                    <tr>
+                                        <td>
+                                            <strong>{{ $row['lottery_name'] }}</strong><br>
+                                            <small class="text-muted">{{ $row['entity_name'] }} · {{ $row['mode_label'] }}</small>
+                                            @if(!empty($row['is_presencial_mode']) && ($row['counter_paid_count'] ?? 0) > 0)
+                                                <br><small class="text-success fw-semibold">Ventanilla: {{ $row['counter_paid_count'] }} part. ({{ number_format($row['counter_paid_amount'], 2, ',', '.') }} €)</small>
+                                            @endif
+                                        </td>
+                                        <td class="pl-tabular">
+                                            <span class="badge {{ $row['lifecycle_badge'] }}">{{ $row['lifecycle_label'] }}</span><br>
+                                            <small class="text-muted">Caducidad: {{ $row['expiry_date_label'] }}</small>
+                                            @if(!empty($row['settlement_paid_at_label']))
+                                                <br><small class="text-success fw-semibold">Abonado: {{ $row['settlement_paid_at_label'] }}</small>
+                                            @endif
+                                        </td>
+                                        <td class="text-end fw-semibold pl-tabular">
+                                            {{ number_format($row['initial_deposited_amount'], 2, ',', '.') }} €
+                                            @if($row['lifecycle_code'] === 'pending_deposit' && $row['funds_required_amount'] > 0)
+                                                <br><small class="text-warning fw-semibold">Pendiente: {{ number_format($row['funds_required_amount'], 2, ',', '.') }} €</small>
+                                            @endif
+                                        </td>
+                                        <td class="text-end fw-semibold pl-tabular">
+                                            {{ number_format($row['total_paid_out'], 2, ',', '.') }} €
+                                        </td>
+                                        <td class="text-end text-primary fw-semibold pl-tabular">
+                                            {{ number_format($row['donations_amount'], 2, ',', '.') }} €
+                                        </td>
+                                        <td class="text-end pl-tabular">{{ number_format($row['remaining_unclaimed'], 2, ',', '.') }} €</td>
+                                        <td class="text-end fw-bold text-success pl-tabular">{{ number_format($row['total_to_return_to_entity'], 2, ',', '.') }} €</td>
+                                        <td class="text-end">
+                                            <div class="d-inline-flex gap-1">
+                                                @if(!empty($row['is_presencial_mode']))
+                                                    <a href="{{ route('counter-payments.index', ['setting_id' => $row['setting_id'], 'show_closed' => 1]) }}" class="btn btn-sm btn-outline-warning text-dark rounded-pill px-3">
+                                                        <i class="ri-hand-coin-line me-1"></i> Ventanilla
+                                                    </a>
+                                                @endif
+                                                <a href="{{ route('entity-prize-funds.pdf', $row['setting_id']) }}" class="btn btn-sm btn-outline-dark rounded-pill px-3">
+                                                    <i class="ri-file-pdf-line me-1"></i> PDF
+                                                </a>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                @empty
+                                    <tr>
+                                        <td colspan="8" class="text-center text-muted py-4">{{ $pane['empty'] }}</td>
+                                    </tr>
+                                @endforelse
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            @endforeach
         </div>
     </div>
 </div>
