@@ -89,12 +89,21 @@ class EntityPanelAccessService
         if (! $this->findPanelUser($entity)) {
             $this->provisionPanelAccess($entity, $entityInformation, sendWelcome: false);
         } elseif ($panelUser && strcasecmp((string) $panelUser->email, $panelEmail) !== 0) {
-            $panelUser->update([
+            $panelUpdates = [
                 'email' => $panelEmail,
-                'name' => trim((string) ($entityInformation['name'] ?? '')) ?: $panelUser->name,
                 'phone' => $entityInformation['phone'] ?? $panelUser->phone,
                 'nif_cif' => $entityInformation['nif_cif'] ?? $panelUser->nif_cif,
-            ]);
+            ];
+            // No renombrar con el nombre del grupo si es (o será) el gestor persona.
+            if (! $this->isPrimaryManagerOf($entity, $panelUser)
+                && $this->resolveNaturalOrganizerSignerIdentity($entity, $entityInformation) === null) {
+                $panelUpdates['name'] = trim((string) ($entityInformation['name'] ?? '')) ?: $panelUser->name;
+            }
+            $panelUser->update($panelUpdates);
+        }
+
+        if (($entityData['client_type'] ?? $entity->client_type) === Entity::CLIENT_TYPE_NATURAL_ORGANIZER) {
+            $this->repairNaturalOrganizerPrimaryFromSigner($entity->fresh());
         }
 
         return $entity->fresh();
@@ -128,6 +137,43 @@ class EntityPanelAccessService
         }
 
         $plainPassword = $this->provisionalPasswords->generate();
+        $signerIdentity = $this->resolveNaturalOrganizerSignerIdentity($entity, $entityInformation);
+
+        // Organizador natural con el mismo email de acceso: crear persona (firmante), no cuenta panel
+        // con el nombre del viaje/grupo. El gestor responsable debe ser Begoña Virto, no "Viaje de Estudios…".
+        if ($signerIdentity !== null) {
+            $personUser = User::create([
+                'name' => $signerIdentity['name'],
+                'last_name' => $signerIdentity['last_name'],
+                'last_name2' => $signerIdentity['last_name2'],
+                'nif_cif' => $signerIdentity['nif_cif'],
+                'birthday' => $signerIdentity['birthday'],
+                'email' => $email,
+                'password' => $plainPassword,
+                'must_change_password' => true,
+                'role' => User::ROLE_ENTITY,
+                'panel_account_type' => null,
+                'panel_account_id' => null,
+                'status' => true,
+                'phone' => $entityInformation['phone'] ?? null,
+            ]);
+
+            Manager::firstOrCreate([
+                'user_id' => $personUser->id,
+                'entity_id' => $entity->id,
+            ], [
+                'is_primary' => true,
+                'permission_sellers' => true,
+                'permission_design' => true,
+                'permission_statistics' => true,
+                'permission_payments' => true,
+                'status' => null,
+            ]);
+
+            Log::info('Entidad '.$entity->id.': organizador natural — usuario de acceso creado como persona ('.$personUser->id.'), sin cuenta panel de grupo.');
+
+            return [$personUser, $plainPassword];
+        }
 
         $panelUser = User::create([
             'name' => trim((string) ($entityInformation['name'] ?? '')) ?: 'Entidad',
@@ -155,6 +201,117 @@ class EntityPanelAccessService
         ]);
 
         return [$panelUser, $plainPassword];
+    }
+
+    /**
+     * Si la entidad es organizador natural y el email de acceso coincide con el del firmante
+     * (o no hay email de firmante distinto), devolver identidad personal del firmante.
+     *
+     * @return array{name: string, last_name: ?string, last_name2: ?string, nif_cif: ?string, birthday: mixed}|null
+     */
+    public function resolveNaturalOrganizerSignerIdentity(Entity $entity, array $entityInformation = []): ?array
+    {
+        $clientType = $entityInformation['client_type'] ?? $entity->client_type;
+        if ($clientType !== Entity::CLIENT_TYPE_NATURAL_ORGANIZER) {
+            return null;
+        }
+
+        $signerName = trim((string) ($entityInformation['signer_name'] ?? $entity->signer_name ?? ''));
+        if ($signerName === '') {
+            return null;
+        }
+
+        $accessEmail = ContactEmailRegistry::normalize((string) ($entityInformation['email'] ?? $entity->email ?? ''));
+        $signerEmail = ContactEmailRegistry::normalize((string) ($entityInformation['signer_email'] ?? $entity->signer_email ?? ''));
+
+        // Si el firmante tiene otro email, la cuenta de acceso del grupo puede seguir siendo panel técnico.
+        if ($signerEmail !== '' && $accessEmail !== '' && $signerEmail !== $accessEmail) {
+            return null;
+        }
+
+        $lastName = trim((string) ($entityInformation['signer_last_name'] ?? $entity->signer_last_name ?? ''));
+        $lastName2 = trim((string) ($entityInformation['signer_last_name2'] ?? $entity->signer_last_name2 ?? ''));
+        $nif = trim((string) ($entityInformation['signer_nif'] ?? $entity->signer_nif ?? ''));
+        $birthday = $entityInformation['signer_birthday'] ?? $entity->signer_birthday ?? null;
+
+        return [
+            'name' => $signerName,
+            'last_name' => $lastName !== '' ? $lastName : null,
+            'last_name2' => $lastName2 !== '' ? $lastName2 : null,
+            'nif_cif' => $nif !== '' ? $nif : null,
+            'birthday' => $birthday ?: null,
+        ];
+    }
+
+    /**
+     * Corrige un usuario gestor/panel mal nombrado con el nombre del grupo: aplica datos del firmante
+     * y, si era cuenta panel siendo responsable, la libera a usuario persona.
+     */
+    public function repairNaturalOrganizerPrimaryFromSigner(Entity $entity, ?User $user = null): ?User
+    {
+        if (! $entity->isNaturalOrganizer()) {
+            return null;
+        }
+
+        $identity = $this->resolveNaturalOrganizerSignerIdentity($entity);
+        if ($identity === null) {
+            return null;
+        }
+
+        $user ??= $this->findPanelUser($entity);
+        if (! $user) {
+            $primary = Manager::query()
+                ->with('user')
+                ->where('entity_id', $entity->id)
+                ->where('is_primary', true)
+                ->notInvitationRejected()
+                ->first();
+            $user = $primary?->user;
+        }
+        if (! $user) {
+            $email = ContactEmailRegistry::normalize((string) $entity->email);
+            if ($email !== '') {
+                $user = User::query()
+                    ->whereRaw('LOWER(TRIM(email)) = ?', [$email])
+                    ->first();
+            }
+        }
+        if (! $user) {
+            return null;
+        }
+
+        $user->forceFill([
+            'name' => $identity['name'],
+            'last_name' => $identity['last_name'],
+            'last_name2' => $identity['last_name2'],
+            'nif_cif' => $identity['nif_cif'] ?: $user->nif_cif,
+            'birthday' => $identity['birthday'] ?: $user->birthday,
+            'role' => User::ROLE_ENTITY,
+        ])->save();
+
+        Manager::query()
+            ->where('entity_id', $entity->id)
+            ->where('user_id', '!=', $user->id)
+            ->where('is_primary', true)
+            ->update(['is_primary' => false]);
+
+        Manager::updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'entity_id' => $entity->id,
+            ],
+            [
+                'is_primary' => true,
+                'permission_sellers' => true,
+                'permission_design' => true,
+                'permission_statistics' => true,
+                'permission_payments' => true,
+            ]
+        );
+
+        $this->releasePanelAccountIfPrimaryManager($entity, $user->fresh());
+
+        return $user->fresh();
     }
 
     public function findPanelUser(Entity $entity): ?User

@@ -252,7 +252,7 @@
 
 	                    					<div class="col-3">
 	                    						<div class="form-group mt-2 mb-3">
-	                    							<label class="label-control">NIF/CIF</label>
+	                    							<label class="label-control">NIF/CIF @if($entity->isNaturalOrganizer())<span class="text-muted fw-normal">(opcional)</span>@endif</label>
 
 					                    			<div class="input-group input-group-merge group-form">
 
@@ -260,8 +260,11 @@
 					                                        <img src="{{url('assets/form-groups/admin/4.svg')}}" alt="">
 					                                    </div>
 
-					                                    <input class="form-control" name="nif_cif" id="entity-edit-nif-cif" value="{{ old('nif_cif', $entity->nif_cif) }}" type="text" placeholder="NIF/CIF" style="border-radius: 0 30px 30px 0;">
+					                                    <input class="form-control" name="nif_cif" id="entity-edit-nif-cif" value="{{ old('nif_cif', $entity->nif_cif) }}" type="text" placeholder="{{ $entity->isNaturalOrganizer() ? 'Opcional' : 'NIF/CIF' }}" style="border-radius: 0 30px 30px 0;">
 					                                </div>
+													@if($entity->isNaturalOrganizer())
+														<small class="text-muted">Viaje de estudios / grupo informal: no obligatorio. Si se indica, debe ser válido.</small>
+													@endif
 				                    			</div>
 	                    					</div>
 

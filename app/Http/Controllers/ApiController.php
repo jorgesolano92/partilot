@@ -1816,6 +1816,14 @@ class ApiController extends Controller
             return;
         }
 
+        // Organizador natural: nunca crear/promover cuenta panel con el nombre del grupo como responsable.
+        if ($entity->isNaturalOrganizer()) {
+            app(\App\Services\EntityPanelAccessService::class)
+                ->repairNaturalOrganizerPrimaryFromSigner($entity);
+
+            return;
+        }
+
         $displayName = trim((string) $entity->name) ?: 'Entidad';
 
         $user = User::where('email', $email)->first();
@@ -1860,18 +1868,15 @@ class ApiController extends Controller
             ]);
         }
 
-        Manager::query()
-            ->where('entity_id', $entity->id)
-            ->update(['is_primary' => false]);
-
-        Manager::updateOrCreate(
+        // Cuenta panel = solo acceso informativo: nunca gestor responsable.
+        Manager::firstOrCreate(
             [
                 'user_id' => $user->id,
                 'entity_id' => $entity->id,
             ],
             [
                 'administration_id' => null,
-                'is_primary' => true,
+                'is_primary' => false,
                 'permission_sellers' => true,
                 'permission_design' => true,
                 'permission_statistics' => true,
@@ -1879,6 +1884,14 @@ class ApiController extends Controller
                 'status' => 1,
             ]
         );
+
+        Manager::query()
+            ->where('entity_id', $entity->id)
+            ->where('user_id', $user->id)
+            ->update([
+                'is_primary' => false,
+                'pending_primary' => false,
+            ]);
     }
 
     /**
