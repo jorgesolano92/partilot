@@ -109,6 +109,25 @@ class Entity extends Model
             ->exists();
     }
 
+    /**
+     * Usuario del gestor responsable activo (persona). La cuenta panel no cuenta.
+     */
+    public function primaryManagerUser(): ?User
+    {
+        $manager = Manager::query()
+            ->where('entity_id', $this->id)
+            ->where('is_primary', true)
+            ->where('status', Manager::STATUS_ACTIVE)
+            ->whereHas('user', fn ($q) => $q->where(fn ($u) => $u
+                ->whereNull('panel_account_type')
+                ->orWhere('panel_account_type', '!=', 'entity')
+                ->orWhere('panel_account_id', '!=', $this->id)))
+            ->with('user')
+            ->first();
+
+        return $manager?->user;
+    }
+
     public function signerFullName(): string
     {
         return trim(implode(' ', array_filter([

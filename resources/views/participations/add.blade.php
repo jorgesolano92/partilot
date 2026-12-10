@@ -148,6 +148,19 @@
                                             <i class="ri-money-euro-circle-line me-1"></i> Apunte
                                         </a>
                                     @endif
+                                    @if(auth()->user()->isSuperAdmin())
+                                        <a href="{{ route('participations.status-change.page', $entity->id) }}"
+                                           class="btn fw-bold text-white px-4"
+                                           style="background-color: #111827; border-color: #111827; border-radius: 30px;">
+                                            <i class="ri-exchange-line me-1"></i> Cambio de estado
+                                        </a>
+                                    @elseif(auth()->user()->isEntity())
+                                        <a href="{{ route('participations.entity-revert-sold.page', $entity->id) }}"
+                                           class="btn fw-bold text-white px-4"
+                                           style="background-color: #111827; border-color: #111827; border-radius: 30px;">
+                                            <i class="ri-arrow-go-back-line me-1"></i> Revertir vendida
+                                        </a>
+                                    @endif
                                 </div>
                             @endif
                         </div>

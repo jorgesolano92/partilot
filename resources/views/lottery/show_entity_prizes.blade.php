@@ -199,6 +199,10 @@
                                         <label class="form-label">Notas adicionales</label>
                                         <textarea name="presencial_contact_notes" class="form-control" rows="2">{{ old('presencial_contact_notes', $prizeSetting->presencial_contact_notes) }}</textarea>
                                     </div>
+                                    <div class="col-12">
+                                        <label class="form-label fw-semibold">Contraseña del gestor principal de la entidad (obligatoria)</label>
+                                        <input type="password" name="manager_password" class="form-control" required placeholder="Introduce la contraseña del gestor principal" autocomplete="current-password">
+                                    </div>
                                 </div>
                                 <button type="submit" class="btn btn-primary mt-3">Guardar contacto</button>
                             </form>

@@ -382,9 +382,15 @@
                             </a>
                         </div>
 
-                        <div class="col-md-9">
+                        <div class="col-md-9 position-relative">
+                            @if(!empty($liquidateBootstrap['from_liquidate']))
+                            <div id="devolucion-bootstrap-loader" class="d-flex flex-column align-items-center justify-content-center py-5" style="min-height: 420px;">
+                                <div class="spinner-border text-dark mb-3" role="status"></div>
+                                <div class="text-muted fw-semibold">Cargando devolución...</div>
+                            </div>
+                            @endif
                             <div class="tabbable">
-                                <div class="tab-content p-0 devolucion-wizard-content">
+                                <div class="tab-content p-0 devolucion-wizard-content" style="{{ !empty($liquidateBootstrap['from_liquidate']) ? 'display: none;' : '' }}">
                                     
                                     <!-- Paso 1: Selección de Entidad -->
                                     <div class="tab-pane fade active show" id="paso-entidad">
@@ -493,12 +499,6 @@
                                                             <h4 class="mb-0">Devolución <br> Administración</h4>
                                                         </button>
                                                         @endif
-
-                                                        <button class="btn btn-light btn-xl text-center m-2 bs" id="btn-anulacion-participaciones" style="border: 1px solid #f0f0f0; padding: 16px; width: 180px; border-radius: 16px; position: relative;">
-                                                            {{-- <img class="mt-2 mb-1" src="{{url('assets/cancel.svg')}}" alt="" width="60%"> --}}
-                                                            <img class="mt-2 mb-1" src="{{url('assets/vendedor.svg')}}" alt="" width="60%">
-                                                            <h4 class="mb-0">Anulación <br> Participaciones</h4>
-                                                        </button>
                                                     </div>
                                                 </div>
                                             </div>
@@ -713,9 +713,13 @@
                                                 </div>
 
                                                 <!-- Sección: Participaciones Por Rango -->
-                                                <div class="col-md-12 mb-3">
-                                                    <div class="form-card bs">
-                                                        <div class="d-flex align-items-center p-3">
+                                                <div class="col-md-12 mb-2">
+                                                    <div class="alert alert-secondary py-2 px-3 mb-2 small d-none" id="aviso-sin-disponibles-devolver" style="border-radius: 12px;">
+                                                        <i class="ri-information-line me-1"></i>
+                                                        No quedan participaciones disponibles para devolver (todas han sido vendidas, devueltas o anuladas).
+                                                    </div>
+                                                    <div class="form-card bs" id="card-asignar-participaciones-devolver">
+                                                        <div class="d-flex align-items-center py-2 px-3">
                                                             <div class="me-3">
                                                                 <img src="{{url('icons_/participaciones.svg')}}" alt="" width="40px">
                                                             </div>
@@ -765,23 +769,19 @@
                                             </div>
 
                                             <div id="resumen-asignacion" style="display: block;">
-                                                <div class="d-flex justify-content-between align-items-center">
+                                                <div class="d-flex justify-content-between align-items-center mb-2">
                                                     <div>
                                                         <h4 class="mb-0 mt-1">Resumen de Devolución</h4>
                                                         <small><i>Comprueba las participaciones a devolver</i></small>
                                                     </div>
                                                 </div>
-                                                
-                                                <br>
-                                                
-                                                <!-- Estado vacío -->
-                                                <div id="estado-vacio-resumen" class="d-flex align-items-center gap-1">
-                                                    <div class="empty-tables">
-                                                        <div>
-                                                            <img src="{{url('icons_/participaciones.svg')}}" alt="" width="80px" style="margin-top: 10px;">
-                                                        </div>
-                                                        <h3 class="mb-0">No hay Participaciones</h3>
-                                                        <small>Añade las participaciones a devolver</small>
+
+                                                <!-- Estado vacío compacto para que los botones quepan de un golpe de vista -->
+                                                <div id="estado-vacio-resumen" class="d-flex align-items-center justify-content-center py-3 px-3 mb-2" style="background: #f8f9fa; border: 1px dashed #dee2e6; border-radius: 16px;">
+                                                    <div class="text-center py-2">
+                                                        <img src="{{url('icons_/participaciones.svg')}}" alt="" width="44px" class="mb-2 opacity-75">
+                                                        <h5 class="mb-0 fw-bold text-dark">No hay Participaciones</h5>
+                                                        <small class="text-muted">Añade las participaciones a devolver</small>
                                                     </div>
                                                 </div>
 
@@ -809,8 +809,11 @@
                                                 </div>
 
                                                 <!-- Barra unificada de acciones: Vender disponibles, Guardar, Guardar / Liquidar -->
-                                                <div id="btn-continuar-sin-participaciones-container" class="d-flex flex-wrap justify-content-end gap-2 mt-3" style="display: none;">
-                                                    <button type="button" class="btn" id="btn-vender-disponibles" style="display: none; border-radius: 30px; background-color: #e78307; color: #333; font-weight: bold; padding: 10px 26px;">
+                                                <div id="btn-continuar-sin-participaciones-container" class="d-flex flex-wrap justify-content-end gap-2 mt-2">
+                                                    <button type="button" class="btn d-none" id="btn-ir-pago-premios-directo" style="border-radius: 30px; background-color: #e78307; color: #111827; font-weight: bold; padding: 10px 26px;">
+                                                        <i class="ri-money-euro-circle-line me-1"></i> <span id="btn-ir-pago-premios-directo-text">Continuar a Resumen y Cierre</span>
+                                                    </button>
+                                                    <button type="button" class="btn d-none" id="btn-vender-disponibles" style="border-radius: 30px; background-color: #e78307; color: #333; font-weight: bold; padding: 10px 26px;">
                                                         <i class="ri-shopping-bag-3-line me-1"></i> Vender disponibles
                                                     </button>
                                                     <button type="button" class="btn" id="btn-aceptar-solo-devolucion" disabled style="border-radius: 30px; background-color: #333; color: #fff; font-weight: bold; padding: 10px 28px;">
@@ -1155,6 +1158,32 @@
                                                         </div>
                                                     </div>
 
+                                                    <!-- Resumen explicativo claro para el Gestor de la Entidad -->
+                                                    <div id="entidad-explicacion-liquidacion" class="mb-3" style="display: none; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 16px 20px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
+                                                        <div class="d-flex align-items-center gap-2 mb-2">
+                                                            <i class="ri-information-line text-primary fs-5"></i>
+                                                            <h6 class="fw-bold mb-0 text-dark">Detalle de liquidación con la Administración y Donativo</h6>
+                                                        </div>
+                                                        <div class="table-responsive">
+                                                            <table class="table table-sm mb-0 align-middle" style="font-size: 0.9rem;">
+                                                                <tbody>
+                                                                    <tr>
+                                                                        <td class="text-secondary border-0 py-1" style="width: 38%;"><strong>1. Compra de décimos (redondeo al alza):</strong></td>
+                                                                        <td class="text-dark border-0 py-1" id="entidad-exp-decimos">—</td>
+                                                                    </tr>
+                                                                    <tr>
+                                                                        <td class="text-secondary border-0 py-1"><strong>2. Pagos ya registrados y saldo pendiente:</strong></td>
+                                                                        <td class="text-dark border-0 py-1" id="entidad-exp-saldo">—</td>
+                                                                    </tr>
+                                                                    <tr>
+                                                                        <td class="text-secondary border-0 py-1"><strong>3. Donativo recaudado (para la entidad):</strong></td>
+                                                                        <td class="text-dark border-0 py-1" id="entidad-exp-donativo">—</td>
+                                                                    </tr>
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    </div>
+
                                                     <!-- Asignación obligatoria para premio especial -->
                                                     <div class="card mb-3 special-prize-card" id="bloque-premio-especial" style="display:none;">
                                                         <div class="card-body">
@@ -1364,6 +1393,25 @@
                                                             </div>
                                                         </div>
                                                     </div>
+                                                    </div>
+
+                                                    <!-- Cierre y Modalidad de Pago de Premios (Gestor de Entidad) -->
+                                                    <div id="entidad-cierre-pago-premios-section" style="display: none;">
+                                                        <div class="mb-2">
+                                                            <h5 class="fw-bold mb-0">Definir forma de pago de premios</h5>
+                                                            <small class="text-muted"><i>Indica cómo cobrarán los ganadores sus premios para finalizar el cierre</i></small>
+                                                        </div>
+                                                        <div style="background: #ffffff; border: 1px solid #eceef2; border-radius: 20px; padding: 20px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);">
+                                                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                                                                <div class="text-secondary small" style="max-width: 560px;">
+                                                                    <strong class="text-dark d-block mb-1">¿Cómo se pagarán los premios de este sorteo?</strong>
+                                                                    Al confirmar el cierre podrás elegir entre <strong>Pago presencial</strong> (fecha de inicio, días y horarios de cobro, dirección con Google Maps y contacto) o <strong>Pago online</strong> gestionado por Partilot.
+                                                                </div>
+                                                                <button type="button" class="btn px-4" id="btn-entidad-elegir-modalidad-pago" style="border-radius: 999px; background-color: #e78307; color: #111827; font-weight: 700; padding: 12px 24px;">
+                                                                    Definir forma de pago de premios y cerrar
+                                                                </button>
+                                                            </div>
+                                                        </div>
                                                     </div>
                                         </div>
                                     </div>
@@ -1950,14 +1998,13 @@ $(document).ready(function() {
                         <label>Seleccionar Participaciones</label>
                     </div>
                 </li>
-                ${IS_ADMIN_PANEL_USER ? `
                 <li class="nav-item">
                     <div class="form-wizard-element" id="step-5">
                         <span>&nbsp;&nbsp;</span>
                         <i class="ri-money-euro-circle-line"></i>
-                        <label>Liquidación</label>
+                        <label>${IS_ADMIN_PANEL_USER ? 'Liquidación' : 'Resumen y Cierre'}</label>
                     </div>
-                </li>` : ''}
+                </li>
             `);
         } else if (tipoDevolucion === 'anulacion') {
             // Flujo: Entidad -> Opción -> Sorteo -> Participaciones -> Confirmar Anulación
@@ -2040,10 +2087,8 @@ $(document).ready(function() {
                 'paso-liquidacion'
             ];
         } else if (tipoDevolucion === 'administracion') {
-            // Flujo sin vendedor: Entidad -> Opción -> Sorteo -> Participaciones (-> Liquidación solo Admin)
-            pasosOrden = IS_ADMIN_PANEL_USER
-                ? ['paso-entidad', 'paso-opcion', 'paso-sorteo', 'paso-participaciones', 'paso-liquidacion']
-                : ['paso-entidad', 'paso-opcion', 'paso-sorteo', 'paso-participaciones'];
+            // Flujo sin vendedor: Entidad -> Opción -> Sorteo -> Participaciones -> Liquidación / Pago de premios
+            pasosOrden = ['paso-entidad', 'paso-opcion', 'paso-sorteo', 'paso-participaciones', 'paso-liquidacion'];
         } else if (tipoDevolucion === 'anulacion') {
             // Flujo anulación: Entidad -> Opción -> Sorteo -> Participaciones -> Confirmar Anulación
             pasosOrden = [
@@ -2718,6 +2763,29 @@ $(document).ready(function() {
                         .toggleClass('text-danger', !isPositiveCredit);
                     $('#liquidacion-importe-total').text(displayAmount.toFixed(2) + '€');
 
+                    const totalLiqNum = parseFloat(summary.total_liquidation || 0) || 0;
+                    const regPaidNum = parseFloat(summary.registered_payments || 0) || 0;
+                    if (!IS_ADMIN_PANEL_USER && tipoDevolucion !== 'vendedor') {
+                        const fisVend = parseInt(summary.fisicas_vendidas ?? 0, 10) || 0;
+                        const digVend = parseInt(summary.digitales_vendidas ?? 0, 10) || 0;
+                        const totVend = fisVend + digVend;
+                        $('#entidad-exp-decimos').html(
+                            `Se liquidan <strong>${totVend}</strong> participaciones (${playedExactVal.toFixed(2)}€ jugados). ` +
+                            `Al redondear al valor del décimo (${ticketPriceVal.toFixed(2)}€), corresponden <strong>${fullDecimos} décimo(s) completo(s)</strong> = <strong>${totalLiqNum.toFixed(2)}€</strong> a pagar a la Administración.`
+                        );
+                        $('#entidad-exp-saldo').html(
+                            surplusAmount > 0.009
+                                ? `Pagos registrados: <strong>${regPaidNum.toFixed(2)}€</strong>. Hay un <strong class="text-success">superávit a favor de la entidad de ${surplusAmount.toFixed(2)}€</strong>.`
+                                : `Pagos registrados: <strong>${regPaidNum.toFixed(2)}€</strong>. Saldo pendiente de abonar a la Administración: <strong class="text-danger">${displayAmount.toFixed(2)}€</strong>.`
+                        );
+                        $('#entidad-exp-donativo').html(
+                            `<strong class="text-dark">${donationVal.toFixed(2)}€</strong> recaudados en donativos (este importe pertenece íntegramente a la entidad y no se entrega a la Administración).`
+                        );
+                        $('#entidad-explicacion-liquidacion').show();
+                    } else {
+                        $('#entidad-explicacion-liquidacion').hide();
+                    }
+
                     specialPrizeRequirement = summary.special_prize_requirement || { required: false, max_series: 0 };
                     const nextRequirementKey = JSON.stringify({
                         lottery: sorteoSeleccionado?.id || null,
@@ -2929,6 +2997,26 @@ $(document).ready(function() {
     });
 
     // Actualizar bloque "Participaciones disponibles para devolver" (entidad o vendedor en la reserva)
+    function toggleDevolucionInputsDisponibles(hayDisponibles) {
+        const disabled = !hayDisponibles;
+        $('#rango-desde, #rango-hasta, #participacion-unidad, #btn-asignar-participacion').prop('disabled', disabled);
+        $('#card-asignar-participaciones-devolver').css('opacity', disabled ? '0.55' : '1');
+        $('#aviso-sin-disponibles-devolver').toggleClass('d-none', !disabled);
+
+        if (tipoDevolucion === 'administracion') {
+            $('#btn-vender-disponibles').removeClass('d-none').show().prop('disabled', disabled);
+            if (disabled) {
+                $('#btn-ir-pago-premios-directo-text').text(IS_ADMIN_PANEL_USER ? 'Continuar a Liquidación' : 'Continuar a Resumen y Cierre');
+                $('#btn-ir-pago-premios-directo').removeClass('d-none').show();
+            } else {
+                $('#btn-ir-pago-premios-directo').addClass('d-none').hide();
+            }
+        } else {
+            $('#btn-ir-pago-premios-directo').addClass('d-none').hide();
+            $('#btn-vender-disponibles').toggleClass('d-none', disabled).prop('disabled', disabled);
+        }
+    }
+
     function actualizarDisponiblesParaDevolver() {
         const $bloque = $('#bloque-disponibles-devolver');
         const fallbackReserveId = (tipoDevolucion === 'vendedor' && DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.reserve_id)
@@ -2992,7 +3080,7 @@ $(document).ready(function() {
                             if (participacionesAsignadas.length === 0) {
                                 const hayDisp = (parseInt(s.seller_summary.disponibles, 10) || 0) > 0;
                                 $('#btn-continuar-sin-participaciones-container').toggle(hayDisp);
-                                $('#btn-vender-disponibles').toggle(hayDisp);
+                                toggleDevolucionInputsDisponibles(hayDisp);
                             }
                         } else {
                             window.sellerSummaryBase = null;
@@ -3015,7 +3103,7 @@ $(document).ready(function() {
                             if (participacionesAsignadas.length === 0) {
                                 const hayDispEnt = ((parseInt(s.entity_summary.disponibles, 10) || 0) + (parseInt(s.entity_summary.digitales_disponibles, 10) || 0)) > 0;
                                 $('#btn-continuar-sin-participaciones-container').show();
-                                $('#btn-vender-disponibles').toggle(hayDispEnt).prop('disabled', !hayDispEnt);
+                                toggleDevolucionInputsDisponibles(hayDispEnt);
                             }
                         } else {
                             window.sellerSummaryBase = null;
@@ -3336,6 +3424,7 @@ $(document).ready(function() {
             if (reservaSeleccionada) {
                 reservaSeleccionada.all_sold = true;
             }
+            toggleDevolucionInputsDisponibles(false);
             actualizarResumenAsignacion();
             actualizarDisponiblesParaDevolver();
             mostrarPaso('paso-liquidacion');
@@ -3451,6 +3540,7 @@ $(document).ready(function() {
             if (reservaSeleccionada) {
                 reservaSeleccionada.all_sold = true;
             }
+            toggleDevolucionInputsDisponibles(false);
             actualizarResumenAsignacion();
             if (typeof window.partilotNotify === 'function') {
                 window.partilotNotify('success', data.message || 'Disponibles marcadas como vendidas.');
@@ -3481,12 +3571,13 @@ $(document).ready(function() {
             $('#liquidacion-vendedor-container').hide();
             $('#liquidacion-administracion-container').show();
             $('#liquidacion-actual-section, #forma-pago-section').show();
+            $('#entidad-cierre-pago-premios-section').hide();
             cargarParticipacionesParaLiquidacion();
             actualizarResumenLiquidacion();
         } else {
             // Liquidación de administración: la entidad no puede hacerse apuntes económicos a sí misma
             $('#liquidacion-titulo').text(IS_ADMIN_PANEL_USER ? 'Liquidación de Administración' : 'Devolución a Administración');
-            $('#liquidacion-subtitulo').html(IS_ADMIN_PANEL_USER ? '<i>Procesa la liquidación de participaciones</i>' : '<i>Confirma el cierre de participaciones</i>');
+            $('#liquidacion-subtitulo').html(IS_ADMIN_PANEL_USER ? '<i>Procesa la liquidación de participaciones</i>' : '<i>Confirma el cierre de participaciones y elige cómo pagar los premios</i>');
             $('#liquidacion-resumen-subtitulo').text('Resumen Devolución Administración');
             $('#liquidacion-resumen-aviso-digitales').show();
             $('#card-resumen-devolucion-admin').hide();
@@ -3495,10 +3586,13 @@ $(document).ready(function() {
             $('#btn-volver-text').text('Volver a Participaciones');
             $('#liquidacion-vendedor-container').hide();
             $('#liquidacion-administracion-container').show();
+            $('#liquidacion-actual-section').show();
             if (IS_ADMIN_PANEL_USER) {
-                $('#liquidacion-actual-section, #forma-pago-section').show();
+                $('#forma-pago-section').show();
+                $('#entidad-cierre-pago-premios-section').hide();
             } else {
-                $('#liquidacion-actual-section, #forma-pago-section').hide();
+                $('#forma-pago-section').hide();
+                $('#entidad-cierre-pago-premios-section').show();
             }
             cargarParticipacionesParaLiquidacion();
             actualizarResumenLiquidacion();
@@ -3830,7 +3924,7 @@ $(document).ready(function() {
 
         const required = !!specialPrizeRequirement?.required;
         const objetivo = obtenerTotalDecimosObjetivo();
-        if (!required && objetivo <= 0) {
+        if (!required || objetivo <= 0) {
             $bloque.hide();
             return;
         }
@@ -4241,18 +4335,22 @@ $(document).ready(function() {
         const liquidacionYaCubierta = totalAPagar <= 0.009;
         const pagosSum = pagos.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
 
-        // Ya liquidado (0 €): se puede aceptar sin pagos ni devoluciones. Si aún hay pendiente, hace falta pago o participaciones.
-        if (participacionesAsignadas.length === 0 && pagos.length === 0 && !liquidacionYaCubierta) {
-            mostrarMensaje('Debes seleccionar participaciones o registrar al menos un pago', 'warning');
-            return;
-        }
-        if (liquidacionYaCubierta && pagosSum > 0.009) {
-            mostrarMensaje('Esta liquidación es de 0,00 €: no registres pagos.', 'warning');
-            return;
-        }
-        if (!liquidacionYaCubierta && Math.abs(pagosSum - totalAPagar) > 0.009) {
-            mostrarMensaje('La suma de los pagos (' + pagosSum.toFixed(2) + ' €) debe coincidir con lo pendiente (' + totalAPagar.toFixed(2) + ' €).', 'warning');
-            return;
+        const esCierreSoloEntidad = tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER;
+
+        if (!esCierreSoloEntidad) {
+            // Ya liquidado (0 €): se puede aceptar sin pagos ni devoluciones. Si aún hay pendiente, hace falta pago o participaciones.
+            if (participacionesAsignadas.length === 0 && pagos.length === 0 && !liquidacionYaCubierta) {
+                mostrarMensaje('Debes seleccionar participaciones o registrar al menos un pago', 'warning');
+                return;
+            }
+            if (liquidacionYaCubierta && pagosSum > 0.009) {
+                mostrarMensaje('Esta liquidación es de 0,00 €: no registres pagos.', 'warning');
+                return;
+            }
+            if (!liquidacionYaCubierta && Math.abs(pagosSum - totalAPagar) > 0.009) {
+                mostrarMensaje('La suma de los pagos (' + pagosSum.toFixed(2) + ' €) debe coincidir con lo pendiente (' + totalAPagar.toFixed(2) + ' €).', 'warning');
+                return;
+            }
         }
 
         // Preparar datos para la liquidación: liquidacion.devolver con las IDs a devolver; reserve_id si hay reserva
@@ -4337,6 +4435,15 @@ $(document).ready(function() {
                 });
             }
         );
+    });
+
+    $('#btn-ir-pago-premios-directo').on('click', function() {
+        mostrarPaso('paso-liquidacion');
+        configurarLiquidacionPorTipo();
+    });
+
+    $('#btn-entidad-elegir-modalidad-pago').on('click', function() {
+        $('#btn-aceptar-liquidacion').trigger('click');
     });
 
     $('#btn-continuar-desde-disponibles').on('click', function() {
@@ -5124,6 +5231,11 @@ $(document).ready(function() {
     if (DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.from_liquidate && DEVOLUTION_CONFIG.liquidateBootstrap.entity_id) {
     (function bootstrapDesdeLiquidar() {
         const boot = DEVOLUTION_CONFIG.liquidateBootstrap;
+        const revealWizard = function() {
+            $('#devolucion-bootstrap-loader').remove();
+            $('.devolucion-wizard-content').show();
+        };
+        const safetyRevealTimer = setTimeout(revealWizard, 4500);
         const waitFor = function(check, done, tries) {
             tries = tries || 0;
             if (check()) {
@@ -5131,9 +5243,10 @@ $(document).ready(function() {
                 return;
             }
             if (tries > 40) {
+                revealWizard();
                 return;
             }
-            setTimeout(function() { waitFor(check, done, tries + 1); }, 150);
+            setTimeout(function() { waitFor(check, done, tries + 1); }, 100);
         };
 
         waitFor(function() {
@@ -5141,39 +5254,38 @@ $(document).ready(function() {
         }, function() {
             const $radio = $('#tabla-entidades .seleccionar-entidad[value="' + boot.entity_id + '"]:not(:disabled)').first();
             if (!$radio.length) {
+                clearTimeout(safetyRevealTimer);
+                revealWizard();
                 return;
             }
             $radio.prop('checked', true).trigger('change');
-            $('#btn-siguiente-entidad').prop('disabled', false);
-            setTimeout(function() {
-                $('#btn-siguiente-entidad').trigger('click');
-                setTimeout(function() {
-                    if (boot.tipo === 'vendedor') {
-                        $('#btn-devolucion-vendedor').trigger('click');
-                        waitFor(function() {
-                            return boot.seller_id
-                                ? $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').length > 0
-                                : true;
-                        }, function() {
-                            if (boot.seller_id) {
-                                const $seller = $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').first();
-                                if ($seller.length) {
-                                    $seller.prop('checked', true).trigger('change');
-                                    $('#btn-siguiente-vendedor').prop('disabled', false).trigger('click');
-                                }
-                            }
-                            autoSelectSorteo(boot);
-                        });
-                    } else {
-                        $('#btn-devolucion-administracion').trigger('click');
-                        autoSelectSorteo(boot);
+            $('#btn-siguiente-entidad').prop('disabled', false).trigger('click');
+            if (boot.tipo === 'vendedor') {
+                $('#btn-devolucion-vendedor').trigger('click');
+                waitFor(function() {
+                    return boot.seller_id
+                        ? $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').length > 0
+                        : true;
+                }, function() {
+                    if (boot.seller_id) {
+                        const $seller = $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').first();
+                        if ($seller.length) {
+                            $seller.prop('checked', true).trigger('change');
+                            $('#btn-siguiente-vendedor').prop('disabled', false).trigger('click');
+                        }
                     }
-                }, 200);
-            }, 120);
+                    autoSelectSorteo(boot);
+                });
+            } else {
+                $('#btn-devolucion-administracion').trigger('click');
+                autoSelectSorteo(boot);
+            }
         });
 
         function autoSelectSorteo(bootCfg) {
             if (!bootCfg.lottery_id) {
+                clearTimeout(safetyRevealTimer);
+                revealWizard();
                 return;
             }
             waitFor(function() {
@@ -5181,31 +5293,40 @@ $(document).ready(function() {
             }, function() {
                 const $lot = $('#tabla-sorteos .seleccionar-sorteo[value="' + bootCfg.lottery_id + '"]').first();
                 if (!$lot.length) {
+                    clearTimeout(safetyRevealTimer);
+                    revealWizard();
                     return;
                 }
                 $lot.prop('checked', true).trigger('change');
-                $('#btn-siguiente-sorteo').prop('disabled', false);
-                setTimeout(function() {
-                    $('#btn-siguiente-sorteo').trigger('click');
-                    if (bootCfg.reserve_id) {
-                        waitFor(function() {
-                            return $('#selector-reserva option[value="' + bootCfg.reserve_id + '"]').length > 0;
-                        }, function() {
-                            $('#selector-reserva').val(String(bootCfg.reserve_id)).trigger('change');
-                            if (bootCfg.step === 'liquidacion') {
-                                setTimeout(function() {
-                                    mostrarPaso('paso-liquidacion');
-                                    configurarLiquidacionPorTipo();
-                                }, 200);
-                            }
-                        });
-                    } else if (bootCfg.step === 'liquidacion') {
-                        setTimeout(function() {
-                            mostrarPaso('paso-liquidacion');
-                            configurarLiquidacionPorTipo();
-                        }, 250);
-                    }
-                }, 150);
+                $('#btn-siguiente-sorteo').prop('disabled', false).trigger('click');
+                if (bootCfg.reserve_id) {
+                    waitFor(function() {
+                        return $('#selector-reserva option[value="' + bootCfg.reserve_id + '"]').length > 0;
+                    }, function() {
+                        $('#selector-reserva').val(String(bootCfg.reserve_id)).trigger('change');
+                        if (bootCfg.step === 'liquidacion') {
+                            setTimeout(function() {
+                                mostrarPaso('paso-liquidacion');
+                                configurarLiquidacionPorTipo();
+                                clearTimeout(safetyRevealTimer);
+                                revealWizard();
+                            }, 150);
+                        } else {
+                            clearTimeout(safetyRevealTimer);
+                            revealWizard();
+                        }
+                    });
+                } else if (bootCfg.step === 'liquidacion') {
+                    setTimeout(function() {
+                        mostrarPaso('paso-liquidacion');
+                        configurarLiquidacionPorTipo();
+                        clearTimeout(safetyRevealTimer);
+                        revealWizard();
+                    }, 180);
+                } else {
+                    clearTimeout(safetyRevealTimer);
+                    revealWizard();
+                }
             });
         }
     })();

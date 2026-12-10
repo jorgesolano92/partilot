@@ -155,6 +155,12 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <p class="text-muted small mb-0">Registro y control de pagos presenciales por sorteo y número.</p>
             <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+                @if($activeSetting && $activeSetting->isModePresencial() && !Auth::user()->isEntityPanelReadOnly())
+                    <button type="button" class="btn btn-outline-dark rounded-pill px-3 py-2 fw-semibold d-inline-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#vpEditPresencialModal">
+                        <i class="ri-calendar-schedule-line"></i>
+                        <span>Editar horario y punto de pago</span>
+                    </button>
+                @endif
                 <button type="button" class="btn vp-btn-orange px-4 py-2 d-inline-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#modalPagoParticipaciones">
                     <i class="ri-list-check-2"></i>
                     <span>Pago Participaciones</span>
@@ -670,5 +676,69 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+@endif
+
+@if($activeSetting && $activeSetting->isModePresencial() && !Auth::user()->isEntityPanelReadOnly())
+<div class="modal fade" id="vpEditPresencialModal" tabindex="-1" aria-labelledby="vpEditPresencialModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 20px; border: 1px solid #eef0f4;">
+            <form method="POST" action="{{ route('lotteries.update-prize-presencial-contact', $activeSetting->lottery_id) }}">
+                @csrf
+                @method('PUT')
+                <div class="modal-header border-0 pb-1">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0" id="vpEditPresencialModalLabel">Editar horario y punto de pago presencial</h5>
+                        <small class="text-muted">Los cambios se actualizan al instante para los ganadores en la App.</small>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body pt-2">
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold mb-1">Fecha de inicio, días y horarios de pago</label>
+                            <textarea name="presencial_contact_schedule" class="form-control" rows="2" style="border-radius: 14px;" placeholder="Ej. Inicio de pagos: a partir del 20/01/2027 · Martes y Jueves de 17:00 a 19:00">{{ old('presencial_contact_schedule', $activeSetting->presencial_contact_schedule) }}</textarea>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold mb-1">Dirección del punto de pago</label>
+                            <input type="text" name="presencial_contact_address" class="form-control vp-input-pill" value="{{ old('presencial_contact_address', $activeSetting->presencial_contact_address) }}">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold mb-1">Localidad</label>
+                            <input type="text" name="presencial_contact_city" class="form-control vp-input-pill" value="{{ old('presencial_contact_city', $activeSetting->presencial_contact_city) }}">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold mb-1">Provincia</label>
+                            <input type="text" name="presencial_contact_province" class="form-control vp-input-pill" value="{{ old('presencial_contact_province', $activeSetting->presencial_contact_province) }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold mb-1">Teléfono de contacto</label>
+                            <input type="text" name="presencial_contact_phone" class="form-control vp-input-pill" value="{{ old('presencial_contact_phone', $activeSetting->presencial_contact_phone) }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold mb-1">Email de contacto</label>
+                            <input type="email" name="presencial_contact_email" class="form-control vp-input-pill" value="{{ old('presencial_contact_email', $activeSetting->presencial_contact_email) }}">
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold mb-1">Texto informativo</label>
+                            <textarea name="presencial_contact_text" class="form-control" rows="2" style="border-radius: 14px;" placeholder="Resumen o indicaciones para los ganadores...">{{ old('presencial_contact_text', $activeSetting->presencial_contact_text) }}</textarea>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold mb-1">Notas adicionales y enlace Google Maps</label>
+                            <textarea name="presencial_contact_notes" class="form-control" rows="2" style="border-radius: 14px;" placeholder="Observaciones y URL de Google Maps...">{{ old('presencial_contact_notes', $activeSetting->presencial_contact_notes) }}</textarea>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold mb-1 text-dark">Contraseña del gestor principal de la entidad (obligatoria)</label>
+                            <input type="password" name="manager_password" class="form-control vp-input-pill" required placeholder="Introduce la contraseña del gestor principal" autocomplete="current-password">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn vp-btn-orange px-4 py-2">Guardar cambios</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 @endif
 @endsection

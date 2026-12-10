@@ -51,7 +51,7 @@ class EntityLotteryPrizeSettingsController extends Controller
             'presencial_contact_address' => 'nullable|string|max:255',
             'presencial_contact_city' => 'nullable|string|max:120',
             'presencial_contact_province' => 'nullable|string|max:120',
-            'presencial_contact_schedule' => 'nullable|string|max:255',
+            'presencial_contact_schedule' => 'nullable|string|max:1000',
             'presencial_contact_phone' => 'nullable|string|max:50',
             'presencial_contact_email' => 'nullable|email|max:255',
             'presencial_contact_notes' => 'nullable|string|max:2000',
@@ -92,11 +92,23 @@ class EntityLotteryPrizeSettingsController extends Controller
             'presencial_contact_address' => 'nullable|string|max:255',
             'presencial_contact_city' => 'nullable|string|max:120',
             'presencial_contact_province' => 'nullable|string|max:120',
-            'presencial_contact_schedule' => 'nullable|string|max:255',
+            'presencial_contact_schedule' => 'nullable|string|max:1000',
             'presencial_contact_phone' => 'nullable|string|max:50',
             'presencial_contact_email' => 'nullable|email|max:255',
             'presencial_contact_notes' => 'nullable|string|max:2000',
+            'manager_password' => 'required|string',
+        ], [
+            'manager_password.required' => 'Debes introducir la contraseña del gestor principal de la entidad.',
         ]);
+
+        $primaryUser = $entity->primaryManagerUser();
+        if (! $primaryUser) {
+            return back()->withInput()->with('error', 'La entidad no tiene un gestor principal activo para autorizar el cambio.');
+        }
+        if (! \Illuminate\Support\Facades\Hash::check((string) $data['manager_password'], (string) $primaryUser->password)) {
+            return back()->withInput()->with('error', 'La contraseña del gestor principal de la entidad no es correcta.');
+        }
+        unset($data['manager_password']);
 
         $this->prizePaymentService->updatePresencialContact($setting, $data, (int) $user->id);
 

@@ -687,6 +687,11 @@ Route::group(['prefix' => 'participations'], function() {
     Route::post('/cancel', [ParticipationController::class, 'cancelParticipations'])->name('participations.cancel.store');
     Route::get('/cancel/{entity?}', [ParticipationController::class, 'showCancelPage'])->name('participations.cancel.page');
     Route::get('/apunte/{entity?}', [ParticipationController::class, 'showApuntePage'])->name('participations.apunte.page');
+    Route::get('/status-change/candidates', [ParticipationController::class, 'getStatusChangeCandidates'])->name('participations.status-change.candidates');
+    Route::post('/status-change', [ParticipationController::class, 'changeParticipationStatuses'])->name('participations.status-change.store');
+    Route::get('/status-change/{entity?}', [ParticipationController::class, 'showStatusChangePage'])->name('participations.status-change.page');
+    Route::get('/revert-sold/{entity?}', [ParticipationController::class, 'showEntityRevertSoldPage'])->name('participations.entity-revert-sold.page');
+    Route::post('/revert-sold', [ParticipationController::class, 'entityRevertSoldByControlCode'])->name('participations.entity-revert-sold.store');
     
     // Rutas para historial de actividades
     Route::get('/{id}/activity-log', [ParticipationActivityLogController::class, 'show'])->name('participations.activity-log');

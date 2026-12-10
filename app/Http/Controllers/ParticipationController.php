@@ -4490,4 +4490,523 @@ class ParticipationController extends Controller
             return response()->json(['success' => false, 'message' => 'Error al procesar la anulación.'], 500);
         }
     }
+
+    public function showStatusChangePage(Request $request, ?Entity $entity = null)
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->isSuperAdmin()) {
+            abort(403, 'Solo el Super Administrador puede acceder al cambio de estado de participaciones.');
+        }
+
+        if (! $entity) {
+            $sessionEntity = $request->session()->get('selected_entity');
+            if ($sessionEntity && isset($sessionEntity->id)) {
+                $entity = Entity::find($sessionEntity->id);
+            }
+        }
+
+        if (! $entity) {
+            return redirect()->route('participations.index')
+                ->with('error', 'Debe seleccionar una entidad válida primero.');
+        }
+
+        $sets = Set::query()
+            ->where('entity_id', $entity->id)
+            ->with(['reserve.lottery'])
+            ->whereHas('reserve.lottery')
+            ->orderByDesc('id')
+            ->get();
+
+        $designFormats = $sets->map(function (Set $set) {
+            $counts = Participation::where('set_id', $set->id)
+                ->selectRaw("
+                    COUNT(*) as total,
+                    SUM(CASE WHEN status IN ('vendida', 'pagada') THEN 1 ELSE 0 END) as sold,
+                    SUM(CASE WHEN status = 'devuelta' THEN 1 ELSE 0 END) as returned,
+                    SUM(CASE WHEN status = 'anulada' THEN 1 ELSE 0 END) as cancelled,
+                    SUM(CASE WHEN status IN ('disponible', 'asignada') THEN 1 ELSE 0 END) as available
+                ")
+                ->first();
+
+            $wrapper = new \stdClass();
+            $wrapper->set = $set;
+            $wrapper->set_stats = [
+                'total' => (int) ($counts->total ?? 0),
+                'sold' => (int) ($counts->sold ?? 0),
+                'returned' => (int) ($counts->returned ?? 0),
+                'cancelled' => (int) ($counts->cancelled ?? 0),
+                'available' => (int) ($counts->available ?? 0),
+            ];
+
+            return $wrapper;
+        })->values();
+
+        $recentStatusLogs = ParticipationActivityLog::query()
+            ->where('entity_id', $entity->id)
+            ->where('activity_type', 'status_changed_superadmin')
+            ->with(['user:id,name', 'participation:id,participation_code,participation_number'])
+            ->orderByDesc('id')
+            ->limit(30)
+            ->get();
+
+        return view('participations.status_change', compact('entity', 'designFormats', 'recentStatusLogs'));
+    }
+
+    /**
+     * Lista participaciones candidatas a cambio de estado para el Super Administrador.
+     * Bloquea siempre las participaciones con estado 'vendida' o 'pagada' (solo en BD).
+     */
+    public function getStatusChangeCandidates(Request $request)
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->isSuperAdmin()) {
+            return response()->json(['success' => false, 'message' => 'Solo el Super Administrador puede consultar cambios de estado.'], 403);
+        }
+
+        $validated = $request->validate([
+            'set_id' => 'required|integer|exists:sets,id',
+            'desde' => 'nullable|integer|min:1',
+            'hasta' => 'nullable|integer|min:1',
+            'participation_number' => 'nullable|string|max:30',
+        ]);
+
+        $set = Set::with(['entity', 'reserve.lottery'])->findOrFail((int) $validated['set_id']);
+
+        $query = Participation::query()
+            ->where('set_id', $set->id)
+            ->with(['seller.user:id,name,last_name'])
+            ->orderBy('participation_number');
+
+        if (! empty($validated['desde']) && ! empty($validated['hasta'])) {
+            $min = min((int) $validated['desde'], (int) $validated['hasta']);
+            $max = max((int) $validated['desde'], (int) $validated['hasta']);
+            $query->whereBetween('participation_number', [$min, $max]);
+        } elseif (! empty($validated['desde'])) {
+            $query->where('participation_number', (int) $validated['desde']);
+        } elseif (! empty($validated['participation_number'])) {
+            $needle = trim((string) $validated['participation_number']);
+            if (str_contains($needle, '/')) {
+                $parts = explode('/', $needle);
+                $needle = end($parts) ?: $needle;
+            }
+            $numInt = (int) ltrim(preg_replace('/\D/', '', $needle), '0');
+            if ($numInt > 0) {
+                $query->where('participation_number', $numInt);
+            } else {
+                $query->where('participation_code', 'like', '%' . $needle . '%');
+            }
+        }
+
+        $items = $query->limit(250)->get()->map(function (Participation $p) {
+            $status = (string) $p->status;
+            $isSoldLocked = in_array($status, ['vendida', 'pagada'], true);
+            $canChange = ! $isSoldLocked;
+            $blockedReason = $isSoldLocked
+                ? 'Estado "' . $status . '" bloqueado (las vendidas/pagadas solo se modifican en base de datos)'
+                : null;
+
+            $sellerName = $p->seller?->user
+                ? trim(($p->seller->user->name ?? '') . ' ' . ($p->seller->user->last_name ?? ''))
+                : '—';
+
+            return [
+                'id' => $p->id,
+                'code' => $p->display_participation_code ?: $p->participation_code,
+                'number' => $p->participation_number,
+                'status' => $status,
+                'seller' => $sellerName ?: '—',
+                'can_change' => $canChange,
+                'blocked_reason' => $blockedReason,
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'items' => $items,
+        ]);
+    }
+
+    /**
+     * Cambia el estado de participaciones (solo Super Administrador, con palabra de confirmación y log).
+     * Nunca permite modificar participaciones en estado 'vendida' o 'pagada'.
+     */
+    public function changeParticipationStatuses(Request $request)
+    {
+        $user = auth()->user();
+        if (! $user || ! $user->isSuperAdmin()) {
+            return response()->json(['success' => false, 'message' => 'Solo el Super Administrador puede cambiar estados de participaciones.'], 403);
+        }
+
+        $validated = $request->validate([
+            'set_id' => 'required|integer|exists:sets,id',
+            'participation_ids' => 'required|array|min:1',
+            'participation_ids.*' => 'integer|exists:participations,id',
+            'new_status' => 'required|in:disponible,asignada,devuelta,anulada',
+            'motivo' => 'required|string|min:3|max:500',
+            'confirm_word' => 'required|string|max:30',
+            'manager_password' => 'required|string',
+        ], [
+            'motivo.required' => 'Debe indicar el motivo del cambio de estado.',
+            'motivo.min' => 'El motivo debe tener al menos 3 caracteres.',
+            'confirm_word.required' => 'Debe escribir la palabra de confirmación CAMBIAR.',
+            'manager_password.required' => 'Debes introducir la contraseña del gestor principal de la entidad.',
+        ]);
+
+        if (strtoupper(trim((string) $validated['confirm_word'])) !== 'CAMBIAR') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Palabra de confirmación incorrecta. Escribe exactamente CAMBIAR.',
+            ], 422);
+        }
+
+        $set = Set::with('entity')->findOrFail((int) $validated['set_id']);
+        $primaryUser = $set->entity?->primaryManagerUser();
+        if (! $primaryUser) {
+            return response()->json([
+                'success' => false,
+                'message' => 'La entidad no tiene un gestor principal activo para autorizar el cambio.',
+            ], 422);
+        }
+        if (! \Illuminate\Support\Facades\Hash::check((string) $validated['manager_password'], (string) $primaryUser->password)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'La contraseña del gestor principal de la entidad no es correcta.',
+            ], 422);
+        }
+        $ids = array_values(array_unique(array_map('intval', $validated['participation_ids'])));
+        $newStatus = (string) $validated['new_status'];
+        $motivo = trim((string) $validated['motivo']);
+
+        try {
+            $result = DB::transaction(function () use ($set, $ids, $newStatus, $motivo, $user, $request) {
+                $participations = Participation::where('set_id', $set->id)
+                    ->whereIn('id', $ids)
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($participations->isEmpty()) {
+                    throw new \RuntimeException('No se encontraron participaciones válidas en el set seleccionado.');
+                }
+
+                $soldLocked = $participations->whereIn('status', ['vendida', 'pagada']);
+                if ($soldLocked->isNotEmpty()) {
+                    throw new \RuntimeException('Hay participaciones en estado vendida o pagada: no se pueden tocar desde el panel (solo en base de datos).');
+                }
+
+                $toUpdate = $participations->filter(fn (Participation $p) => $p->status !== $newStatus);
+                if ($toUpdate->isEmpty()) {
+                    throw new \RuntimeException('Todas las participaciones seleccionadas ya tienen el estado "' . $newStatus . '".');
+                }
+
+                $now = now();
+                $updatePayload = [
+                    'status' => $newStatus,
+                    'updated_at' => $now,
+                ];
+
+                if (in_array($newStatus, ['disponible', 'asignada'], true)) {
+                    $updatePayload['cancellation_reason'] = null;
+                    $updatePayload['cancelled_by'] = null;
+                    $updatePayload['cancellation_date'] = null;
+                    $updatePayload['return_date'] = null;
+                    $updatePayload['return_reason'] = null;
+                    if ($newStatus === 'disponible') {
+                        $updatePayload['seller_id'] = null;
+                        $updatePayload['assigned_at'] = null;
+                    }
+                } elseif ($newStatus === 'anulada') {
+                    $updatePayload['cancellation_reason'] = $motivo;
+                    $updatePayload['cancelled_by'] = $user->id;
+                    $updatePayload['cancellation_date'] = $now->format('Y-m-d');
+                } elseif ($newStatus === 'devuelta') {
+                    $updatePayload['return_date'] = $now->format('Y-m-d');
+                    $updatePayload['return_reason'] = $motivo;
+                }
+
+                foreach ($toUpdate->pluck('id')->chunk(500) as $chunk) {
+                    Participation::whereIn('id', $chunk->all())->update($updatePayload);
+                }
+
+                $oldStatusBreakdown = $toUpdate->groupBy('status')->map->count()->toArray();
+                $totalChanged = $toUpdate->count();
+                $howSummary = collect($oldStatusBreakdown)
+                    ->map(fn ($cnt, $st) => "{$cnt} de {$st} → {$newStatus}")
+                    ->implode(', ');
+
+                foreach ($toUpdate as $p) {
+                    ParticipationActivityLog::log($p->id, 'status_changed_superadmin', [
+                        'entity_id' => $p->entity_id,
+                        'seller_id' => $p->seller_id,
+                        'old_status' => $p->status,
+                        'new_status' => $newStatus,
+                        'description' => "Cambio de estado por SuperAdmin ({$p->status} → {$newStatus}): {$motivo}",
+                        'metadata' => [
+                            'motivo' => $motivo,
+                            'changed_by' => $user->id,
+                            'changed_by_name' => $user->name,
+                            'batch_count' => $totalChanged,
+                            'how' => $howSummary,
+                            'confirm_word' => 'CAMBIAR',
+                            'ip_address' => $request->ip(),
+                            'source' => 'superadmin_status_change',
+                        ],
+                    ]);
+                }
+
+                Log::info('SUPERADMIN_PARTICIPATION_STATUS_CHANGE', [
+                    'user_id' => $user->id,
+                    'user_name' => $user->name,
+                    'entity_id' => $set->entity_id,
+                    'set_id' => $set->id,
+                    'count' => $totalChanged,
+                    'new_status' => $newStatus,
+                    'old_statuses' => $oldStatusBreakdown,
+                    'how' => $howSummary,
+                    'motivo' => $motivo,
+                    'ip' => $request->ip(),
+                ]);
+
+                return [
+                    'count' => $totalChanged,
+                    'how' => $howSummary,
+                ];
+            });
+
+            return response()->json([
+                'success' => true,
+                'changed_count' => $result['count'],
+                'how' => $result['how'],
+                'message' => "Estado actualizado en {$result['count']} " . ($result['count'] === 1 ? 'participación' : 'participaciones') . " ({$result['how']}).",
+            ]);
+        } catch (\RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error cambiando estado de participaciones (SuperAdmin): ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Error al procesar el cambio de estado.'], 500);
+        }
+    }
+
+    /**
+     * Comprueba si un set sigue en periodo de venta activo para que la entidad pueda revertir una física vendida.
+     */
+    private function isSetInActiveSalePeriod(Set $set): array
+    {
+        $lottery = $set->reserve?->lottery;
+        if (! $lottery) {
+            return [false, 'No se encontró el sorteo asociado a este set.'];
+        }
+        if (! empty($lottery->is_scrutiny_done)) {
+            return [false, 'El sorteo ya está escrutado; fuera del periodo de venta.'];
+        }
+        if ($lottery->draw_date && \Carbon\Carbon::parse($lottery->draw_date)->endOfDay()->isPast()) {
+            return [false, 'La fecha del sorteo ya ha pasado; fuera del periodo de venta.'];
+        }
+        $prizeClosed = \App\Models\EntityLotteryPrizeSetting::query()
+            ->where('entity_id', $set->entity_id)
+            ->where('lottery_id', $lottery->id)
+            ->whereNotNull('prize_payment_mode')
+            ->exists();
+        if ($prizeClosed) {
+            return [false, 'El sorteo ya tiene el cierre y modalidad de pago confirmados; fuera del periodo de venta.'];
+        }
+
+        return [true, null];
+    }
+
+    /**
+     * Pantalla exclusiva para el gestor de entidad: revertir una participación física de 'vendida' a 'disponible'
+     * durante el periodo de venta introduciendo los 20/21 dígitos de control de la papeleta física.
+     */
+    public function showEntityRevertSoldPage(Request $request, ?Entity $entity = null)
+    {
+        $user = auth()->user();
+        if (! $user || (! $user->isEntity() && ! $user->isSuperAdmin())) {
+            abort(403, 'No tienes permisos para acceder a esta sección.');
+        }
+        if ($user->isPanelAccount() && $user->panel_account_type === 'entity') {
+            abort(403, 'La cuenta de solo consulta de la entidad no puede revertir participaciones.');
+        }
+
+        if (! $entity) {
+            $sessionEntity = $request->session()->get('selected_entity');
+            if ($sessionEntity && isset($sessionEntity->id)) {
+                $entity = Entity::find($sessionEntity->id);
+            }
+        }
+        if (! $entity || ! $user->canAccessEntity((int) $entity->id)) {
+            return redirect()->route('participations.index')
+                ->with('error', 'Debe seleccionar una entidad válida primero.');
+        }
+
+        $sets = Set::query()
+            ->where('entity_id', $entity->id)
+            ->with(['reserve.lottery'])
+            ->whereHas('reserve.lottery')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (Set $set) {
+                [$inPeriod, $reason] = $this->isSetInActiveSalePeriod($set);
+                $set->in_sale_period = $inPeriod;
+                $set->sale_period_reason = $reason;
+
+                return $set;
+            });
+
+        $recentRevertLogs = ParticipationActivityLog::query()
+            ->where('entity_id', $entity->id)
+            ->where('activity_type', 'reverted_sold_by_entity')
+            ->with(['user:id,name', 'participation:id,participation_code,participation_number'])
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get();
+
+        return view('participations.entity_revert_sold', compact('entity', 'sets', 'recentRevertLogs'));
+    }
+
+    /**
+     * Revierte UNA participación física de estado 'vendida' a 'disponible' validando los dígitos de control
+     * de la papeleta física y que el sorteo esté dentro del periodo de venta.
+     */
+    public function entityRevertSoldByControlCode(Request $request)
+    {
+        $user = auth()->user();
+        if (! $user || (! $user->isEntity() && ! $user->isSuperAdmin())) {
+            return response()->json(['success' => false, 'message' => 'No tienes permisos para realizar esta acción.'], 403);
+        }
+        if ($user->isPanelAccount() && $user->panel_account_type === 'entity') {
+            return response()->json(['success' => false, 'message' => 'La cuenta de solo consulta de la entidad no puede realizar cambios.'], 403);
+        }
+
+        $validated = $request->validate([
+            'set_id' => 'required|integer|exists:sets,id',
+            'control_code' => 'required|string|min:18|max:30',
+            'motivo' => 'required|string|min:3|max:500',
+            'manager_password' => 'required|string',
+        ], [
+            'control_code.required' => 'Debes introducir los dígitos de control de la participación física.',
+            'control_code.min' => 'El código de control debe tener al menos 18 dígitos (20-21 dígitos impresos).',
+            'motivo.required' => 'Debes indicar el motivo del error.',
+            'manager_password.required' => 'Debes introducir la contraseña del gestor principal de la entidad.',
+        ]);
+
+        $set = Set::with(['entity', 'reserve.lottery'])->findOrFail((int) $validated['set_id']);
+        if (! $user->canAccessEntity((int) $set->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'No tienes permisos sobre esta entidad.'], 403);
+        }
+
+        $primaryUser = $set->entity?->primaryManagerUser();
+        if (! $primaryUser) {
+            return response()->json(['success' => false, 'message' => 'La entidad no tiene un gestor principal activo para autorizar el cambio.'], 422);
+        }
+        if (! \Illuminate\Support\Facades\Hash::check((string) $validated['manager_password'], (string) $primaryUser->password)) {
+            return response()->json(['success' => false, 'message' => 'La contraseña del gestor principal de la entidad no es correcta.'], 422);
+        }
+
+        [$inSalePeriod, $periodReason] = $this->isSetInActiveSalePeriod($set);
+        if (! $inSalePeriod) {
+            return response()->json(['success' => false, 'message' => $periodReason ?: 'Fuera del periodo de venta.'], 422);
+        }
+
+        $cleanControl = preg_replace('/\D+/', '', (string) $validated['control_code']);
+        if (strlen($cleanControl) < 18) {
+            return response()->json(['success' => false, 'message' => 'Introduce los 20/21 dígitos numéricos de control impresos en la papeleta.'], 422);
+        }
+
+        $matchedNumber = null;
+        if (is_array($set->tickets)) {
+            foreach ($set->tickets as $t) {
+                $r = preg_replace('/\D+/', '', (string) ($t['r'] ?? ''));
+                if ($r !== '' && hash_equals($r, $cleanControl)) {
+                    $matchedNumber = isset($t['n']) ? (int) $t['n'] : null;
+                    break;
+                }
+            }
+        }
+
+        if (! $matchedNumber) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Los dígitos de control no coinciden con ninguna participación física de este set.',
+            ], 422);
+        }
+
+        $motivo = trim((string) $validated['motivo']);
+
+        try {
+            $reverted = DB::transaction(function () use ($set, $matchedNumber, $cleanControl, $motivo, $user, $request) {
+                $participation = Participation::where('set_id', $set->id)
+                    ->where('participation_number', $matchedNumber)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $participation) {
+                    throw new \RuntimeException('No se encontró la participación física en el set seleccionado.');
+                }
+                if (str_starts_with((string) $participation->participation_code, '1D/')) {
+                    throw new \RuntimeException('Solo se pueden revertir participaciones físicas (las digitales no se pueden revertir).');
+                }
+                if ($participation->status !== 'vendida') {
+                    throw new \RuntimeException('Solo se puede revertir una participación que esté en estado "vendida" (estado actual: "' . $participation->status . '").');
+                }
+                if ($participation->collected_at !== null) {
+                    throw new \RuntimeException('Esta participación ya consta como cobrada y no puede revertirse.');
+                }
+
+                $oldSellerId = $participation->seller_id;
+                $participation->update([
+                    'status' => 'disponible',
+                    'seller_id' => null,
+                    'assigned_at' => null,
+                    'sale_date' => null,
+                    'sale_time' => null,
+                    'sale_amount' => null,
+                    'payment_method' => null,
+                    'buyer_name' => null,
+                    'buyer_phone' => null,
+                    'buyer_email' => null,
+                    'buyer_nif' => null,
+                ]);
+
+                ParticipationActivityLog::log($participation->id, 'reverted_sold_by_entity', [
+                    'entity_id' => $participation->entity_id,
+                    'seller_id' => $oldSellerId,
+                    'old_status' => 'vendida',
+                    'new_status' => 'disponible',
+                    'description' => 'Entidad revirtió participación física de vendida a disponible mediante código de control: ' . $motivo,
+                    'metadata' => [
+                        'motivo' => $motivo,
+                        'control_code_last4' => substr($cleanControl, -4),
+                        'reverted_by' => $user->id,
+                        'reverted_by_name' => $user->name,
+                        'ip_address' => $request->ip(),
+                        'source' => 'entity_revert_sold_control_code',
+                    ],
+                ]);
+
+                Log::info('ENTITY_REVERT_SOLD_BY_CONTROL_CODE', [
+                    'user_id' => $user->id,
+                    'entity_id' => $participation->entity_id,
+                    'set_id' => $set->id,
+                    'participation_id' => $participation->id,
+                    'participation_code' => $participation->participation_code,
+                    'motivo' => $motivo,
+                    'ip' => $request->ip(),
+                ]);
+
+                return $participation;
+            });
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Participación ' . ($reverted->display_participation_code ?: $reverted->participation_code) . ' revertida correctamente de "vendida" a "disponible".',
+            ]);
+        } catch (\RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error revertiendo participación vendida por entidad: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Error al procesar la reversión.'], 500);
+        }
+    }
 }
