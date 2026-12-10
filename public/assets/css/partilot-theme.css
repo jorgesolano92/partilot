@@ -2101,21 +2101,23 @@ table.pl-table thead th:not(.no-sort) {
 
 @media (min-width: 992px) {
 
+    /* Contenedor de ficha: crece con el contenido (sin altura fija ni scroll interno). */
     .entity-detail-row,
     .pl-detail-row {
-        height: calc(100vh - 315px) !important;
-        max-height: calc(100vh - 315px) !important;
-        min-height: 400px !important;
-        overflow: clip !important;
+        height: auto !important;
+        max-height: none !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        align-items: flex-start !important;
     }
 
     .entity-detail-sidebar,
     .pl-detail-sidebar {
-        height: 100% !important;
-        max-height: 100% !important;
+        height: auto !important;
+        max-height: none !important;
         min-height: 0 !important;
-        align-self: stretch !important;
-        overflow: clip !important;
+        align-self: flex-start !important;
+        overflow: visible !important;
     }
 
     .entity-detail-sidebar .form-card,
@@ -2133,60 +2135,33 @@ table.pl-table thead th:not(.no-sort) {
     .entity-detail-sidebar .entity-detail-back,
     .pl-detail-sidebar .pl-detail-back {
         flex-shrink: 0;
-        margin-top: auto !important;
+        margin-top: 16px !important;
         margin-bottom: 0 !important;
     }
 
     .entity-detail-row>.col-md-9,
     .pl-detail-row>.col-md-9 {
-        height: 100% !important;
-        max-height: 100% !important;
+        height: auto !important;
+        max-height: none !important;
         min-height: 0 !important;
-        overflow: clip !important;
-        display: flex !important;
-        flex-direction: column !important;
+        overflow: visible !important;
+        display: block !important;
     }
 
     .entity-detail-row>.col-md-9>.tabbable,
-    .pl-detail-row>.col-md-9>.tabbable {
-        flex: 1 1 auto !important;
-        height: 100% !important;
-        max-height: 100% !important;
-        min-height: 0 !important;
-        overflow: clip !important;
-        display: flex !important;
-        flex-direction: column !important;
-    }
-
+    .pl-detail-row>.col-md-9>.tabbable,
     .entity-detail-row>.col-md-9 .tab-content,
-    .pl-detail-row>.col-md-9 .tab-content {
-        flex: 1 1 auto !important;
-        height: 100% !important;
-        max-height: 100% !important;
-        min-height: 0 !important;
-        overflow: clip !important;
-    }
-
+    .pl-detail-row>.col-md-9 .tab-content,
     .entity-detail-row>.col-md-9 .tab-pane.active,
-    .pl-detail-row>.col-md-9 .tab-pane.active {
-        height: 100% !important;
-        max-height: 100% !important;
-        min-height: 0 !important;
-        overflow: clip !important;
-    }
-
-    /* Scroll en la tarjeta directa O en wrappers (#all-managers / #all-options)
-       usados por la pestaña Gestores; si no, overflow:clip recorta el contenido. */
+    .pl-detail-row>.col-md-9 .tab-pane.active,
     .entity-detail-row>.col-md-9 .tab-pane>#all-managers,
     .entity-detail-row>.col-md-9 .tab-pane>#all-options,
     .pl-detail-row>.col-md-9 .tab-pane>#all-managers,
     .pl-detail-row>.col-md-9 .tab-pane>#all-options {
-        height: 100% !important;
-        max-height: 100% !important;
+        height: auto !important;
+        max-height: none !important;
         min-height: 0 !important;
-        overflow: clip !important;
-        display: flex !important;
-        flex-direction: column !important;
+        overflow: visible !important;
     }
 
     .entity-detail-row>.col-md-9 .tab-pane>.form-card,
@@ -2195,56 +2170,26 @@ table.pl-table thead th:not(.no-sort) {
     .pl-detail-row>.col-md-9 .tab-pane>.form-card,
     .pl-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card,
     .pl-detail-row>.col-md-9 .tab-pane>#all-options>.form-card {
-        height: 100% !important;
-        max-height: 100% !important;
+        height: auto !important;
+        max-height: none !important;
         min-height: 0 !important;
-        overflow-y: auto !important;
-        overflow-x: hidden !important;
-        scrollbar-gutter: stable;
-        scrollbar-width: thin;
-        scrollbar-color: #cbd5e1 transparent;
+        overflow: visible !important;
         padding-bottom: 28px !important;
     }
 
-    .entity-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar,
-    .entity-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar,
-    .entity-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar,
-    .pl-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar,
-    .pl-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar,
-    .pl-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar {
-        width: 6px;
-    }
-
-    .entity-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar-thumb,
-    .entity-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar-thumb,
-    .entity-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar-thumb,
-    .pl-detail-row>.col-md-9 .tab-pane>.form-card::-webkit-scrollbar-thumb,
-    .pl-detail-row>.col-md-9 .tab-pane>#all-managers>.form-card::-webkit-scrollbar-thumb,
-    .pl-detail-row>.col-md-9 .tab-pane>#all-options>.form-card::-webkit-scrollbar-thumb {
-        background: #cbd5e1;
-        border-radius: 999px;
-    }
-
     .pl-detail-row>.col-md-9>.pl-select-entity-card {
-        height: calc(100vh - 315px) !important;
-        max-height: calc(100vh - 315px) !important;
-        min-height: 400px !important;
-        display: flex !important;
-        flex-direction: column !important;
-        overflow: hidden !important;
+        height: auto !important;
+        max-height: none !important;
+        min-height: 0 !important;
+        overflow: visible !important;
     }
 
     .pl-select-entity-card .pl-select-entity-form {
-        flex: 1 1 auto;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
+        display: block;
     }
 
     .pl-select-entity-card .pl-table-wrap {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow: auto !important;
+        overflow: visible !important;
     }
 }
 

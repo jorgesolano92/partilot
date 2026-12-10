@@ -215,16 +215,15 @@ class Manager extends Model
             return false;
         }
 
-        $actions = ($this->is_primary || $this->pending_primary)
-            ? [
-                LegalAcceptance::ACTION_ACEPTACION_ROL_GESTOR_RESPONSABLE,
-                LegalAcceptance::ACTION_ACEPTACION_ROL_GESTOR,
-            ]
-            : [LegalAcceptance::ACTION_ACEPTACION_ROL_GESTOR];
-
+        // Aceptar cualquiera de las aceptaciones de rol de gestor.
+        // Si la cuenta panel quedó como is_primary, el gestor persona puede tener
+        // ACEPTACION_ROL_GESTOR_RESPONSABLE aunque is_primary=0.
         return LegalAcceptance::query()
             ->where('user_id', $this->user_id)
-            ->whereIn('action', $actions)
+            ->whereIn('action', [
+                LegalAcceptance::ACTION_ACEPTACION_ROL_GESTOR_RESPONSABLE,
+                LegalAcceptance::ACTION_ACEPTACION_ROL_GESTOR,
+            ])
             ->where('result', LegalAcceptance::RESULT_ACEPTADO)
             ->exists();
     }
