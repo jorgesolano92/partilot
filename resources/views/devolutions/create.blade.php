@@ -3278,6 +3278,8 @@ $(document).ready(function() {
                     $('#btn-asignar-participacion').prop('disabled', false).text('Asignar');
                     $('#rango-desde').val('');
                     $('#rango-hasta').val('');
+                    // Tras usar rango, rehabilitar la entrada individual (se deshabilita en el input handler).
+                    $('#participacion-unidad').prop('disabled', false);
                 });
         } else if (unidad) {
             $('#btn-asignar-participacion').prop('disabled', true).text('Validando...');
@@ -3312,6 +3314,8 @@ $(document).ready(function() {
                 .finally(() => {
                     $('#btn-asignar-participacion').prop('disabled', false).text('Asignar');
                     $('#participacion-unidad').val('');
+                    // Tras usar unidad, rehabilitar el rango (se deshabilita en el input handler).
+                    $('#rango-desde, #rango-hasta').prop('disabled', false);
                 });
         } else {
             alert('Debes especificar un rango o una participación individual');
