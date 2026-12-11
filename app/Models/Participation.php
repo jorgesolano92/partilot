@@ -531,13 +531,14 @@ class Participation extends Model
             return $query->whereRaw('1 = 0');
         }
 
+        // Columnas calificadas: este scope se usa con joins a sets/reserves (también tienen entity_id).
         return $query->where(function ($q) use ($entityIds, $sellerIds) {
-            if (!empty($entityIds)) {
-                $q->whereIn('entity_id', $entityIds);
+            if (! empty($entityIds)) {
+                $q->whereIn('participations.entity_id', $entityIds);
             }
 
-            if (!empty($sellerIds)) {
-                $q->orWhereIn('seller_id', $sellerIds);
+            if (! empty($sellerIds)) {
+                $q->orWhereIn('participations.seller_id', $sellerIds);
             }
         });
     }
