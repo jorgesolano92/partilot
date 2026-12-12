@@ -3224,7 +3224,10 @@ $(document).ready(function() {
                     }
                 },
                 error: function(xhr, status, error) {
-                    reject('Error de conexión: ' + error);
+                    const msg = (xhr.responseJSON && xhr.responseJSON.message)
+                        ? xhr.responseJSON.message
+                        : ('Error al validar participaciones' + (error ? (': ' + error) : ''));
+                    reject(msg);
                 }
             });
         });
@@ -3267,6 +3270,10 @@ $(document).ready(function() {
                         } else {
                             mostrarMensaje('Participaciones asignadas correctamente', 'success');
                         }
+                        // Solo vaciar tras éxito real.
+                        $('#rango-desde').val('');
+                        $('#rango-hasta').val('');
+                        $('#participacion-unidad').prop('disabled', false);
                     } else {
                         mostrarMensaje(response.warning_message || 'No hay participaciones disponibles en ese rango', 'warning');
                     }
@@ -3276,10 +3283,10 @@ $(document).ready(function() {
                 })
                 .finally(() => {
                     $('#btn-asignar-participacion').prop('disabled', false).text('Asignar');
-                    $('#rango-desde').val('');
-                    $('#rango-hasta').val('');
-                    // Tras usar rango, rehabilitar la entrada individual (se deshabilita en el input handler).
-                    $('#participacion-unidad').prop('disabled', false);
+                    // Tras intentar rango, rehabilitar unidad (se deshabilita en el input handler).
+                    if (!$('#rango-desde').val() && !$('#rango-hasta').val()) {
+                        $('#participacion-unidad').prop('disabled', false);
+                    }
                 });
         } else if (unidad) {
             $('#btn-asignar-participacion').prop('disabled', true).text('Validando...');
@@ -3304,6 +3311,9 @@ $(document).ready(function() {
                         } else {
                             mostrarMensaje('Esta participación ya está asignada', 'warning');
                         }
+                        // Solo vaciar tras respuesta válida.
+                        $('#participacion-unidad').val('');
+                        $('#rango-desde, #rango-hasta').prop('disabled', false);
                     } else {
                         mostrarMensaje('La participación no está disponible', 'warning');
                     }
@@ -3313,9 +3323,9 @@ $(document).ready(function() {
                 })
                 .finally(() => {
                     $('#btn-asignar-participacion').prop('disabled', false).text('Asignar');
-                    $('#participacion-unidad').val('');
-                    // Tras usar unidad, rehabilitar el rango (se deshabilita en el input handler).
-                    $('#rango-desde, #rango-hasta').prop('disabled', false);
+                    if (!$('#participacion-unidad').val()) {
+                        $('#rango-desde, #rango-hasta').prop('disabled', false);
+                    }
                 });
         } else {
             alert('Debes especificar un rango o una participación individual');
@@ -3754,6 +3764,8 @@ $(document).ready(function() {
         let $anchor = null;
         if ($('#bloque-premio-especial').is(':visible')) {
             $anchor = $('#bloque-premio-especial');
+        } else if ($('#card-asignar-participaciones-devolver').is(':visible')) {
+            $anchor = $('#card-asignar-participaciones-devolver');
         } else if ($('#btn-aceptar-liquidacion').closest('.card').length) {
             $anchor = $('#btn-aceptar-liquidacion').closest('.card');
         } else if ($('.page-title-box').length) {

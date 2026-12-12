@@ -1327,7 +1327,7 @@ class DevolutionsController extends Controller
                 'estado' => $estado,
                 'estado_class' => $estadoClass,
                 'is_attention' => $estado === 'Atención',
-                'can_devolution' => $disponibles > 0,
+                'can_devolution' => $canManageEconomic && $disponibles > 0,
                 'devolution_url' => route('devolutions.create', [
                     'entity_id' => $entity->id,
                     'lottery_id' => $lottery->id,
@@ -1478,7 +1478,8 @@ class DevolutionsController extends Controller
 
         $user = $this->currentUser();
         $autoSelectEntityId = \App\Support\PanelSelectionResolver::implicitEntityId($user);
-        $canLiquidateToAdministration = ! $user->isEntityPanelReadOnly();
+        // Alineado con store()/liquidate(): solo admin/superadmin tramitan entidad→administración.
+        $canLiquidateToAdministration = $user->isSuperAdmin() || $user->isAdministration();
 
         // Atajo desde /devolutions y /devolutions/liquidate: preselección sin cambiar el comportamiento del wizard
         $bootstrapEntityId = (int) $request->query('entity_id', 0) ?: null;
@@ -1488,6 +1489,12 @@ class DevolutionsController extends Controller
         $bootstrapReserveId = (int) $request->query('reserve_id', 0) ?: null;
         if ($bootstrapEntityId && $user->canAccessEntity($bootstrapEntityId)) {
             $autoSelectEntityId = $bootstrapEntityId;
+        }
+        if ($bootstrapTipo === 'administracion' && ! $canLiquidateToAdministration) {
+            return redirect()->route('devolutions.index')->with(
+                'error',
+                'La liquidación o devolución a administración solo la puede tramitar la administración (o superadmin). El gestor de la entidad no puede registrar ese cobro.'
+            );
         }
         $liquidateBootstrap = [
             'entity_id' => $bootstrapEntityId,
