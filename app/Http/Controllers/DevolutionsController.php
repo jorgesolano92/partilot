@@ -1352,7 +1352,7 @@ class DevolutionsController extends Controller
                 'estado' => $estado,
                 'estado_class' => $estadoClass,
                 'is_attention' => $estado === 'Atención',
-                'can_devolution' => $canManageEconomic && $disponibles > 0,
+                'can_devolution' => $user->canManageEntityDevolutions((int) $entity->id) && $disponibles > 0,
                 'devolution_url' => route('devolutions.create', [
                     'entity_id' => $entity->id,
                     'lottery_id' => $lottery->id,
