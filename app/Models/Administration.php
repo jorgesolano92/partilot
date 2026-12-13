@@ -348,6 +348,12 @@ class Administration extends Model
         return $this->contract_status === self::CONTRACT_SIGNED;
     }
 
+    /** Alias usado por vistas/panel (admins/show). */
+    public function hasSignedContract(): bool
+    {
+        return $this->hasSignedSaasContract();
+    }
+
     public function getContractStatusTextAttribute(): string
     {
         return match ($this->contract_status) {

@@ -1135,8 +1135,8 @@ class User extends Authenticatable
     }
 
     /**
-     * Liquidación / devolución entidad→administración: solo superadmin o administración.
-     * El gestor de entidad no puede auto-liquidarse (registrar pagos hacia la admin).
+     * Liquidación económica entidad→administración (registrar cobro / pagos): solo superadmin o administración.
+     * El gestor de entidad no puede auto-liquidarse.
      */
     public function canLiquidateEntityToAdministration(int $entityId): bool
     {
@@ -1145,6 +1145,46 @@ class User extends Authenticatable
         }
 
         return $this->isAdministration() && $this->canAccessEntity($entityId);
+    }
+
+    /**
+     * Cierre entidad→administración sin cobro (parcial o Finalizar con modalidad de premios).
+     * Gestor responsable: puede devolver/cerrar inventario; no registra pagos.
+     */
+    public function canFinalizeEntityToAdministration(int $entityId): bool
+    {
+        if ($this->canLiquidateEntityToAdministration($entityId)) {
+            return false;
+        }
+
+        return $this->canManageEntityDevolutions($entityId);
+    }
+
+    /**
+     * Puede entrar al ámbito entidad→administración (parcial, finalizar o liquidar según rol).
+     */
+    public function canAccessEntityToAdministrationDevolutions(?int $entityId = null): bool
+    {
+        if ($this->isSuperAdmin() || $this->isAdministration()) {
+            return true;
+        }
+
+        if ($entityId !== null) {
+            return $this->canFinalizeEntityToAdministration($entityId);
+        }
+
+        $ids = $this->devolutionManagedEntityIds();
+        if ($ids === null || $ids === []) {
+            return false;
+        }
+
+        foreach ($ids as $id) {
+            if ($this->canFinalizeEntityToAdministration((int) $id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

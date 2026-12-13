@@ -170,40 +170,54 @@ small.text-muted,
     pointer-events: none;
 }
 
-/* Avisos PNotify (brighttheme + partilot) */
+/* Avisos PNotify: una sola capa visual (evitar doble burbuja wrapper + container). */
+.ui-pnotify.partilot-notify,
+.ui-pnotify.partilot-notify-error {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+}
 .ui-pnotify .ui-pnotify-container.brighttheme-success,
 .ui-pnotify.brighttheme-success .ui-pnotify-container,
 .ui-pnotify.partilot-notify .ui-pnotify-container.brighttheme-success {
-    background-color: #c7efe9 !important;
-    color: #0f766e !important;
-    border-color: #8fd7cd !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #e2e8f0 !important;
+    border-left-color: #16a34a !important;
 }
 .ui-pnotify .ui-pnotify-container.brighttheme-error,
 .ui-pnotify.brighttheme-error .ui-pnotify-container,
 .ui-pnotify.partilot-notify-error .ui-pnotify-container,
-.ui-pnotify.partilot-notify-error,
 .ui-pnotify.partilot-notify-error .alert {
-    background-color: #f8d7da !important;
-    border-radius: 50px !important;
-    color: #842029 !important;
-    font-size: 1rem !important;
-    font-weight: 600 !important;
-    border-color: #f1aeb5 !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-radius: 16px !important;
+    border-color: #e2e8f0 !important;
+    border-left-color: #dc2626 !important;
+    font-size: 13.5px !important;
+    font-weight: 500 !important;
+}
+.ui-pnotify.partilot-notify-error .ui-pnotify-title,
+.ui-pnotify.brighttheme-error .ui-pnotify-title {
+    color: #b91c1c !important;
 }
 .ui-pnotify .ui-pnotify-container.brighttheme-notice,
 .ui-pnotify.brighttheme-notice .ui-pnotify-container {
-    background-color: #fff3cd !important;
-    color: #7a5a00 !important;
-    border-color: #ffe69c !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #e2e8f0 !important;
+    border-left-color: #f59e0b !important;
 }
 .ui-pnotify .ui-pnotify-container.brighttheme-info,
 .ui-pnotify.brighttheme-info .ui-pnotify-container {
-    background-color: #cff4fc !important;
-    color: #055160 !important;
-    border-color: #9eeaf9 !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #e2e8f0 !important;
+    border-left-color: #0ea5e9 !important;
 }
 .ui-pnotify.partilot-notify-error {
-    top: 120px !important;
+    top: 96px !important;
 }
 
 .form-control.is-invalid,
@@ -699,4 +713,26 @@ html body:not(.auth-fluid-pages) #wrapper .content-page footer.footer .row {
 .group-form .ts-wrapper.single.input-active .ts-control .item,
 .ts-wrapper.single.partilot-geo.input-active .ts-control .item {
     display: none !important;
+}
+
+/*
+ * Empty states: app.min.css styles ALL `.empty-tables div` as a 160px circle.
+ * That breaks when action buttons are wrapped in a flex div (e.g. devolutions after 5c0de60).
+ * Keep the circle only on the first direct child (icon); reset the rest.
+ */
+.empty-tables > div:not(:first-of-type),
+.empty-tables .empty-tables-actions {
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    background: transparent !important;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.empty-tables > div:first-of-type > div.logo-round {
+    /* Nested entity logo inside the icon circle should keep its own size. */
+    box-shadow: none;
 }

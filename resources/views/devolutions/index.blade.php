@@ -10,6 +10,17 @@
         padding: 40px 20px;
     }
 
+    /* Anula .empty-tables div global (app.min.css) en el wrapper del botón. */
+    .empty-tables .empty-tables-actions {
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        width: auto !important;
+        height: auto !important;
+        background: transparent !important;
+        margin-top: 0.5rem;
+    }
+
     .empty-tables img {
         opacity: 0.3;
         filter: grayscale(100%);
@@ -120,6 +131,7 @@
                                     <div class="pl-type-card-title">Devolución<br>Vendedor</div>
                                 </a>
 
+                                @if(!empty($canAccessAdministracionAmbito))
                                 <a href="{{ route('devolutions.index', array_filter(['tipo' => 'administracion', 'reserve_id' => $selectedReserveId ?? null])) }}" class="pl-type-card text-decoration-none">
                                     <div class="pl-type-card-icon">
                                         <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -131,12 +143,14 @@
                                     </div>
                                     <div class="pl-type-card-title">Devolución<br>Administración</div>
                                 </a>
+                                @endif
                             </div>
                         </div>
                     @else
                     <!-- Barra superior de cambio rápido entre Vendedor / Administración -->
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
                         <div class="d-flex align-items-center gap-2 flex-wrap">
+                            @if(!empty($canAccessAdministracionAmbito))
                             <a href="{{ route('devolutions.index', array_filter(['tipo' => 'vendedor', 'reserve_id' => $selectedReserveId ?? null])) }}"
                                class="btn btn-sm rounded-pill px-3 {{ ($selectedTipo ?? '') === 'vendedor' ? 'btn-dark' : 'btn-outline-secondary' }}">
                                 Devolución Vendedor
@@ -145,6 +159,11 @@
                                class="btn btn-sm rounded-pill px-3 {{ ($selectedTipo ?? '') === 'administracion' ? 'btn-dark' : 'btn-outline-secondary' }}">
                                 Devolución Administración
                             </a>
+                            @else
+                            <span class="btn btn-sm rounded-pill px-3 btn-dark disabled" aria-disabled="true">
+                                Devolución Vendedor
+                            </span>
+                            @endif
                         </div>
                         @if(!($isSuperOrAdmin ?? false) && count($entityReserves ?? []) > 1)
                             <a href="{{ route('devolutions.index') }}" class="btn btn-sm btn-light rounded-pill px-3">
@@ -178,6 +197,11 @@
                             </div>
                             @unless(Auth::user()->isEntityPanelReadOnly())
                             <div class="pl-list-actions">
+                                @if(!empty($canLiquidateToAdministration))
+                                <a href="{{ route('devolutions.liquidate') }}" class="btn pl-add-btn pl-add-btn-outline">
+                                    <i class="ri-money-dollar-circle-line"></i> Liquidar
+                                </a>
+                                @endif
                                 <a href="{{ route('devolutions.create') }}" class="btn pl-add-btn">
                                     <i class="ri-add-line"></i> Añadir
                                 </a>
@@ -450,7 +474,7 @@
                     <div class="{{ count($consolidatedRows ?? []) == 0 ? '' : 'd-none' }}">
                         <div class="d-flex align-items-center gap-1">
                             <div class="empty-tables">
-                                <div style="padding: 44px 12px">
+                                <div class="empty-tables-icon" style="padding: 44px 12px">
                                     <img src="{{url('icons_/participaciones.svg')}}" alt="" width="110px">
                                 </div>
 
@@ -460,7 +484,10 @@
 
                                 <br>
 
-                                <div class="d-flex justify-content-center gap-2 mt-2 flex-wrap">
+                                <div class="d-flex justify-content-center gap-2 mt-2 flex-wrap empty-tables-actions">
+                                    @if(!empty($canLiquidateToAdministration))
+                                    <a href="{{ route('devolutions.liquidate') }}" style="border-radius: 30px; min-width: 150px;" class="btn btn-md btn-outline-dark"><i style="position: relative; top: 2px;" class="ri-money-dollar-circle-line"></i> Liquidar</a>
+                                    @endif
                                     <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
                                 </div>
                                 @else

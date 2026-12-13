@@ -492,7 +492,7 @@
                                                             <h4 class="mb-0">Devolución <br> Vendedor</h4>
                                                         </button>
 
-                                                        @if(!empty($canLiquidateToAdministration))
+                                                        @if(!empty($canLiquidateToAdministration) || !empty($canFinalizeEntityToAdministration))
                                                         <button class="btn btn-light btn-xl text-center m-2 bs" id="btn-devolucion-administracion" style="border: 1px solid #f0f0f0; padding: 16px; width: 180px; border-radius: 16px; position: relative;">
                                                             {{-- <img class="mt-2 mb-1" src="{{url('assets/admin.svg')}}" alt="" width="60%"> --}}
                                                             <img class="mt-2 mb-1" src="{{url('assets/vendedor.svg')}}" alt="" width="60%">
@@ -1940,6 +1940,20 @@ $(document).ready(function() {
     let pasoActualGlobal = 'paso-entidad';
     
     const IS_ADMIN_PANEL_USER = @json(Auth::user()->isSuperAdmin() || Auth::user()->isAdministration());
+    const CAN_FINALIZE_ENTITY_TO_ADMIN = @json(!empty($canFinalizeEntityToAdministration));
+
+    function syncEntityAdminActionButtons() {
+        const isEntityAdminCierre = tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER;
+        if (isEntityAdminCierre) {
+            $('#btn-terminar-asignacion').addClass('d-none').prop('disabled', true);
+            $('#btn-aceptar-solo-devolucion').text('Aceptar');
+            $('#btn-confirmar-modalidad-pago').text('Finalizar cierre');
+        } else {
+            $('#btn-terminar-asignacion').removeClass('d-none');
+            $('#btn-aceptar-solo-devolucion').text('Guardar');
+            $('#btn-confirmar-modalidad-pago').text('Aceptar y liquidar');
+        }
+    }
 
     // Función para construir dinámicamente los pasos del wizard
     function construirWizardPasos() {
@@ -2464,6 +2478,7 @@ $(document).ready(function() {
         specialPrizeAssignments = {};
         specialPrizeIntroShown = false;
         renderSpecialPrizeSection();
+        syncEntityAdminActionButtons();
         construirWizardPasos();
         mostrarPaso('paso-vendedor');
         inicializarDataTableVendedores();
@@ -2475,6 +2490,7 @@ $(document).ready(function() {
         actualizarResumenAsignacion();
         
         tipoDevolucion = 'administracion';
+        syncEntityAdminActionButtons();
         construirWizardPasos();
         mostrarPaso('paso-sorteo');
         inicializarDataTableSorteos();
@@ -2486,6 +2502,7 @@ $(document).ready(function() {
         actualizarResumenAsignacion();
         
         tipoDevolucion = 'anulacion';
+        syncEntityAdminActionButtons();
         construirWizardPasos();
         mostrarPaso('paso-sorteo');
         inicializarDataTableSorteos();
@@ -2586,7 +2603,11 @@ $(document).ready(function() {
                 $('#btn-vender-disponibles').hide().prop('disabled', true);
             }
             $('#btn-aceptar-solo-devolucion').prop('disabled', false);
-            $('#btn-terminar-asignacion').prop('disabled', false);
+            if (tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER) {
+                $('#btn-terminar-asignacion').addClass('d-none').prop('disabled', true);
+            } else {
+                $('#btn-terminar-asignacion').removeClass('d-none').prop('disabled', false);
+            }
             $('#total-asignadas').text(participacionesAsignadas.length);
             actualizarResumenVendedorTiempoReal();
             
@@ -3334,6 +3355,10 @@ $(document).ready(function() {
 
     // Event listener para Guardar / Liquidar (guarda devueltas + pasa disponibles restantes a vendidas tras aviso)
     $('#btn-terminar-asignacion').click(function() {
+        // Gestor entidad→admin: el cierre oficial es Finalizar (modalidad premios), no este atajo.
+        if (tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER) {
+            return;
+        }
         if (tipoDevolucion === 'anulacion') {
             mostrarPaso('paso-anulacion');
             return;

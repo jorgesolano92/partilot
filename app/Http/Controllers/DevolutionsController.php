@@ -634,6 +634,11 @@ class DevolutionsController extends Controller
 
         $user = $this->currentUser();
         $isSuperOrAdmin = $user->isSuperAdmin() || $user->isAdministration();
+        $canLiquidateToAdministration = $isSuperOrAdmin;
+        $canFinalizeEntityToAdministration = $user->canAccessEntityToAdministrationDevolutions(
+            $entityFilterId ? (int) $entityFilterId : null
+        ) && ! $canLiquidateToAdministration;
+        $canAccessAdministracionAmbito = $canLiquidateToAdministration || $canFinalizeEntityToAdministration;
         $tipoParam = $request->query('tipo');
         $selectedTipo = in_array($tipoParam, ['vendedor', 'administracion'], true) ? $tipoParam : null;
         $selectedReserveId = (int) $request->query('reserve_id', 0) ?: null;
@@ -643,6 +648,23 @@ class DevolutionsController extends Controller
             $entityReserves = $this->buildEntityReserveOptionsForUser($user, $entityFilterId);
             if (! $selectedReserveId && count($entityReserves) === 1) {
                 $selectedReserveId = (int) $entityReserves[0]['reserve_id'];
+            }
+        }
+
+        // Gestores sin permiso de cierre: solo ámbito vendedor. Con canFinalize pueden abrir administración (sin cobro).
+        if (! $canAccessAdministracionAmbito) {
+            if ($tipoParam === 'administracion') {
+                return redirect()->route('devolutions.index', array_filter([
+                    'tipo' => 'vendedor',
+                    'reserve_id' => $selectedReserveId,
+                    'entity_id' => $entityFilterId,
+                ]))->with(
+                    'error',
+                    'No tienes permiso para el ámbito de devolución a administración.'
+                );
+            }
+            if ($selectedTipo === null) {
+                $selectedTipo = 'vendedor';
             }
         }
 
@@ -675,6 +697,9 @@ class DevolutionsController extends Controller
             'consolidatedRows',
             'canManageEconomicEntries',
             'isSuperOrAdmin',
+            'canLiquidateToAdministration',
+            'canFinalizeEntityToAdministration',
+            'canAccessAdministracionAmbito',
             'isEntitySellerDirectMode',
             'viewMode',
             'selectedTipo',
@@ -1478,8 +1503,11 @@ class DevolutionsController extends Controller
 
         $user = $this->currentUser();
         $autoSelectEntityId = \App\Support\PanelSelectionResolver::implicitEntityId($user);
-        // Alineado con store()/liquidate(): solo admin/superadmin tramitan entidad→administración.
+        // Admin/superadmin liquidan cobro; gestor puede finalizar/parcial sin cobro.
         $canLiquidateToAdministration = $user->isSuperAdmin() || $user->isAdministration();
+        $canFinalizeEntityToAdministration = $user->canAccessEntityToAdministrationDevolutions(
+            $autoSelectEntityId ? (int) $autoSelectEntityId : null
+        ) && ! $canLiquidateToAdministration;
 
         // Atajo desde /devolutions y /devolutions/liquidate: preselección sin cambiar el comportamiento del wizard
         $bootstrapEntityId = (int) $request->query('entity_id', 0) ?: null;
@@ -1489,11 +1517,16 @@ class DevolutionsController extends Controller
         $bootstrapReserveId = (int) $request->query('reserve_id', 0) ?: null;
         if ($bootstrapEntityId && $user->canAccessEntity($bootstrapEntityId)) {
             $autoSelectEntityId = $bootstrapEntityId;
+            if (! $canLiquidateToAdministration) {
+                $canFinalizeEntityToAdministration = $user->canFinalizeEntityToAdministration((int) $bootstrapEntityId);
+            }
         }
-        if ($bootstrapTipo === 'administracion' && ! $canLiquidateToAdministration) {
+        if ($bootstrapTipo === 'administracion'
+            && ! $canLiquidateToAdministration
+            && ! $canFinalizeEntityToAdministration) {
             return redirect()->route('devolutions.index')->with(
                 'error',
-                'La liquidación o devolución a administración solo la puede tramitar la administración (o superadmin). El gestor de la entidad no puede registrar ese cobro.'
+                'No tienes permiso para el ámbito de devolución a administración.'
             );
         }
         $liquidateBootstrap = [
@@ -1509,6 +1542,7 @@ class DevolutionsController extends Controller
         return view('devolutions.create', compact(
             'autoSelectEntityId',
             'canLiquidateToAdministration',
+            'canFinalizeEntityToAdministration',
             'liquidateBootstrap'
         ));
     }
@@ -1907,13 +1941,22 @@ class DevolutionsController extends Controller
 
         $tipoReq = $request->input('tipo_devolucion', 'administracion');
         if ($tipoReq !== 'vendedor' && ! $this->currentUser()->isSuperAdmin() && ! $this->currentUser()->isAdministration()) {
-            $pagosReq = collect($request->input('liquidacion.pagos', []))
-                ->filter(fn ($p) => abs((float) ($p['amount'] ?? 0)) > 0.009);
-            if ($pagosReq->isNotEmpty()) {
+            // Importe 0 / vacío no cuenta como cobro: se limpia para no bloquear ni crear apuntes.
+            $pagosRaw = collect($request->input('liquidacion.pagos', []));
+            $pagosMeaningful = $pagosRaw
+                ->filter(fn ($p) => abs((float) ($p['amount'] ?? 0)) > 0.009)
+                ->values()
+                ->all();
+            if ($pagosMeaningful !== []) {
                 return response()->json([
                     'success' => false,
                     'message' => 'La entidad no puede registrar apuntes económicos de entidad a administración.',
                 ], 403);
+            }
+            if ($pagosRaw->isNotEmpty()) {
+                $liquidacion = $request->input('liquidacion', []);
+                $liquidacion['pagos'] = [];
+                $request->merge(['liquidacion' => $liquidacion]);
             }
         }
 
@@ -2044,15 +2087,35 @@ class DevolutionsController extends Controller
                 return $response;
             }
 
-            // Entidad→administración: solo superadmin / administración (no gestor de entidad).
-            if ($tipoDevolucionEarly !== 'vendedor'
-                && ! $this->currentUser()->canLiquidateEntityToAdministration((int) $data['entity_id'])) {
-                DB::rollBack();
+            // Entidad→administración: admin liquida cobro; gestor puede parcial/finalizar sin pagos.
+            if ($tipoDevolucionEarly !== 'vendedor') {
+                $entityIdGate = (int) $data['entity_id'];
+                $actor = $this->currentUser();
+                $canLiquidateAdmin = $actor->canLiquidateEntityToAdministration($entityIdGate);
+                $canFinalizeEntity = $actor->canFinalizeEntityToAdministration($entityIdGate);
+                if (! $canLiquidateAdmin && ! $canFinalizeEntity) {
+                    DB::rollBack();
 
-                return response()->json([
-                    'success' => false,
-                    'message' => 'La liquidación o devolución a administración solo la puede tramitar la administración (o superadmin). El gestor de la entidad no puede registrar ese cobro.',
-                ], 403);
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'No tienes permiso para tramitar devoluciones o cierre a administración de esta entidad.',
+                    ], 403);
+                }
+                if (! $canLiquidateAdmin) {
+                    $pagosGate = collect($data['liquidacion']['pagos'] ?? [])
+                        ->filter(fn ($p) => abs((float) ($p['amount'] ?? 0)) > 0.009)
+                        ->values();
+                    if ($pagosGate->isNotEmpty()) {
+                        DB::rollBack();
+
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'La entidad no puede registrar el cobro a administración. Solo puede devolver o finalizar el cierre; la liquidación económica la hace la administración.',
+                        ], 403);
+                    }
+                    // Pago 0 / ruido: no bloquear el cierre; no persistir apuntes.
+                    $data['liquidacion']['pagos'] = [];
+                }
             }
 
             // VALIDAR: Si hay seller_id, verificar que pertenezca a la entidad
@@ -2422,7 +2485,13 @@ class DevolutionsController extends Controller
             }
 
             // AUD-056: los pagos deben cuadrar con lo pendiente (o con el reembolso por fianza si ya pagó de más).
-            if (! $soloDevolucion) {
+            // Cierre de gestor entidad→admin: sin cobro; la deuda queda pendiente para administración.
+            $isEntityFinalizeWithoutPay = $tipoDevolucion !== 'vendedor'
+                && $tipoDevolucion !== 'anulacion'
+                && ! $this->currentUser()->canLiquidateEntityToAdministration((int) $data['entity_id'])
+                && $this->currentUser()->canFinalizeEntityToAdministration((int) $data['entity_id']);
+
+            if (! $soloDevolucion && ! $isEntityFinalizeWithoutPay) {
                 $pagosSum = round((float) collect($data['liquidacion']['pagos'] ?? [])->sum(fn ($p) => max(0, (float) ($p['amount'] ?? 0))), 2);
                 $expectedPay = round((float) $totalLiquidation, 2);
                 if ($tipoDevolucion === 'vendedor' && ! empty($data['seller_id'])) {
@@ -2694,12 +2763,16 @@ class DevolutionsController extends Controller
                 }
             }
 
-            // Crear registros de pago múltiples si se proporcionaron
+            // Crear registros de pago múltiples si se proporcionaron (ignorar importes ~0)
             if (isset($data['liquidacion']['pagos']) && !empty($data['liquidacion']['pagos'])) {
                 foreach ($data['liquidacion']['pagos'] as $pago) {
+                    $rawAmount = (float) ($pago['amount'] ?? 0);
+                    if (abs($rawAmount) <= 0.009) {
+                        continue;
+                    }
                     $signedAmount = ($tipoDevolucion === 'vendedor' && $refundToSeller > 0.009)
-                        ? -abs((float) $pago['amount'])
-                        : (float) $pago['amount'];
+                        ? -abs($rawAmount)
+                        : $rawAmount;
                     $paymentNote = ($tipoDevolucion === 'vendedor' && $refundToSeller > 0.009)
                         ? 'Reembolso al vendedor - ' . ucfirst($pago['payment_method'])
                         : 'Pago de liquidación - ' . ucfirst($pago['payment_method']);
