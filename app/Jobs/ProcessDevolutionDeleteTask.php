@@ -47,7 +47,8 @@ class ProcessDevolutionDeleteTask implements ShouldQueue
             throw new \RuntimeException('Usuario solicitante no encontrado.');
         }
 
-        Auth::login($user);
+        $previousUser = Auth::user();
+        Auth::setUser($user);
         try {
             $uri = '/devolutions/'.$devolutionId.'?force_sync=1';
             $request = Request::create($uri, 'DELETE');
@@ -67,7 +68,11 @@ class ProcessDevolutionDeleteTask implements ShouldQueue
                 'message' => $data['message'] ?? 'Devolución eliminada correctamente.',
             ]);
         } finally {
-            Auth::logout();
+            if ($previousUser) {
+                Auth::setUser($previousUser);
+            } else {
+                Auth::forgetUser();
+            }
         }
     }
 

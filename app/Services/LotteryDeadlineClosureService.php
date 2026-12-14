@@ -337,6 +337,7 @@ class LotteryDeadlineClosureService
 
         $total = 0.0;
         $sets = Set::query()->with('reserve.lottery:id,ticket_price')->whereIn('id', $setIds)->get();
+        $byNumber = [];
         foreach ($sets as $set) {
             $fisicasNoDev = Participation::query()
                 ->where('set_id', $set->id)
@@ -349,10 +350,24 @@ class LotteryDeadlineClosureService
                 ->sold()
                 ->whereRaw("participation_code LIKE '1D/%'")
                 ->count();
-            $total += ($fisicasNoDev + $digVendidas) * $this->administrationLiquidationUnitPrice($set);
+            $amountSet = ($fisicasNoDev + $digVendidas) * $this->administrationLiquidationUnitPrice($set);
+            $rawNums = is_array($set->reserve?->reservation_numbers) ? $set->reserve->reservation_numbers : [];
+            $nums = array_values(array_filter(array_map(fn ($n) => trim((string) $n), $rawNums), fn ($n) => $n !== ''));
+            if ($nums === []) {
+                $nums = ['_unico_'];
+            }
+            $perNum = $amountSet / count($nums);
+            foreach ($nums as $num) {
+                $byNumber[$num] = ($byNumber[$num] ?? 0.0) + $perNum;
+            }
         }
 
-        return $this->roundUpToDecimo(round($total, 2), $sets->first()?->reserve?->lottery);
+        $lottery = $sets->first()?->reserve?->lottery;
+        foreach ($byNumber as $amountNum) {
+            $total += $this->roundUpToDecimo(round($amountNum, 4), $lottery);
+        }
+
+        return round($total, 2);
     }
 
     /**
@@ -1162,7 +1177,6 @@ class LotteryDeadlineClosureService
      */
     private function calculateLiquidation(array $setIds, array $physicalToSellIds): float
     {
-        $total = 0.0;
         $sets = Set::query()->with('reserve.lottery:id,ticket_price')->whereIn('id', $setIds)->get()->keyBy('id');
         $sellCounts = Participation::query()
             ->whereIn('id', $physicalToSellIds)
@@ -1170,6 +1184,7 @@ class LotteryDeadlineClosureService
             ->groupBy('set_id')
             ->map(fn ($group) => $group->count());
 
+        $byNumber = [];
         foreach ($setIds as $setId) {
             $set = $sets->get($setId);
             if (! $set) {
@@ -1183,12 +1198,26 @@ class LotteryDeadlineClosureService
                 ->whereRaw("participation_code LIKE '1D/%'")
                 ->count();
 
-            // Entidad→admin: PVP o PVP−donativo según LOTTERY_DONATION_RECIPIENT
             $price = $this->administrationLiquidationUnitPrice($set);
-            $total += ($physicalCount + $digitalesVendidas) * $price;
+            $amountSet = ($physicalCount + $digitalesVendidas) * $price;
+            $rawNums = is_array($set->reserve?->reservation_numbers) ? $set->reserve->reservation_numbers : [];
+            $nums = array_values(array_filter(array_map(fn ($n) => trim((string) $n), $rawNums), fn ($n) => $n !== ''));
+            if ($nums === []) {
+                $nums = ['_unico_'];
+            }
+            $perNum = $amountSet / count($nums);
+            foreach ($nums as $num) {
+                $byNumber[$num] = ($byNumber[$num] ?? 0.0) + $perNum;
+            }
         }
 
-        return $this->roundUpToDecimo(round($total, 2), $sets->first()?->reserve?->lottery);
+        $lottery = $sets->first()?->reserve?->lottery;
+        $total = 0.0;
+        foreach ($byNumber as $amountNum) {
+            $total += $this->roundUpToDecimo(round($amountNum, 4), $lottery);
+        }
+
+        return round($total, 2);
     }
 
     private function roundUpToDecimo(float $amount, ?Lottery $lottery): float

@@ -1112,6 +1112,10 @@ class ParticipationController extends Controller
         $numeroReservado = $reservedDisplay['numeroReservado'];
         $numerosReservados = $reservedDisplay['numerosReservados'];
 
+        $totalPerParticipation = round($set->pricePerParticipation(), 2);
+        $donationPerParticipation = round((float) ($set->donation_amount ?? 0), 2);
+        $playedPerParticipation = max(0.0, round($totalPerParticipation - $donationPerParticipation, 2));
+
         return response()->json([
             'success' => true,
             'message' => 'Participación digitalizada correctamente.',
@@ -1124,12 +1128,12 @@ class ParticipationController extends Controller
                 'entidad' => $entity ? $entity->name : '—',
                 'draw_date' => $lottery && $lottery->draw_date ? $lottery->draw_date->format('Y-m-d') : null,
                 'fechaSorteo' => $lottery && $lottery->draw_date ? $lottery->draw_date->format('d/m/y') : '—',
-                'played_amount' => (float) ($set->played_amount ?? 0),
-                'importeJugado' => (float) ($set->played_amount ?? 0),
-                'donation_amount' => (float) ($set->donation_amount ?? 0),
-                'donativo' => (float) ($set->donation_amount ?? 0),
-                'amount' => (float) (($set->played_amount ?? 0) + ($set->donation_amount ?? 0)),
-                'importeTotal' => (float) (($set->played_amount ?? 0) + ($set->donation_amount ?? 0)),
+                'played_amount' => $playedPerParticipation,
+                'importeJugado' => $playedPerParticipation,
+                'donation_amount' => $donationPerParticipation,
+                'donativo' => $donationPerParticipation,
+                'amount' => $totalPerParticipation,
+                'importeTotal' => $totalPerParticipation,
                 'numeroReservado' => $numeroReservado,
                 'numerosReservados' => $numerosReservados,
                 'image' => $snapshotPath,

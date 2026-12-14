@@ -2035,7 +2035,7 @@ class SellerController extends Controller
                 'played_amount' => (float) ($set->played_amount ?? 0),
                 'price_per_participation' => (float) ($set->total_participation_amount ?? 0),
                 'donation_per_participation' => (float) ($set->donation_amount ?? 0),
-                'total_per_participation' => (float) (($set->played_amount ?? 0) + ($set->donation_amount ?? 0)),
+                'total_per_participation' => round($set->pricePerParticipation(), 2),
             ],
             'participations' => $formattedParticipations,
         ]);

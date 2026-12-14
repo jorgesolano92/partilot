@@ -563,7 +563,11 @@ class Set extends Model
     public function getTotalAmountAttribute()
     {
         $cancelledCount = $this->participations()->where('status', 'anulada')->count();
-        $cancelledAmount = $cancelledCount * ($this->played_amount ?? 0);
+        $numNumbers = is_array($this->reserve?->reservation_numbers) ? count($this->reserve->reservation_numbers) : 0;
+        $unitPlayed = $numNumbers <= 1
+            ? (float) ($this->played_amount ?? 0)
+            : (float) ($this->played_amount ?? 0) * $numNumbers;
+        $cancelledAmount = $cancelledCount * $unitPlayed;
         return $this->attributes['total_amount'] - $cancelledAmount;
     }
 

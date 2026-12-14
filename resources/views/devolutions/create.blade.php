@@ -1158,6 +1158,30 @@
                                                         </div>
                                                     </div>
 
+                                                    <div id="liquidacion-decimos-por-numero-box" class="mb-3" style="display: none; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 14px 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
+                                                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                                                            <div class="d-flex align-items-center gap-2">
+                                                                <i class="ri-ticket-2-line text-warning fs-5"></i>
+                                                                <h6 class="fw-bold mb-0 text-dark">Décimos a entregar a la entidad (por cada número)</h6>
+                                                            </div>
+                                                            <span class="badge bg-dark-subtle text-dark fw-semibold" id="liquidacion-decimos-por-numero-resumen"></span>
+                                                        </div>
+                                                        <div class="table-responsive">
+                                                            <table class="table table-sm mb-0 align-middle" style="font-size: 0.88rem;">
+                                                                <thead>
+                                                                    <tr class="text-muted">
+                                                                        <th>Número</th>
+                                                                        <th>Jugado en este número</th>
+                                                                        <th>Décimos a entregar</th>
+                                                                        <th>Importe décimos</th>
+                                                                        <th>Redondeo</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody id="liquidacion-decimos-por-numero-body"></tbody>
+                                                            </table>
+                                                        </div>
+                                                    </div>
+
                                                     <!-- Resumen explicativo claro para el Gestor de la Entidad -->
                                                     <div id="entidad-explicacion-liquidacion" class="mb-3" style="display: none; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 16px 20px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);">
                                                         <div class="d-flex align-items-center gap-2 mb-2">
@@ -2679,6 +2703,7 @@ $(document).ready(function() {
             $('#liquidacion-pagos-registrados').text('0,00€');
             $('#liquidacion-total-pagar').text('0,00€');
             $('#liquidacion-importe-total').text('0,00€');
+            $('#liquidacion-decimos-por-numero-box').hide();
             liquidacionSummaryActual = null;
             specialPrizeRequirement = { required: false, max_series: 0 };
             specialPrizeRequirementKey = null;
@@ -2762,8 +2787,33 @@ $(document).ready(function() {
                             decimoTxt += ` (+${roundingDiff.toFixed(2)}€)`;
                         }
                         $('#liquidacion-decimos-info').text(decimoTxt);
+                        const numbersBreakdown = Array.isArray(summary.numbers_breakdown) ? summary.numbers_breakdown : [];
+                        if (numbersBreakdown.length > 0) {
+                            const rowsHtml = numbersBreakdown.map(nb => {
+                                const dec = parseInt(nb.decimos || 0, 10) || 0;
+                                const tp = parseFloat(nb.ticket_price || ticketPriceVal) || ticketPriceVal;
+                                const pe = parseFloat(nb.played_exact || 0) || 0;
+                                const tot = parseFloat(nb.total || 0) || 0;
+                                const rd = parseFloat(nb.rounding_diff || 0) || 0;
+                                return `<tr>
+                                    <td class="fw-bold text-dark">${String(nb.number || '—')}</td>
+                                    <td>${pe.toFixed(2)}€</td>
+                                    <td><span class="badge bg-warning text-dark fw-bold">${dec} décimo(s)</span> <span class="text-muted small">× ${tp.toFixed(0)}€</span></td>
+                                    <td class="fw-semibold text-dark">${tot.toFixed(2)}€</td>
+                                    <td class="text-muted">${rd > 0.009 ? '+' + rd.toFixed(2) + '€' : '0,00€'}</td>
+                                </tr>`;
+                            }).join('');
+                            $('#liquidacion-decimos-por-numero-body').html(rowsHtml);
+                            $('#liquidacion-decimos-por-numero-resumen').text(
+                                `Total: ${fullDecimos} décimos (${(parseFloat(summary.total_liquidation || 0) || 0).toFixed(2)}€)`
+                            );
+                            $('#liquidacion-decimos-por-numero-box').show();
+                        } else {
+                            $('#liquidacion-decimos-por-numero-box').hide();
+                        }
                     } else {
                         $('.col-decimo-rounding').hide();
+                        $('#liquidacion-decimos-por-numero-box').hide();
                     }
                     $('#liquidacion-total-liquidacion').text((parseFloat(summary.total_liquidation || 0) || 0).toFixed(2) + '€');
                     $('#liquidacion-pagos-registrados').text((parseFloat(summary.registered_payments || 0) || 0).toFixed(2) + '€');

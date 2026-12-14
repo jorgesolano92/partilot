@@ -339,6 +339,15 @@ class LotteryScrutinyController extends Controller
                 ->with('error', $blockedMessage);
         }
 
+        $alreadySaved = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
+            ->where('lottery_id', $lotteryId)
+            ->where('is_saved', true)
+            ->exists();
+        if ($alreadySaved) {
+            return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
+                ->with('info', 'El escrutinio ya ha sido guardado');
+        }
+
         try {
             DB::beginTransaction();
 
@@ -406,6 +415,14 @@ class LotteryScrutinyController extends Controller
             ->where('administration_lottery_scrutinies.is_saved', true)
             ->sum('scrutiny_detailed_results.premio_total');
 
+        $existingScrutiny = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
+            ->where('lottery_id', $lotteryId)
+            ->lockForUpdate()
+            ->first();
+        if ($existingScrutiny && $existingScrutiny->is_saved) {
+            throw new \RuntimeException('El escrutinio ya está guardado y no se puede volver a procesar.');
+        }
+
         $scrutiny = AdministrationLotteryScrutiny::updateOrCreate([
             'administration_id' => $administrationId,
             'lottery_id' => $lotteryId
@@ -422,6 +439,13 @@ class LotteryScrutinyController extends Controller
 
         DB::table('scrutiny_detailed_results')->where('scrutiny_id', $scrutiny->id)->delete();
         $this->saveDetailedScrutinyResults($scrutiny, $scrutinyResultsByEntity, $lottery);
+
+        $savedPrizeTotal = (float) DB::table('scrutiny_detailed_results')
+            ->where('scrutiny_id', $scrutiny->id)
+            ->sum('premio_total');
+        $summaryPayload = $scrutiny->scrutiny_summary ?? [];
+        $summaryPayload['total_prize_amount'] = round($totalOtherScrutinies + $savedPrizeTotal, 2);
+        $scrutiny->update(['scrutiny_summary' => $summaryPayload]);
 
         return $scrutiny;
     }
@@ -1451,13 +1475,39 @@ class LotteryScrutinyController extends Controller
         }
 
         try {
-            $scrutiny->update([
-                'is_saved' => true,
-                'saved_at' => now(),
-                'saved_by' => Auth::id()
-            ]);
+            $alreadySaved = false;
 
-            app(EntityLotteryPrizePaymentService::class)->syncAfterScrutinySaved($scrutiny);
+            DB::transaction(function () use ($administrationId, $lotteryId, &$alreadySaved) {
+                $scrutiny = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
+                    ->where('lottery_id', $lotteryId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $scrutiny) {
+                    throw new \RuntimeException('No se encontró el escrutinio');
+                }
+                if (! $scrutiny->is_scrutinized) {
+                    throw new \RuntimeException('Debe completar el escrutinio antes de guardarlo');
+                }
+                if ($scrutiny->is_saved) {
+                    $alreadySaved = true;
+
+                    return;
+                }
+
+                $scrutiny->update([
+                    'is_saved' => true,
+                    'saved_at' => now(),
+                    'saved_by' => Auth::id(),
+                ]);
+
+                app(EntityLotteryPrizePaymentService::class)->syncAfterScrutinySaved($scrutiny);
+            });
+
+            if ($alreadySaved) {
+                return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
+                    ->with('info', 'El escrutinio ya ha sido guardado');
+            }
 
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
                 ->with('success', 'Escrutinio guardado exitosamente');
@@ -1710,6 +1760,13 @@ class LotteryScrutinyController extends Controller
      */
     public function delete($lotteryId, $administrationId)
     {
+        $user = Auth::user();
+        $selectedAdminId = (int) session('selected_administration.id', 0);
+        if (! $user || (! $user->isSuperAdmin() && $selectedAdminId !== (int) $administrationId)) {
+            return redirect()->route('lottery.results')
+                ->with('error', 'Sin permisos para eliminar este escrutinio');
+        }
+
         $scrutiny = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
             ->where('lottery_id', $lotteryId)
             ->first();
@@ -1719,7 +1776,7 @@ class LotteryScrutinyController extends Controller
                 ->with('error', 'No se encontró el escrutinio');
         }
 
-        if ($scrutiny->is_scrutinized) {
+        if ($scrutiny->is_saved || $scrutiny->is_scrutinized) {
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
                 ->with('error', 'No se puede eliminar un escrutinio ya finalizado');
         }

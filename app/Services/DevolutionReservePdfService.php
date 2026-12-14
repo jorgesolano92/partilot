@@ -118,7 +118,7 @@ class DevolutionReservePdfService
 
                 $setId = (int) $set->id;
                 if (! isset($bySet[$setId])) {
-                    $price = (float) ($set->played_amount ?? 0) + (float) ($set->donation_amount ?? 0);
+                    $price = $set->pricePerParticipation();
                     if ($price <= 0) {
                         $price = (float) ($set->total_participation_amount ?? 0);
                     }

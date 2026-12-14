@@ -203,13 +203,15 @@ class DevolutionSinglePdfService
                 ->selectRaw('set_id, COUNT(*) as c')
                 ->groupBy('set_id')
                 ->pluck('c', 'set_id');
-            $setsInfo = Set::whereIn('id', $reserveSetIds)->get(['id', 'played_amount', 'donation_amount']);
+            $setsInfo = Set::with('reserve:id,reservation_numbers')
+                ->whereIn('id', $reserveSetIds)
+                ->get(['id', 'reserve_id', 'played_amount', 'donation_amount', 'total_participation_amount']);
             $soldPlayedTotal = 0.0;
             $soldDonationTotal = 0.0;
             foreach ($setsInfo as $st) {
                 $cnt = (int) ($soldBySet[$st->id] ?? 0);
                 if ($cnt > 0) {
-                    $soldPlayedTotal += $cnt * round((float) ($st->played_amount ?? 0), 2);
+                    $soldPlayedTotal += $cnt * $st->administrationLiquidationUnitPrice();
                     $soldDonationTotal += $cnt * round((float) ($st->donation_amount ?? 0), 2);
                 }
             }
@@ -220,9 +222,37 @@ class DevolutionSinglePdfService
         if ($ticketPrice <= 0) {
             $ticketPrice = 20.0;
         }
-        $lotteryAmount = $totalPlayed > 0.009
-            ? round(ceil($totalPlayed / $ticketPrice) * $ticketPrice, 2)
-            : 0.0;
+        $lotteryAmount = 0.0;
+        if (! empty($reserveSetIds) && isset($setsInfo) && isset($soldBySet)) {
+            $byNumberPdf = [];
+            foreach ($setsInfo as $st) {
+                $cnt = (int) ($soldBySet[$st->id] ?? 0);
+                if ($cnt <= 0) {
+                    continue;
+                }
+                $amtSet = $cnt * $st->administrationLiquidationUnitPrice();
+                $rawNums = is_array($st->reserve?->reservation_numbers) ? $st->reserve->reservation_numbers : [];
+                $nums = array_values(array_filter(array_map(fn ($n) => trim((string) $n), $rawNums), fn ($n) => $n !== ''));
+                if ($nums === []) {
+                    $nums = ['_unico_'];
+                }
+                $perNum = $amtSet / count($nums);
+                foreach ($nums as $n) {
+                    $byNumberPdf[$n] = ($byNumberPdf[$n] ?? 0.0) + $perNum;
+                }
+            }
+            foreach ($byNumberPdf as $amtNum) {
+                $amtNum = round($amtNum, 4);
+                if ($amtNum > 0.009) {
+                    $lotteryAmount += round(ceil(($amtNum - 0.0001) / $ticketPrice) * $ticketPrice, 2);
+                }
+            }
+            $lotteryAmount = round($lotteryAmount, 2);
+        } else {
+            $lotteryAmount = $totalPlayed > 0.009
+                ? round(ceil($totalPlayed / $ticketPrice) * $ticketPrice, 2)
+                : 0.0;
+        }
         if ($reserveCounts['devueltas_total'] === 0) {
             $fallbackDev = ($byAction->get('devolver')?->count() ?? 0)
                 + ($byAction->get('devolver_vendedor')?->count() ?? 0);

@@ -36,9 +36,14 @@
     <div id="capture-wrap">
         {!! $html !!}
     </div>
+    @php
+        $previewNumbers = array_map(function ($n) {
+            return str_pad((string) $n, 5, '0', STR_PAD_LEFT);
+        }, $reservation_numbers ?? []);
+    @endphp
     <script>
         (function () {
-            var numbers = @json(array_map(fn ($n) => str_pad((string) $n, 5, '0', STR_PAD_LEFT), $reservation_numbers ?? []));
+            var numbers = @json($previewNumbers);
             var ref = @json($ticket['data']['participation_number'] ?? '');
             var code = @json($ticket['data']['participation_code'] ?? '');
             document.querySelectorAll('#capture-wrap .elements.number, #capture-wrap .elements.mini').forEach(function (el) {

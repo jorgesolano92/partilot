@@ -47,7 +47,8 @@ class ProcessDevolutionTask implements ShouldQueue
             throw new \RuntimeException('Usuario solicitante no encontrado para ejecutar la devolución.');
         }
 
-        Auth::login($user);
+        $previousUser = Auth::user();
+        Auth::setUser($user);
         try {
             $request = Request::create('/devolutions', 'POST', $payload);
             $request->setUserResolver(fn () => $user);
@@ -67,7 +68,11 @@ class ProcessDevolutionTask implements ShouldQueue
                 'message' => $data['message'] ?? 'Devolución procesada en segundo plano.',
             ]);
         } finally {
-            Auth::logout();
+            if ($previousUser) {
+                Auth::setUser($previousUser);
+            } else {
+                Auth::forgetUser();
+            }
         }
     }
 
