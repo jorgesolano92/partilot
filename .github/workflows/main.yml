@@ -36,7 +36,7 @@ jobs:
             # Reiniciar workers sin matar la sesión SSH del deploy.
             # Evitar: pkill -f (mata el script remoto) y bash -lc '... &' (no sale y cuelga Actions).
             QUEUE_USER="partilot.es_unprrxqizxs"
-            for pid in $(pgrep -u "$QUEUE_USER" -f 'php .*/artisan queue:work' || true); do
+            for pid in $(pgrep -u "$QUEUE_USER" -f 'artisan queue:work' || true); do
               kill "$pid" 2>/dev/null || true
             done
             sleep 1
