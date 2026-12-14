@@ -148,9 +148,11 @@
                             
                                 <tbody>
                                     @foreach($sets as $set)
-                                    @php($setConfigLocked = $set->hasRealDesignWork())
-                                    @php($setReserveTotal = (float) $set->total_amount)
-                                    @php($setCommercialTotal = round((int) $set->total_participations * $set->pricePerParticipation(), 2))
+                                    @php
+                                        $setConfigLocked = $set->hasRealDesignWork();
+                                        $setReserveTotal = (float) $set->total_amount;
+                                        $setCommercialTotal = round((int) $set->total_participations * $set->pricePerParticipation(), 2);
+                                    @endphp
                                     <tr class="row-clickable" data-href="{{url('sets/view', $set->id)}}" style="cursor: pointer;">
                                         <td class="pl-col-check no-click" onclick="event.stopPropagation();"><input type="checkbox" class="form-check-input pl-row-check" value="{{ $set->id }}" aria-label="Seleccionar set"></td>
                                         <td><a href="{{url('sets/view', $set->id)}}" class="pl-id-link">#SP{{str_pad($set->id, 4, '0', STR_PAD_LEFT)}}</a></td>
