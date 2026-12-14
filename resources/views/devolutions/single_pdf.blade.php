@@ -394,7 +394,7 @@
                         <tr>
                             <td class="ref-kv-icon"><img src="{{ $icons['bookmark'] }}" alt=""></td>
                             <td class="ref-kv-label">Estado:</td>
-                            <td class="ref-kv-val"><span class="status-pill">{{ $isAnnulment ? 'Anulada' : 'Devuelta / disponible' }}</span></td>
+                            <td class="ref-kv-val"><span class="status-pill {{ $isAnnulment ? 'status-annul' : '' }}">{{ $isAnnulment ? 'Anulada' : 'Devuelta / disponible' }}</span></td>
                         </tr>
                     </table>
                 </td>
@@ -430,11 +430,7 @@
                             <td>{{ $row['numbers'] }}</td>
                             <td>{{ $row['origin_status'] }}</td>
                             <td style="text-align:center;">
-                                @if(count($rows) <= 300)
-                                    <span class="status-pill {{ $row['action'] === 'Vendida' ? 'status-sold' : ($row['action'] === 'Anulada' ? 'status-annul' : '') }}">{{ $row['action'] }}</span>
-                                @else
-                                    <strong>{{ $row['action'] }}</strong>
-                                @endif
+                                <span class="status-pill {{ $row['action'] === 'Vendida' ? 'status-sold' : ($row['action'] === 'Anulada' ? 'status-annul' : '') }}">{{ $row['action'] }}</span>
                             </td>
                         </tr>
                     @endforeach
