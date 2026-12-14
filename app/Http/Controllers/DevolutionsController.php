@@ -754,12 +754,33 @@ class DevolutionsController extends Controller
             }
         }
 
+        // La entidad ya está dentro: elegida la reserva, no se vuelve a preguntar vendedor o administración.
+        // El cambio de ámbito queda en las pastillas del listado.
+        if (! $isSuperOrAdmin && $selectedReserveId && $selectedTipo === null) {
+            $selectedTipo = $canAccessAdministracionAmbito ? 'administracion' : 'vendedor';
+        }
+
         if (! $isSuperOrAdmin && ! $selectedReserveId && count($entityReserves) > 1) {
             $viewMode = 'choose_reserve';
         } elseif (! $selectedTipo) {
             $viewMode = 'choose_type';
         } else {
             $viewMode = 'table';
+        }
+
+        $createDevolutionParams = [];
+        if ($selectedTipo) {
+            $createDevolutionParams['tipo'] = $selectedTipo;
+        }
+        if ($selectedReserveId) {
+            $createDevolutionParams['reserve_id'] = $selectedReserveId;
+            foreach ($entityReserves as $opt) {
+                if ((int) $opt['reserve_id'] === (int) $selectedReserveId) {
+                    $createDevolutionParams['entity_id'] = $opt['entity_id'];
+                    $createDevolutionParams['lottery_id'] = $opt['lottery_id'];
+                    break;
+                }
+            }
         }
 
         $fullySoldPendingClosures = $this->findFullySoldPendingClosuresForUser($user);
@@ -790,7 +811,8 @@ class DevolutionsController extends Controller
             'viewMode',
             'selectedTipo',
             'selectedReserveId',
-            'entityReserves'
+            'entityReserves',
+            'createDevolutionParams'
         ));
     }
 
@@ -1613,11 +1635,27 @@ class DevolutionsController extends Controller
                 'No tienes permiso para el ámbito de devolución a administración.'
             );
         }
+        $bootstrapEntityName = $bootstrapEntityId
+            ? \App\Models\Entity::query()->whereKey($bootstrapEntityId)->value('name')
+            : null;
+        $bootstrapLotteryName = $bootstrapLotteryId
+            ? \App\Models\Lottery::query()->whereKey($bootstrapLotteryId)->value('name')
+            : null;
+        $bootstrapSellerName = null;
+        if ($bootstrapSellerId) {
+            $bootstrapSeller = \App\Models\Seller::with('user:id,name,last_name')->find($bootstrapSellerId);
+            if ($bootstrapSeller?->user) {
+                $bootstrapSellerName = trim(($bootstrapSeller->user->name ?? '').' '.($bootstrapSeller->user->last_name ?? ''));
+            }
+        }
         $liquidateBootstrap = [
             'entity_id' => $bootstrapEntityId,
+            'entity_name' => $bootstrapEntityName,
             'lottery_id' => in_array($bootstrapTipo, ['administracion', 'vendedor'], true) ? $bootstrapLotteryId : $bootstrapLotteryId,
+            'lottery_name' => $bootstrapLotteryName,
             'tipo' => in_array($bootstrapTipo, ['administracion', 'vendedor'], true) ? $bootstrapTipo : null,
             'seller_id' => $bootstrapSellerId,
+            'seller_name' => $bootstrapSellerName,
             'reserve_id' => $bootstrapReserveId,
             'step' => $request->query('step') === 'liquidacion' ? 'liquidacion' : null,
             'from_liquidate' => $request->query('from') === 'liquidate' || ($bootstrapEntityId && $bootstrapTipo !== ''),

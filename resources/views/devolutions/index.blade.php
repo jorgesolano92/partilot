@@ -202,7 +202,7 @@
                                     <i class="ri-money-dollar-circle-line"></i> Liquidar
                                 </a>
                                 @endif
-                                <a href="{{ route('devolutions.create') }}" class="btn pl-add-btn">
+                                <a href="{{ route('devolutions.create', $createDevolutionParams ?? []) }}" class="btn pl-add-btn">
                                     <i class="ri-add-line"></i> Añadir
                                 </a>
                             </div>
@@ -488,7 +488,7 @@
                                     @if(!empty($canLiquidateToAdministration))
                                     <a href="{{ route('devolutions.liquidate') }}" style="border-radius: 30px; min-width: 150px;" class="btn btn-md btn-outline-dark"><i style="position: relative; top: 2px;" class="ri-money-dollar-circle-line"></i> Liquidar</a>
                                     @endif
-                                    <a href="{{ route('devolutions.create') }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
+                                    <a href="{{ route('devolutions.create', $createDevolutionParams ?? []) }}" style="border-radius: 30px; width: 150px;" class="btn btn-md btn-dark"><i style="position: relative; top: 2px;" class="ri-add-line"></i> Añadir</a>
                                 </div>
                                 @else
                                 <small class="text-muted">Puede consultar aquí las devoluciones registradas por el gestor.</small>

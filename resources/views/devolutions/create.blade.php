@@ -1969,11 +1969,11 @@ $(document).ready(function() {
     function syncEntityAdminActionButtons() {
         const isEntityAdminCierre = tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER;
         if (isEntityAdminCierre) {
-            $('#btn-terminar-asignacion').addClass('d-none').prop('disabled', true);
+            $('#btn-terminar-asignacion').removeClass('d-none').text('Aceptar y liquidar');
             $('#btn-aceptar-solo-devolucion').text('Aceptar');
             $('#btn-confirmar-modalidad-pago').text('Finalizar cierre');
         } else {
-            $('#btn-terminar-asignacion').removeClass('d-none');
+            $('#btn-terminar-asignacion').removeClass('d-none').text('Guardar / Liquidar');
             $('#btn-aceptar-solo-devolucion').text('Guardar');
             $('#btn-confirmar-modalidad-pago').text('Aceptar y liquidar');
         }
@@ -2245,6 +2245,9 @@ $(document).ready(function() {
             },
             "drawCallback": function(settings) {
                 actualizarIndicadoresPasos(pasoActualGlobal);
+                if (DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.from_liquidate) {
+                    return;
+                }
                 if (DEVOLUTION_CONFIG.autoSelectEntityId && !entidadSeleccionada && tablaEntidades) {
                     const $radio = $('#tabla-entidades .seleccionar-entidad[value="' + Number(DEVOLUTION_CONFIG.autoSelectEntityId) + '"]:not(:disabled)').first();
                     if ($radio.length) {
@@ -2533,11 +2536,17 @@ $(document).ready(function() {
     });
 
     $('#btn-siguiente-vendedor').click(function() {
-        if (vendedorSeleccionado) {
-            // Para vendedor, después de seleccionar vendedor pasamos a sorteo
-            mostrarPaso('paso-sorteo');
-            inicializarDataTableSorteos();
+        if (!vendedorSeleccionado) {
+            return;
         }
+        const boot = DEVOLUTION_CONFIG.liquidateBootstrap || {};
+        if (boot.from_liquidate && boot.lottery_id && sorteoSeleccionado) {
+            mostrarPaso('paso-participaciones');
+            cargarReservasVendedor();
+            return;
+        }
+        mostrarPaso('paso-sorteo');
+        inicializarDataTableSorteos();
     });
 
     $('#btn-siguiente-sorteo').click(function() {
@@ -2596,7 +2605,6 @@ $(document).ready(function() {
             $('#estado-vacio-resumen').removeClass('d-none');
             $('#lista-participaciones-asignadas').hide();
             $('#btn-aceptar-solo-devolucion').prop('disabled', true);
-            $('#btn-terminar-asignacion').prop('disabled', true);
             if (reservaSeleccionada || setSeleccionado) {
                 const fisicasDisp = window.sellerSummaryBase
                     ? (parseInt(window.sellerSummaryBase.disponibles, 10) || 0)
@@ -2612,9 +2620,11 @@ $(document).ready(function() {
                 } else {
                     $('#btn-vender-disponibles').hide().prop('disabled', true);
                 }
+                $('#btn-terminar-asignacion').prop('disabled', !hayDisponiblesParaVender);
             } else {
                 $('#btn-continuar-sin-participaciones-container').hide();
                 $('#btn-vender-disponibles').hide().prop('disabled', true);
+                $('#btn-terminar-asignacion').prop('disabled', true);
             }
             actualizarResumenVendedorTiempoReal();
             actualizarResumenLiquidacion();
@@ -2627,11 +2637,7 @@ $(document).ready(function() {
                 $('#btn-vender-disponibles').hide().prop('disabled', true);
             }
             $('#btn-aceptar-solo-devolucion').prop('disabled', false);
-            if (tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER) {
-                $('#btn-terminar-asignacion').addClass('d-none').prop('disabled', true);
-            } else {
-                $('#btn-terminar-asignacion').removeClass('d-none').prop('disabled', false);
-            }
+            $('#btn-terminar-asignacion').removeClass('d-none').prop('disabled', false);
             $('#total-asignadas').text(participacionesAsignadas.length);
             actualizarResumenVendedorTiempoReal();
             
@@ -2875,6 +2881,7 @@ $(document).ready(function() {
                         specialPrizeIntroShown = false;
                     }
                     renderSpecialPrizeSection();
+                    refrescarBotonAceptarLiquidar();
                     
                     console.log('Resumen actualizado en la interfaz');
                 } else {
@@ -2987,6 +2994,99 @@ $(document).ready(function() {
         actualizarVistaReservaSeleccionada();
     }
 
+    function refrescarBotonAceptarLiquidar() {
+        if (tipoDevolucion !== 'vendedor' && tipoDevolucion !== 'administracion') {
+            return;
+        }
+        if (participacionesAsignadas.length > 0) {
+            $('#btn-terminar-asignacion').removeClass('d-none').prop('disabled', false);
+            return;
+        }
+        const base = window.sellerSummaryBase || {};
+        const fisicasDisp = parseInt(base.disponibles, 10) || 0;
+        const digitalesDisp = tipoDevolucion === 'administracion'
+            ? (parseInt(base.digitales_disponibles || 0, 10) || 0)
+            : 0;
+        const hay = !!reservaSeleccionada && (fisicasDisp + digitalesDisp) > 0;
+        $('#btn-terminar-asignacion').removeClass('d-none').prop('disabled', !hay);
+    }
+
+    function continuarALiquidacionSiVenimosDelListado() {
+        const boot = DEVOLUTION_CONFIG.liquidateBootstrap || {};
+        if (boot.step !== 'liquidacion' || !reservaSeleccionada) {
+            return;
+        }
+        mostrarPaso('paso-liquidacion');
+        configurarLiquidacionPorTipo();
+        $('#devolucion-bootstrap-loader').remove();
+        $('.devolucion-wizard-content').show();
+    }
+
+    function aplicarContextoConocido() {
+        const boot = DEVOLUTION_CONFIG.liquidateBootstrap || {};
+        if (!boot.from_liquidate || !boot.entity_id || !boot.tipo) {
+            return;
+        }
+        entidadSeleccionada = {
+            id: Number(boot.entity_id),
+            name: boot.entity_name || 'Entidad',
+            province: '',
+            city: '',
+            administration: '',
+            image: null,
+            address: 'N/A',
+            phone: 'N/A'
+        };
+        $('#entity-name').text(entidadSeleccionada.name);
+        $('#entity-location').text('');
+        $('#entity-info').show();
+        $('#opcion-entity-name').text(entidadSeleccionada.name);
+        tipoDevolucion = boot.tipo;
+        if (boot.lottery_id) {
+            sorteoSeleccionado = {
+                id: Number(boot.lottery_id),
+                name: boot.lottery_name || '',
+                lottery_name: boot.lottery_name || ''
+            };
+        }
+        if (boot.seller_id) {
+            vendedorSeleccionado = {
+                id: Number(boot.seller_id),
+                name: boot.seller_name || 'Vendedor',
+                email: ''
+            };
+        }
+        syncEntityAdminActionButtons();
+        construirWizardPasos();
+        const reveal = function() {
+            $('#devolucion-bootstrap-loader').remove();
+            $('.devolucion-wizard-content').show();
+        };
+        if (boot.tipo === 'vendedor' && !vendedorSeleccionado) {
+            mostrarPaso('paso-vendedor');
+            inicializarDataTableVendedores();
+            reveal();
+            return;
+        }
+        if (!sorteoSeleccionado) {
+            mostrarPaso('paso-sorteo');
+            inicializarDataTableSorteos();
+            reveal();
+            return;
+        }
+        mostrarPaso('paso-participaciones');
+        if (boot.tipo === 'vendedor') {
+            cargarReservasVendedor();
+        } else {
+            cargarReservasEntidad();
+        }
+        if (boot.step === 'liquidacion') {
+            setTimeout(reveal, 4500);
+        } else {
+            reveal();
+        }
+    }
+
     // Función para cargar reservas de la entidad (asignación/devolución por reserva)
     function cargarReservasEntidad() {
         if (!entidadSeleccionada || !sorteoSeleccionado) return;
@@ -3005,6 +3105,7 @@ $(document).ready(function() {
                 );
                 actualizarResumenAsignacion();
                 if (typeof actualizarDisponiblesParaDevolver === 'function') actualizarDisponiblesParaDevolver();
+                continuarALiquidacionSiVenimosDelListado();
             },
             error: function(xhr, status, error) {
                 console.error('Error al cargar reservas:', error);
@@ -3032,6 +3133,7 @@ $(document).ready(function() {
                 );
                 actualizarResumenAsignacion();
                 if (typeof actualizarDisponiblesParaDevolver === 'function') actualizarDisponiblesParaDevolver();
+                continuarALiquidacionSiVenimosDelListado();
             },
             error: function(xhr, status, error) {
                 console.error('Error al cargar reservas del vendedor:', error);
@@ -3405,16 +3507,8 @@ $(document).ready(function() {
 
     // Event listener para Guardar / Liquidar (guarda devueltas + pasa disponibles restantes a vendidas tras aviso)
     $('#btn-terminar-asignacion').click(function() {
-        // Gestor entidad→admin: el cierre oficial es Finalizar (modalidad premios), no este atajo.
-        if (tipoDevolucion === 'administracion' && !IS_ADMIN_PANEL_USER) {
-            return;
-        }
         if (tipoDevolucion === 'anulacion') {
             mostrarPaso('paso-anulacion');
-            return;
-        }
-        if (participacionesAsignadas.length === 0) {
-            mostrarMensaje('Añade al menos una participación para devolver antes de guardar y liquidar.', 'warning');
             return;
         }
 
@@ -3424,7 +3518,15 @@ $(document).ready(function() {
         const fisicasRestantes = Math.max(0, baseDisp - devCount);
         const digitalesRestantes = (tipoDevolucion === 'administracion') ? (parseInt(base.digitales_disponibles || 0, 10) || 0) : 0;
 
-        const lineas = [`Se guardará la devolución de <strong>${devCount}</strong> participación(es).`];
+        if (devCount === 0 && fisicasRestantes === 0 && digitalesRestantes === 0) {
+            mostrarMensaje('No hay participaciones para devolver ni para pasar a vendidas.', 'warning');
+            return;
+        }
+
+        const lineas = [];
+        if (devCount > 0) {
+            lineas.push(`Se guardará la devolución de <strong>${devCount}</strong> participación(es).`);
+        }
         if (fisicasRestantes > 0) {
             lineas.push(`Las <strong>${fisicasRestantes}</strong> participaciones físicas disponibles restantes pasarán automáticamente a estado <strong>vendida</strong>.`);
         }
@@ -3452,6 +3554,7 @@ $(document).ready(function() {
             return_reason: tipoDevolucion === 'vendedor' ? 'Devolución de vendedor a entidad' : 'Devolución de entidad a administración',
             tipo_devolucion: tipoDevolucion,
             solo_devolucion: true,
+            force_sync: true,
             liquidacion: {
                 devolver: participacionesAsignadas.map(p => p.id),
                 vender: [],
@@ -3468,18 +3571,27 @@ $(document).ready(function() {
             const payload = finalPayload;
 
         try {
-            const storeRes = await fetch("{{ route('devolutions.store') }}", {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
-                    'Accept': 'application/json'
-                },
-                body: JSON.stringify(payload)
-            });
-            const storeData = await storeRes.json().catch(() => ({}));
-            if (!storeRes.ok || !storeData.success) {
-                throw new Error(storeData.message || 'Error al guardar la devolución.');
+            const hayDevolucion = Array.isArray(payload.liquidacion?.devolver) && payload.liquidacion.devolver.length > 0;
+            if (!hayDevolucion && !reservaSeleccionada) {
+                throw new Error('No hay reserva para pasar las participaciones a vendidas.');
+            }
+            if (hayDevolucion) {
+                if (reservaSeleccionada) {
+                    payload.reserve_id = reservaSeleccionada.id;
+                }
+                const storeRes = await fetch("{{ route('devolutions.store') }}", {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify(payload)
+                });
+                const storeData = await storeRes.json().catch(() => ({}));
+                if (!storeRes.ok || !storeData.success) {
+                    throw new Error(storeData.message || 'Error al guardar la devolución.');
+                }
             }
 
             if (reservaSeleccionada) {
@@ -3669,7 +3781,7 @@ $(document).ready(function() {
             $('#liquidacion-subtitulo').html(IS_ADMIN_PANEL_USER ? '<i>Procesa la liquidación de participaciones</i>' : '<i>Confirma el cierre de participaciones y elige cómo pagar los premios</i>');
             $('#liquidacion-resumen-subtitulo').text('Resumen Devolución Administración');
             $('#liquidacion-resumen-aviso-digitales').show();
-            $('#card-resumen-devolucion-admin').hide();
+            $('#card-resumen-devolucion-admin').show();
             $('#bloque-resumen-vendedor-liquidacion').show();
             actualizarResumenVendedorTiempoReal();
             $('#btn-volver-text').text('Volver a Participaciones');
@@ -4383,6 +4495,14 @@ $(document).ready(function() {
 
     // Event listener para aceptar liquidación
     $('#btn-aceptar-liquidacion').click(function() {
+        if (!entidadSeleccionada || !sorteoSeleccionado) {
+            mostrarMensaje('No se han cargado los datos de la entidad. Ábrela otra vez desde el listado de devoluciones.', 'error');
+            return;
+        }
+        if (!liquidacionSummaryActual) {
+            mostrarMensaje('El resumen de liquidación todavía no ha cargado. Espera un momento o vuelve a entrar desde el listado.', 'warning');
+            return;
+        }
         if (specialPrizeRequirement?.required && !validarPremioEspecialCompleto()) {
             const modalEl = document.getElementById('modal-premio-especial-obligatorio');
             if (modalEl && window.bootstrap) {
@@ -5318,110 +5438,8 @@ $(document).ready(function() {
         return mostrarPasoOriginal(pasoId);
     };
 
-    // Atajo desde /devolutions y /devolutions/liquidate: preselecciona entidad/tipo/sorteo (no cambia Aceptar / Aceptar y liquidar)
-    if (DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.from_liquidate && DEVOLUTION_CONFIG.liquidateBootstrap.entity_id) {
-    (function bootstrapDesdeLiquidar() {
-        const boot = DEVOLUTION_CONFIG.liquidateBootstrap;
-        const revealWizard = function() {
-            $('#devolucion-bootstrap-loader').remove();
-            $('.devolucion-wizard-content').show();
-        };
-        const safetyRevealTimer = setTimeout(revealWizard, 4500);
-        const waitFor = function(check, done, tries) {
-            tries = tries || 0;
-            if (check()) {
-                done();
-                return;
-            }
-            if (tries > 40) {
-                revealWizard();
-                return;
-            }
-            setTimeout(function() { waitFor(check, done, tries + 1); }, 100);
-        };
-
-        waitFor(function() {
-            return $('#tabla-entidades .seleccionar-entidad[value="' + boot.entity_id + '"]').length > 0;
-        }, function() {
-            const $radio = $('#tabla-entidades .seleccionar-entidad[value="' + boot.entity_id + '"]:not(:disabled)').first();
-            if (!$radio.length) {
-                clearTimeout(safetyRevealTimer);
-                revealWizard();
-                return;
-            }
-            $radio.prop('checked', true).trigger('change');
-            $('#btn-siguiente-entidad').prop('disabled', false).trigger('click');
-            if (boot.tipo === 'vendedor') {
-                $('#btn-devolucion-vendedor').trigger('click');
-                waitFor(function() {
-                    return boot.seller_id
-                        ? $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').length > 0
-                        : true;
-                }, function() {
-                    if (boot.seller_id) {
-                        const $seller = $('#tabla-vendedores .seleccionar-vendedor[value="' + boot.seller_id + '"]').first();
-                        if ($seller.length) {
-                            $seller.prop('checked', true).trigger('change');
-                            $('#btn-siguiente-vendedor').prop('disabled', false).trigger('click');
-                        }
-                    }
-                    autoSelectSorteo(boot);
-                });
-            } else {
-                $('#btn-devolucion-administracion').trigger('click');
-                autoSelectSorteo(boot);
-            }
-        });
-
-        function autoSelectSorteo(bootCfg) {
-            if (!bootCfg.lottery_id) {
-                clearTimeout(safetyRevealTimer);
-                revealWizard();
-                return;
-            }
-            waitFor(function() {
-                return $('#tabla-sorteos .seleccionar-sorteo[value="' + bootCfg.lottery_id + '"]').length > 0;
-            }, function() {
-                const $lot = $('#tabla-sorteos .seleccionar-sorteo[value="' + bootCfg.lottery_id + '"]').first();
-                if (!$lot.length) {
-                    clearTimeout(safetyRevealTimer);
-                    revealWizard();
-                    return;
-                }
-                $lot.prop('checked', true).trigger('change');
-                $('#btn-siguiente-sorteo').prop('disabled', false).trigger('click');
-                if (bootCfg.reserve_id) {
-                    waitFor(function() {
-                        return $('#selector-reserva option[value="' + bootCfg.reserve_id + '"]').length > 0;
-                    }, function() {
-                        $('#selector-reserva').val(String(bootCfg.reserve_id)).trigger('change');
-                        if (bootCfg.step === 'liquidacion') {
-                            setTimeout(function() {
-                                mostrarPaso('paso-liquidacion');
-                                configurarLiquidacionPorTipo();
-                                clearTimeout(safetyRevealTimer);
-                                revealWizard();
-                            }, 150);
-                        } else {
-                            clearTimeout(safetyRevealTimer);
-                            revealWizard();
-                        }
-                    });
-                } else if (bootCfg.step === 'liquidacion') {
-                    setTimeout(function() {
-                        mostrarPaso('paso-liquidacion');
-                        configurarLiquidacionPorTipo();
-                        clearTimeout(safetyRevealTimer);
-                        revealWizard();
-                    }, 180);
-                } else {
-                    clearTimeout(safetyRevealTimer);
-                    revealWizard();
-                }
-            });
-        }
-    })();
-    }
+    // La entidad, el tipo, el sorteo y la reserva ya vienen del listado: no se vuelven a pedir.
+    aplicarContextoConocido();
 
     @if(app()->environment('local') && request()->query('preview_modal') === 'guardar_liquidar')
     setTimeout(function() {
