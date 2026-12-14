@@ -150,9 +150,11 @@ class DevolutionSinglePdfService
         $truncatedPdfRows = false;
         if ($totalDetailRows > $maxPdfRows) {
             $truncatedPdfRows = true;
-            // Mantener siempre las anuladas al final y limitar las normales para que DomPDF no agote RAM
+            // El tope incluye anuladas. Si se dejan todas, DomPDF pasa el tiempo de Apache (504).
             $annulledTail = array_values(array_filter($rows, fn ($r) => ! empty($r['is_annulled'])));
-            $normalHead = array_slice(array_values(array_filter($rows, fn ($r) => empty($r['is_annulled']))), 0, max(1, $maxPdfRows - count($annulledTail)));
+            $normalHead = array_values(array_filter($rows, fn ($r) => empty($r['is_annulled'])));
+            $annulledTail = array_slice($annulledTail, 0, $maxPdfRows);
+            $normalHead = array_slice($normalHead, 0, max(0, $maxPdfRows - count($annulledTail)));
             $rows = array_merge($normalHead, $annulledTail);
         }
         $primaryManager = $devolution->entity?->managers?->sortByDesc('is_primary')->first()?->user;

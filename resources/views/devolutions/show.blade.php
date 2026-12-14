@@ -74,11 +74,11 @@
                             @endif
                         </h4>
                         <div class="d-flex gap-2 flex-wrap">
-                            <a href="{{ route('devolutions.pdf', $devolution->id) }}" class="btn btn-outline-danger" style="border-radius: 30px;" title="PDF solo de este movimiento">
+                            <a href="{{ route('devolutions.pdf', $devolution->id) }}" class="btn btn-outline-danger js-pdf-busy" style="border-radius: 30px;" title="PDF solo de este movimiento">
                                 <i class="ri-file-pdf-line me-1"></i>PDF esta {{ $isAnnulment ? 'anulación' : 'devolución' }}
                             </a>
                             @if(!empty($reserveIdForPdf) && !empty($showCumulativeReservePdf))
-                                <a href="{{ route('devolutions.reserve-pdf', $devolution->id) }}" class="btn btn-outline-primary" style="border-radius: 30px;" title="PDF acumulado de todas las devoluciones/anulaciones de la reserva">
+                                <a href="{{ route('devolutions.reserve-pdf', $devolution->id) }}" class="btn btn-outline-primary js-pdf-busy" style="border-radius: 30px;" title="PDF acumulado de todas las devoluciones/anulaciones de la reserva">
                                     <i class="ri-file-list-3-line me-1"></i>PDF acumulado reserva
                                 </a>
                             @endif
@@ -535,6 +535,20 @@
 @section('scripts')
 <script>
 $(function () {
+    $(document).on('click', 'a.js-pdf-busy', function (e) {
+        var $a = $(this);
+        if ($a.data('busy')) {
+            e.preventDefault();
+            return;
+        }
+        $a.data('busy', 1).addClass('disabled').attr('aria-disabled', 'true');
+        var original = $a.html();
+        $a.html('<span class="spinner-border spinner-border-sm me-1" role="status"></span>Generando PDF…');
+        setTimeout(function () {
+            $a.data('busy', 0).removeClass('disabled').removeAttr('aria-disabled').html(original);
+        }, 90000);
+    });
+
     var opts = {
         ordering: true,
         order: [[0, 'asc']],
