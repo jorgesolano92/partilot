@@ -872,6 +872,8 @@ Route::get('devolutions/{id}/payments', [DevolutionsController::class, 'getPayme
 Route::post('devolutions/{id}/payments', [DevolutionsController::class, 'addPayment'])->name('devolutions.payments.store');
 Route::put('devolutions/{devolutionId}/payments/{paymentId}', [DevolutionsController::class, 'updatePayment'])->name('devolutions.payments.update');
 Route::delete('devolutions/{devolutionId}/payments/{paymentId}', [DevolutionsController::class, 'deletePayment'])->name('devolutions.payments.delete');
+Route::get('devolutions/pdf-jobs/{jobId}/status', [DevolutionsController::class, 'pdfJobStatus'])->name('devolutions.pdf-status');
+Route::get('devolutions/pdf-jobs/{jobId}/file', [DevolutionsController::class, 'pdfJobFile'])->name('devolutions.pdf-file');
 Route::get('devolutions/{id}/pdf', [DevolutionsController::class, 'downloadPdf'])->name('devolutions.pdf');
 Route::post('devolutions/{id}/sign', [DevolutionsController::class, 'apiSignDevolution'])->name('devolutions.sign');
 Route::post('devolutions/{id}/send-signed-email', [DevolutionsController::class, 'apiSendSignedEmail'])->name('devolutions.send-signed-email');

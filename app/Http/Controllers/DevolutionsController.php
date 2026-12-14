@@ -16,6 +16,7 @@ use App\Models\ParticipationActivityLog;
 use App\Models\EntityLotteryPrizeSetting;
 use App\Mail\DevolutionReturnedToAdministrationMail;
 use App\Mail\DevolutionReturnedToEntityManagerMail;
+use App\Jobs\GenerateDevolutionPdfJob;
 use App\Jobs\ProcessDevolutionDeleteTask;
 use App\Jobs\ProcessDevolutionTask;
 use App\Models\BackgroundTask;
@@ -31,6 +32,7 @@ use App\Models\SellerSettlementPayment;
 use App\Models\LotteryDeadlineAdminDecision;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -3147,7 +3149,7 @@ class DevolutionsController extends Controller
     /**
      * PDF individual de esta devolución/anulación.
      */
-    public function downloadPdf(string $id, \App\Services\DevolutionSinglePdfService $pdfService)
+    public function downloadPdf(string $id)
     {
         if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
             return $redirect;
@@ -3164,17 +3166,83 @@ class DevolutionsController extends Controller
             );
         }
 
-        try {
-            @ini_set('memory_limit', '512M');
-            $built = $pdfService->build((int) $devolution->id);
-        } catch (\InvalidArgumentException $e) {
-            return redirect()->route('devolutions.show', $id)->with('error', $e->getMessage());
+        $jobId = 'devpdf'.$devolution->id.'x'.bin2hex(random_bytes(6));
+        Cache::put(GenerateDevolutionPdfJob::cacheKey($jobId), [
+            'status' => 'processing',
+            'devolution_id' => (int) $devolution->id,
+            'user_id' => (int) auth()->id(),
+        ], now()->addHours(6));
+
+        GenerateDevolutionPdfJob::dispatch((int) $devolution->id, $jobId)->onQueue('pdf');
+
+        return response()->view('devolutions.pdf_generating', [
+            'checkUrl' => route('devolutions.pdf-status', ['jobId' => $jobId]),
+        ]);
+    }
+
+    public function pdfJobStatus(string $jobId): JsonResponse
+    {
+        $payload = $this->pdfJobPayloadOrFail($jobId);
+        if ($payload instanceof JsonResponse) {
+            return $payload;
         }
 
-        return response($built['binary'], 200, [
+        $body = [
+            'status' => $payload['status'] ?? 'processing',
+            'message' => $payload['message'] ?? null,
+        ];
+        if (($payload['status'] ?? '') === 'completed') {
+            $body['download_url'] = route('devolutions.pdf-file', ['jobId' => $jobId]);
+        }
+
+        return response()->json($body);
+    }
+
+    public function pdfJobFile(string $jobId)
+    {
+        $payload = $this->pdfJobPayloadOrFail($jobId);
+        if ($payload instanceof JsonResponse) {
+            return $payload;
+        }
+        if (($payload['status'] ?? '') !== 'completed') {
+            return response()->json(['success' => false, 'message' => 'El PDF todavía se está generando.'], 409);
+        }
+
+        $path = storage_path('app/generated_pdfs/'.$jobId.'.pdf');
+        if (! is_file($path)) {
+            return response()->json(['success' => false, 'message' => 'El PDF no está disponible.'], 404);
+        }
+
+        $name = (string) ($payload['filename'] ?? ('devolucion-'.$payload['devolution_id'].'.pdf'));
+
+        return response()->download($path, $name, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="'.$built['filename'].'"',
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>|JsonResponse
+     */
+    private function pdfJobPayloadOrFail(string $jobId): array|JsonResponse
+    {
+        if ($redirect = $this->redirectUnlessDevolutionsWebAccess()) {
+            return response()->json(['success' => false, 'message' => 'Sesión no válida.'], 401);
+        }
+        if (! preg_match('/^devpdf\d+x[a-f0-9]{12}$/', $jobId)) {
+            return response()->json(['success' => false, 'message' => 'PDF no encontrado.'], 404);
+        }
+
+        $payload = Cache::get(GenerateDevolutionPdfJob::cacheKey($jobId));
+        if (! is_array($payload) || empty($payload['devolution_id'])) {
+            return response()->json(['success' => false, 'message' => 'PDF no encontrado.'], 404);
+        }
+
+        $devolution = Devolution::query()->find((int) $payload['devolution_id']);
+        if (! $devolution || ! $this->currentUser()->canViewDevolutionForEntity((int) $devolution->entity_id)) {
+            return response()->json(['success' => false, 'message' => 'Sin permiso.'], 403);
+        }
+
+        return $payload;
     }
 
     /**
