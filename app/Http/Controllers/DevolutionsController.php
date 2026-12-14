@@ -3927,21 +3927,13 @@ class DevolutionsController extends Controller
             return response()->json(['success' => true, 'reserves' => []]);
         }
 
-        $needsAdminClosure = ! $sellerId && ! EntityLotteryPrizeSetting::query()
-            ->where('entity_id', $entityId)
-            ->where('lottery_id', $lotteryId)
-            ->whereNotNull('mode_locked_at')
-            ->exists();
-
         $reservesQuery = Reserve::forUser(auth()->user())
             ->where('entity_id', $entityId)
             ->where('lottery_id', $lotteryId)
-            ->whereHas('sets', function ($q) use ($sellerId, $needsAdminClosure) {
-                $q->whereHas('participations', function ($p) use ($sellerId, $needsAdminClosure) {
-                    $statuses = ($needsAdminClosure || $sellerId)
-                        ? ['disponible', 'asignada', 'vendida', 'pagada']
-                        : ['disponible', 'asignada'];
-                    $p->whereIn('status', $statuses)
+            ->whereHas('sets', function ($q) use ($sellerId) {
+                $q->whereHas('participations', function ($p) use ($sellerId) {
+                    // Vendidas también: si ya no queda papel, la liquidación sigue necesitando la reserva.
+                    $p->whereIn('status', ['disponible', 'asignada', 'vendida', 'pagada'])
                       ->where('status', '!=', 'anulada');
                     if ($sellerId) {
                         $p->where('seller_id', $sellerId);

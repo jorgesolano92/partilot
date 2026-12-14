@@ -2725,18 +2725,20 @@ $(document).ready(function() {
         console.log('Set seleccionado:', setSeleccionado);
 
         // Preparar datos para el resumen: con reserva usamos solo reserve_id para que los totales sean siempre de la reserva completa
+        const bootResumen = DEVOLUTION_CONFIG.liquidateBootstrap || {};
         const datosResumen = {
             entity_id: entidadSeleccionada.id,
             lottery_id: sorteoSeleccionado.id,
             set_id: reservaSeleccionada ? null : (setSeleccionado ? setSeleccionado.id : null),
-            reserve_id: reservaSeleccionada ? reservaSeleccionada.id : null,
-            participations: participationIds
+            reserve_id: reservaSeleccionada
+                ? reservaSeleccionada.id
+                : (bootResumen.reserve_id ? Number(bootResumen.reserve_id) : null),
+            participations: participationIds,
+            tipo_devolucion: tipoDevolucion || null
         };
 
-        // Agregar seller_id y tipo_devolucion si es devolución de vendedor (para cálculo correcto del resumen)
         if (tipoDevolucion === 'vendedor' && vendedorSeleccionado) {
             datosResumen.seller_id = vendedorSeleccionado.id;
-            datosResumen.tipo_devolucion = 'vendedor';
         }
 
         // Obtener resumen del servidor
@@ -2945,6 +2947,17 @@ $(document).ready(function() {
         reservaSeleccionada = null;
 
         if (!reserves || reserves.length === 0) {
+            const bootVacio = DEVOLUTION_CONFIG.liquidateBootstrap || {};
+            if (bootVacio.from_liquidate && bootVacio.reserve_id) {
+                reservaSeleccionada = {
+                    id: Number(bootVacio.reserve_id),
+                    display_label: 'Reserva',
+                    pool_count: 1,
+                    reservation_numbers: []
+                };
+                $('#wrapper-seleccion-reserva').addClass('d-none');
+                return;
+            }
             $('#wrapper-seleccion-reserva').removeClass('d-none');
             $('#contenedor-selector-reserva').removeClass('d-none');
             actualizarVistaReservaSeleccionada();
@@ -3192,9 +3205,8 @@ $(document).ready(function() {
 
     function actualizarDisponiblesParaDevolver() {
         const $bloque = $('#bloque-disponibles-devolver');
-        const fallbackReserveId = (tipoDevolucion === 'vendedor' && DEVOLUTION_CONFIG.liquidateBootstrap && DEVOLUTION_CONFIG.liquidateBootstrap.reserve_id)
-            ? DEVOLUTION_CONFIG.liquidateBootstrap.reserve_id
-            : null;
+        const bootDisp = DEVOLUTION_CONFIG.liquidateBootstrap || {};
+        const fallbackReserveId = bootDisp.reserve_id ? Number(bootDisp.reserve_id) : null;
         const effectiveReserveId = reservaSeleccionada ? reservaSeleccionada.id : fallbackReserveId;
         if (!effectiveReserveId || !entidadSeleccionada || !sorteoSeleccionado) {
             $('#bloque-resumen-vendedor').hide();
@@ -3210,11 +3222,11 @@ $(document).ready(function() {
             entity_id: entidadSeleccionada.id,
             lottery_id: sorteoSeleccionado.id,
             reserve_id: effectiveReserveId,
-            participations: []
+            participations: [],
+            tipo_devolucion: tipoDevolucion || null
         };
         if (tipoDevolucion === 'vendedor' && vendedorSeleccionado) {
             datos.seller_id = vendedorSeleccionado.id;
-            datos.tipo_devolucion = 'vendedor';
         }
         const esDevolucionVendedor = tipoDevolucion === 'vendedor';
         $('#texto-tipo-disponibles').text(
@@ -4569,7 +4581,9 @@ $(document).ready(function() {
             entity_id: entidadSeleccionada.id,
             lottery_id: sorteoSeleccionado.id,
             set_id: reservaSeleccionada ? null : (setSeleccionado ? setSeleccionado.id : null),
-            reserve_id: reservaSeleccionada ? reservaSeleccionada.id : null,
+            reserve_id: reservaSeleccionada
+                ? reservaSeleccionada.id
+                : (((DEVOLUTION_CONFIG.liquidateBootstrap || {}).reserve_id) || null),
             return_reason: tipoDevolucion === 'vendedor' ? 'Devolución de vendedor a entidad' : 'Devolución de entidad a administración',
             tipo_devolucion: tipoDevolucion,
             participations: participacionesAsignadas.map(p => p.id),
