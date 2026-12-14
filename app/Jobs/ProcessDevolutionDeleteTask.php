@@ -6,6 +6,7 @@ use App\Http\Controllers\DevolutionsController;
 use App\Models\BackgroundTask;
 use App\Models\User;
 use App\Services\BackgroundTaskService;
+use App\Support\ActiveEntityContext;
 use Illuminate\Bus\Batchable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -48,11 +49,20 @@ class ProcessDevolutionDeleteTask implements ShouldQueue
         }
 
         $previousUser = Auth::user();
+        $previousRequest = app()->bound('request') ? app('request') : null;
         Auth::setUser($user);
         try {
             $uri = '/devolutions/'.$devolutionId.'?force_sync=1';
-            $request = Request::create($uri, 'DELETE');
+            $request = Request::create($uri, 'DELETE', $payload);
             $request->setUserResolver(fn () => $user);
+            $session = app('session')->driver('array');
+            $session->start();
+            $entityId = (int) ($payload['entity_id'] ?? 0);
+            if ($entityId > 0) {
+                $session->put(ActiveEntityContext::SESSION_KEY, $entityId);
+            }
+            $request->setLaravelSession($session);
+            app()->instance('request', $request);
 
             $response = app(DevolutionsController::class)->destroy($request, $devolutionId);
             $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 200;
@@ -68,6 +78,9 @@ class ProcessDevolutionDeleteTask implements ShouldQueue
                 'message' => $data['message'] ?? 'Devolución eliminada correctamente.',
             ]);
         } finally {
+            if ($previousRequest) {
+                app()->instance('request', $previousRequest);
+            }
             if ($previousUser) {
                 Auth::setUser($previousUser);
             } else {
