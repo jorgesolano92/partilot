@@ -2170,7 +2170,9 @@ class DevolutionsController extends Controller
 
             $soloDevolucion = !empty($data['solo_devolucion']);
             $tipoDevolucionEarly = (string) $request->input('tipo_devolucion', 'administracion');
-            $requiresPrizePaymentMode = ! $soloDevolucion && $tipoDevolucionEarly !== 'vendedor';
+            $requiresPrizePaymentMode = ! $soloDevolucion
+                && $tipoDevolucionEarly !== 'vendedor'
+                && ! $this->administrationSkipsPrizePaymentMode();
 
             if ($requiresPrizePaymentMode && empty($data['prize_payment_mode'])) {
                 DB::rollBack();
@@ -7207,11 +7209,22 @@ class DevolutionsController extends Controller
         ], 409);
     }
 
+    private function administrationSkipsPrizePaymentMode(): bool
+    {
+        $user = $this->currentUser();
+
+        return $user && ($user->isSuperAdmin() || $user->isAdministration());
+    }
+
     protected function validateAdministrationLiquidationLegalRequirements(Request $request): ?JsonResponse
     {
         $soloDevolucion = filter_var($request->input('solo_devolucion', false), FILTER_VALIDATE_BOOLEAN);
         $tipo = (string) $request->input('tipo_devolucion', 'administracion');
         if ($tipo === 'anulacion' || $tipo === 'vendedor' || $soloDevolucion) {
+            return null;
+        }
+
+        if ($this->administrationSkipsPrizePaymentMode()) {
             return null;
         }
 

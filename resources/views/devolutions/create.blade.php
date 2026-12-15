@@ -4636,6 +4636,13 @@ $(document).ready(function() {
                 }
             }
 
+            if (IS_ADMIN_PANEL_USER) {
+                const $btnAdmin = $('#btn-aceptar-liquidacion');
+                $btnAdmin.prop('disabled', true).text('Procesando...');
+                enviarLiquidacionCompleta(liquidacionData, $btnAdmin);
+                return;
+            }
+
             const l8Modal = document.getElementById('modal-liquidacion-definitiva');
             if (l8Modal && window.bootstrap) {
                 bootstrap.Modal.getOrCreateInstance(l8Modal).show();
@@ -4675,6 +4682,13 @@ $(document).ready(function() {
         const dispModal = document.getElementById('modal-disponibles-antes-liquidar');
         if (dispModal && window.bootstrap) {
             bootstrap.Modal.getOrCreateInstance(dispModal).hide();
+        }
+        if (IS_ADMIN_PANEL_USER && pendingLiquidacionData) {
+            const $btnAdmin = $('#btn-aceptar-liquidacion');
+            $btnAdmin.prop('disabled', true).text('Procesando...');
+            enviarLiquidacionCompleta(pendingLiquidacionData, $btnAdmin);
+            pendingLiquidacionData = null;
+            return;
         }
         const l8Modal = document.getElementById('modal-liquidacion-definitiva');
         if (l8Modal && window.bootstrap) {
