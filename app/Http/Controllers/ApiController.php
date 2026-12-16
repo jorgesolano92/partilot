@@ -27,7 +27,8 @@ class ApiController extends Controller
         DB::statement("ALTER TABLE participation_activity_logs MODIFY COLUMN activity_type ENUM(
             'created', 'assigned', 'returned_by_seller', 'sold', 'returned_to_administration',
             'status_changed', 'cancelled', 'modified', 'paid',
-            'gift_sent', 'gift_accepted', 'gift_rejected', 'gift_expired', 'gift_cancelled'
+            'gift_sent', 'gift_accepted', 'gift_rejected', 'gift_expired', 'gift_cancelled',
+            'status_changed_superadmin', 'reverted_sold_by_entity'
         ) NOT NULL");
 
         $participationIndexes = collect(DB::select("SHOW INDEX FROM participations WHERE Non_unique = 0 AND Key_name <> 'PRIMARY'"))

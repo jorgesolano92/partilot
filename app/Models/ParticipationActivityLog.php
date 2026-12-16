@@ -187,6 +187,8 @@ class ParticipationActivityLog extends Model
             'gift_rejected' => 'Regalo rechazado',
             'gift_expired' => 'Regalo caducado',
             'gift_cancelled' => 'Regalo cancelado',
+            'status_changed_superadmin' => 'Cambio de estado (SuperAdmin)',
+            'reverted_sold_by_entity' => 'Venta revertida por la entidad',
         ];
 
         return $types[$this->activity_type] ?? $this->activity_type;
@@ -212,6 +214,8 @@ class ParticipationActivityLog extends Model
             'gift_rejected' => 'bg-warning',
             'gift_expired' => 'bg-secondary',
             'gift_cancelled' => 'bg-secondary',
+            'status_changed_superadmin' => 'bg-info',
+            'reverted_sold_by_entity' => 'bg-warning',
         ];
 
         return $badges[$this->activity_type] ?? 'bg-secondary';
