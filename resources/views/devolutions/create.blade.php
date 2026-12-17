@@ -1574,7 +1574,7 @@
                 {{-- Formulario flexible de datos de cobro presencial (visible solo al elegir Pago presencial) --}}
                 <div id="bloque-pago-presencial-datos" class="border rounded p-3 mt-3 bg-light" style="display: none;">
                     <h6 class="fw-bold mb-2"><i class="ri-map-pin-time-line me-1"></i> Datos de pago presencial (visibles para los ganadores en la App)</h6>
-                    <p class="small text-muted mb-3">Indica cuándo empezáis a pagar, en qué días y horarios (puedes añadir varias franjas o días salteados), la dirección geolocalizada en Google Maps y un contacto.</p>
+                    <p class="small text-muted mb-3">Puedes indicar cuándo empezáis a pagar, los días y el sitio. Si lo dejas vacío, el cierre sigue adelante y en la app el ganador verá: «La entidad está organizando los horarios para pagar los premios.» Luego se puede completar desde el panel de pago.</p>
 
                     <div class="row g-2 mb-3">
                         <div class="col-md-4">
@@ -4800,14 +4800,6 @@ $(document).ready(function() {
             const mapsUrl = ($('#presencial-maps-url').val() || '').trim();
             const scheduleText = ($('#presencial-schedule-text').val() || '').trim();
             const startDate = ($('#presencial-start-date').val() || '').trim();
-            if (!addr && !mapsUrl) {
-                mostrarMensaje('Indica la dirección del punto de pago presencial o su enlace de Google Maps.', 'warning');
-                return;
-            }
-            if (!scheduleText && !startDate) {
-                mostrarMensaje('Indica al menos la fecha de inicio o el horario de pago presencial.', 'warning');
-                return;
-            }
             pendingLiquidacionData.presencial_contact = {
                 start_date: startDate || null,
                 schedule: scheduleText || null,
