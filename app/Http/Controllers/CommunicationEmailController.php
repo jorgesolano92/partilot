@@ -65,6 +65,8 @@ class CommunicationEmailController extends Controller
 
     public function resend(int $id)
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403, 'Solo el Super Administrador puede reenviar emails.');
+
         $log = EmailCommunicationLog::query()->findOrFail($id);
         $this->ensureUserCanAccessLog($log);
 
@@ -76,6 +78,8 @@ class CommunicationEmailController extends Controller
 
     public function destroy(int $id)
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403, 'Solo el Super Administrador puede eliminar registros de comunicación.');
+
         $log = EmailCommunicationLog::query()->findOrFail($id);
         $this->ensureUserCanAccessLog($log);
         $log->delete(); // “delete normal” (borrado real)

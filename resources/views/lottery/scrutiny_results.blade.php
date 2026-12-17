@@ -525,12 +525,20 @@ function updateAdjustPreview() {
 
 document.addEventListener('DOMContentLoaded', function() {
     const wordInput = document.getElementById('adjustConfirmationWord');
+    const reasonInput = document.getElementById('adjustReason');
     const submitBtn = document.getElementById('adjustSubmitBtn');
     const premioInput = document.getElementById('adjustPremioPorDecimo');
+    const syncAdjustSubmitState = () => {
+        if (!wordInput || !submitBtn) return;
+        const wordOk = wordInput.value.trim().toLowerCase() === 'cambiar resultado';
+        const reasonOk = !reasonInput || reasonInput.value.trim().length >= 3;
+        submitBtn.disabled = !(wordOk && reasonOk);
+    };
     if (wordInput && submitBtn) {
-        wordInput.addEventListener('input', function() {
-            submitBtn.disabled = wordInput.value.trim() !== 'CONFIRMAR';
-        });
+        wordInput.addEventListener('input', syncAdjustSubmitState);
+        if (reasonInput) {
+            reasonInput.addEventListener('input', syncAdjustSubmitState);
+        }
     }
     if (premioInput) {
         premioInput.addEventListener('input', updateAdjustPreview);
@@ -571,15 +579,15 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
 
                     <div class="mb-3">
-                        <label for="adjustReason" class="form-label fw-semibold">Motivo de la corrección (opcional)</label>
-                        <textarea class="form-control" id="adjustReason" name="reason" rows="2" maxlength="1000" placeholder="Ej. Error en dígito o importe detectado en lista oficial"></textarea>
+                        <label for="adjustReason" class="form-label fw-semibold">Motivo de la corrección (obligatorio)</label>
+                        <textarea class="form-control" id="adjustReason" name="reason" rows="2" minlength="3" maxlength="1000" placeholder="Ej. Error en dígito o importe detectado en lista oficial" required></textarea>
                     </div>
 
                     <div class="mb-2">
                         <label for="adjustConfirmationWord" class="form-label fw-semibold text-danger">
-                            Escribe <code>CONFIRMAR</code> para aplicar este cambio:
+                            Escribe <code>cambiar resultado</code> para aplicar este cambio:
                         </label>
-                        <input type="text" class="form-control" id="adjustConfirmationWord" name="confirmation_word" autocomplete="off" placeholder="CONFIRMAR" required>
+                        <input type="text" class="form-control" id="adjustConfirmationWord" name="confirmation_word" autocomplete="off" placeholder="cambiar resultado" required>
                     </div>
                 </div>
                 <div class="modal-footer">

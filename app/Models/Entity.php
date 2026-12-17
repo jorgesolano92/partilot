@@ -109,19 +109,12 @@ class Entity extends Model
             ->exists();
     }
 
-    /**
-     * Usuario del gestor responsable activo (persona). La cuenta panel no cuenta.
-     */
     public function primaryManagerUser(): ?User
     {
         $manager = Manager::query()
             ->where('entity_id', $this->id)
             ->where('is_primary', true)
             ->where('status', Manager::STATUS_ACTIVE)
-            ->whereHas('user', fn ($q) => $q->where(fn ($u) => $u
-                ->whereNull('panel_account_type')
-                ->orWhere('panel_account_type', '!=', 'entity')
-                ->orWhere('panel_account_id', '!=', $this->id)))
             ->with('user')
             ->first();
 
@@ -199,28 +192,13 @@ class Entity extends Model
     }
 
     /**
-     * Relación con Manager (singular - gestor principal persona).
-     * La cuenta panel de la entidad es solo informativa: nunca cuenta como responsable.
+     * Relación con Manager (singular - devuelve el gestor principal)
      */
     public function manager()
     {
         return $this->hasOne(Manager::class, 'entity_id', 'id')
             ->where('is_primary', true)
-            ->notInvitationRejected()
-            ->whereDoesntHave('user', function ($q) {
-                $q->where('panel_account_type', 'entity')
-                    ->whereColumn('users.panel_account_id', 'managers.entity_id');
-            });
-    }
-
-    /**
-     * True si el usuario es la cuenta de acceso al panel (solo consulta) de esta entidad.
-     */
-    public function isOwnPanelAccount(?User $user): bool
-    {
-        return $user
-            && $user->panel_account_type === 'entity'
-            && (int) $user->panel_account_id === (int) $this->id;
+            ->notInvitationRejected();
     }
 
     /**

@@ -6,12 +6,14 @@ use App\Models\AdministrationLotteryScrutiny;
 use App\Models\Entity;
 use App\Models\EntityLotteryPrizeActivationLog;
 use App\Models\EntityLotteryPrizeSetting;
+use App\Models\Lottery;
 use App\Models\Participation;
 use App\Models\ParticipationCollection;
 use App\Models\ParticipationCollectionItem;
 use App\Models\PartilotBillingSetting;
 use App\Models\ScrutinyDetailedResult;
 use App\Models\User;
+use Carbon\Carbon;
 
 class EntityLotteryPrizePaymentService
 {
@@ -52,6 +54,23 @@ class EntityLotteryPrizePaymentService
     }
 
     /**
+     * Indica si el usuario puede definir o cambiar la modalidad de pago de premios.
+     * La entidad puede cambiarla hasta el día anterior al sorteo; desde el día del sorteo solo el Super Admin.
+     */
+    public function canChangePrizePaymentMode(User $user, ?Lottery $lottery): bool
+    {
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        if (! $lottery || ! $lottery->draw_date) {
+            return true;
+        }
+
+        return now()->startOfDay()->lt(Carbon::parse($lottery->draw_date)->startOfDay());
+    }
+
+    /**
      * Bloquea la modalidad de pago al cerrar devolución entidad→administración.
      */
     public function lockModeFromDevolution(
@@ -65,6 +84,20 @@ class EntityLotteryPrizePaymentService
         if (! in_array($mode, [EntityLotteryPrizeSetting::MODE_PRESENCIAL, EntityLotteryPrizeSetting::MODE_ONLINE], true)) {
             throw new \InvalidArgumentException('Modalidad de pago de premios no válida.');
         }
+
+        $actor = User::query()->find($userId);
+        $lottery = Lottery::query()->find($lotteryId);
+        if ($actor && ! $this->canChangePrizePaymentMode($actor, $lottery)) {
+            throw new \InvalidArgumentException(
+                'El plazo para definir o cambiar la forma de pago de premios finalizó al llegar la fecha del sorteo. Solo el Super Administrador puede modificarla.'
+            );
+        }
+
+        $existingSetting = EntityLotteryPrizeSetting::query()
+            ->where('entity_id', $entityId)
+            ->where('lottery_id', $lotteryId)
+            ->first();
+        $wasLocked = $existingSetting !== null && $existingSetting->mode_locked_at !== null;
 
         $resolvedPayer = $mode === EntityLotteryPrizeSetting::MODE_ONLINE
             ? ($onlinePayer ?? EntityLotteryPrizeSetting::PAYER_PARTILOT)
@@ -151,7 +184,8 @@ class EntityLotteryPrizePaymentService
             ])
         );
 
-        $this->log($setting, 'mode_selected', [
+        $this->log($setting, $wasLocked ? 'mode_changed_before_draw' : 'mode_selected', [
+            'previous_mode' => $wasLocked ? $existingSetting->prize_payment_mode : null,
             'mode' => $mode,
             'online_payer' => $resolvedPayer,
             'has_sold_digital_participations' => $hasSoldDigital,
@@ -568,7 +602,10 @@ class EntityLotteryPrizePaymentService
             'funds_deposited_amount' => $amount,
         ], $userId);
 
-        return $setting->fresh();
+        $fresh = $setting->fresh();
+        $this->notifyEntityPrizeFundsConfirmed($fresh, (bool) $fresh->online_payments_enabled);
+
+        return $fresh;
     }
 
     /**
@@ -853,7 +890,12 @@ class EntityLotteryPrizePaymentService
 
         $this->notifyUsersPrizePaymentsUnlocked($setting, 'online');
 
-        return $setting->fresh();
+        $fresh = $setting->fresh();
+        if ($fresh->funds_status === EntityLotteryPrizeSetting::FUNDS_CONFIRMED) {
+            $this->notifyEntityPrizeFundsConfirmed($fresh, true);
+        }
+
+        return $fresh;
     }
 
     public function activatePresencialPayments(EntityLotteryPrizeSetting $setting, int $userId): EntityLotteryPrizeSetting
@@ -1004,10 +1046,13 @@ class EntityLotteryPrizePaymentService
             throw new \InvalidArgumentException('No se requiere envío de contrato para esta configuración.');
         }
 
-        $setting->loadMissing('entity');
+        $setting->loadMissing('entity.manager.user');
         $entity = $setting->entity;
-        $recipientEmail = $entity?->email;
-        if (! $recipientEmail) {
+        $recipients = array_values(array_unique(array_filter(
+            [$entity?->manager?->user?->email, $entity?->email],
+            fn ($e) => is_string($e) && trim($e) !== '' && filter_var(trim($e), FILTER_VALIDATE_EMAIL)
+        )));
+        if ($recipients === []) {
             throw new \InvalidArgumentException('La entidad no tiene email configurado para enviar el contrato.');
         }
 
@@ -1017,12 +1062,15 @@ class EntityLotteryPrizePaymentService
             'contract_sent_at' => now(),
         ]);
 
-        $this->log($setting, 'contract_sent', ['recipient_email' => $recipientEmail], $userId);
+        $this->log($setting, 'contract_sent', ['recipients' => $recipients], $userId);
 
+        $freshSetting = $setting->fresh(['entity', 'lottery']);
         try {
-            \Illuminate\Support\Facades\Mail::to($recipientEmail)->send(
-                new \App\Mail\PrizePaymentContractMail($setting->fresh(['entity', 'lottery']), $token)
-            );
+            foreach ($recipients as $recipientEmail) {
+                \Illuminate\Support\Facades\Mail::to(trim($recipientEmail))->send(
+                    new \App\Mail\PrizePaymentContractMail($freshSetting, $token)
+                );
+            }
         } catch (\Throwable $e) {
             \Log::warning('Fallo enviando contrato de premios: '.$e->getMessage());
             throw new \RuntimeException('No se pudo enviar el email del contrato.');
@@ -1031,11 +1079,123 @@ class EntityLotteryPrizePaymentService
         return $setting->fresh();
     }
 
+    /**
+     * Construye los datos dinámicos del Acuerdo Específico de Mandato de Pago de Premios.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildMandateContractData(EntityLotteryPrizeSetting $setting): array
+    {
+        $setting->loadMissing(['entity.manager.user', 'lottery']);
+        $entity = $setting->entity;
+        $lottery = $setting->lottery;
+        $billing = PartilotBillingSetting::current();
+
+        $agreementRef = $setting->contract_reference
+            ?: sprintf('AMP-%s-%05d', ($lottery?->draw_date ? \Carbon\Carbon::parse($lottery->draw_date)->format('Y') : date('Y')), (int) $setting->id);
+
+        $drawDateCarbon = $lottery?->draw_date ? \Carbon\Carbon::parse($lottery->draw_date) : null;
+        $drawDateLabel = $drawDateCarbon ? $drawDateCarbon->format('d/m/Y') : '—';
+        $legalExpiryLabel = $drawDateCarbon ? $drawDateCarbon->copy()->addMonths(3)->format('d/m/Y') : '—';
+
+        $entityAddressParts = array_filter([
+            $entity?->address,
+            trim((string) (($entity?->postal_code ?? '').' '.($entity?->city ?? ''))),
+            $entity?->province,
+        ]);
+        $entityAddress = $entityAddressParts !== [] ? implode(', ', $entityAddressParts) : '—';
+
+        $frameworkSignedDate = $entity?->contract_signed_at
+            ? \Carbon\Carbon::parse($entity->contract_signed_at)->format('d/m/Y')
+            : 'Pendiente / Sin fecha';
+        $frameworkRef = trim((string) ($entity?->contract_reference ?? '')) ?: '—';
+
+        $ibanRaw = strtoupper(preg_replace('/\s+/', '', (string) ($billing->bank_account ?? '')));
+        $partilotIban = $ibanRaw !== '' ? trim(chunk_split($ibanRaw, 4, ' ')) : 'Consultar con PARTILOT';
+
+        $entityIbanRaw = strtoupper(preg_replace('/\s+/', '', (string) ($entity?->billing_iban ?? '')));
+        $entityIban = $entityIbanRaw !== '' ? trim(chunk_split($entityIbanRaw, 4, ' ')) : 'Pendiente de validar en panel';
+
+        $breakdown = $this->buildFundsCalculationBreakdown($setting);
+        $lines = $breakdown['lines'] ?? [];
+        $totalAmount = round((float) ($setting->funds_required_amount ?: ($breakdown['total_partilot_required'] ?? 0)), 2);
+
+        $numbers = [];
+        $totalWinningParts = 0;
+        $prizesPerPart = [];
+        foreach ($lines as $line) {
+            if (! empty($line['winning_number'])) {
+                $numbers[] = (string) $line['winning_number'];
+            }
+            $totalWinningParts += (int) ($line['sold_count'] ?? 0);
+            if (isset($line['prize_per_participation'])) {
+                $prizesPerPart[] = number_format((float) $line['prize_per_participation'], 2, ',', '.').' €';
+            }
+        }
+        $winningNumbersLabel = $numbers !== [] ? implode(', ', array_unique($numbers)) : 'Según escrutinio oficial';
+        $prizesPerPartLabel = $prizesPerPart !== [] ? implode(' / ', array_unique($prizesPerPart)) : 'Según desglose del escrutinio';
+
+        $defaultSignerName = trim((string) ($entity?->contract_signer_name ?: trim(($entity?->signer_name ?? '').' '.($entity?->signer_last_name ?? '').' '.($entity?->signer_last_name2 ?? ''))));
+        if ($defaultSignerName === '') {
+            $managerUser = $entity?->manager?->user;
+            $defaultSignerName = trim((string) (($managerUser?->name ?? '').' '.($managerUser?->last_name ?? '')));
+        }
+        $defaultSignerNif = trim((string) ($entity?->contract_signer_nif ?: ($entity?->signer_nif ?? '')));
+        $defaultSignerRole = $setting->contract_signer_role ?: 'Firmante Autorizado de la Entidad';
+
+        $signerName = $setting->contract_signer_name ?: ($defaultSignerName !== '' ? $defaultSignerName : 'Representante de la Entidad');
+        $signerNif = $setting->contract_signer_nif ?: ($defaultSignerNif !== '' ? $defaultSignerNif : '—');
+        $signerRole = $defaultSignerRole;
+
+        $depositDeadlineDays = 5;
+        $depositDeadlineDate = now()->addDays($depositDeadlineDays)->format('d/m/Y');
+
+        $modalityLabel = $setting->isModeOnline()
+            ? 'Modalidad A — Pago a través de la Plataforma (PARTILOT)'
+            : 'Modalidad B — Pago presencial por la Entidad (con gestión en Plataforma de digitales vendidas)';
+
+        return [
+            'agreement_reference' => $agreementRef,
+            'lottery_name' => $lottery?->name ?? 'Sorteo',
+            'draw_date' => $drawDateLabel,
+            'legal_expiry_date' => $legalExpiryLabel,
+            'entity_name' => $entity?->name ?? 'Entidad',
+            'entity_nif' => $entity?->nif_cif ?: '—',
+            'entity_address' => $entityAddress,
+            'entity_iban' => $entityIban,
+            'framework_signed_date' => $frameworkSignedDate,
+            'framework_reference' => $frameworkRef,
+            'total_amount' => $totalAmount,
+            'total_amount_formatted' => number_format($totalAmount, 2, ',', '.').' €',
+            'partilot_legal_name' => trim((string) ($billing->company_name ?? '')) ?: 'PARTILOT, SOCIEDAD LIMITADA UNIPERSONAL',
+            'partilot_nif' => trim((string) ($billing->nif_cif ?? '')) ?: 'B26681551',
+            'partilot_address' => trim((string) ($billing->address ?? '')) ?: 'Calle Lope de Vega, 5, 1º B, 26007 Logroño (La Rioja)',
+            'partilot_representative' => trim((string) ($billing->representative_name ?? '')) ?: 'Administración de PARTILOT, S.L.U.',
+            'partilot_iban' => $partilotIban,
+            'deposit_concept' => sprintf('PREMIOS-S%d-E%d', (int) ($lottery?->id ?? 0), (int) ($entity?->id ?? 0)),
+            'deposit_deadline_label' => "{$depositDeadlineDate} — {$depositDeadlineDays} días naturales desde la firma",
+            'winning_numbers_label' => $winningNumbersLabel,
+            'winning_participations_count' => $totalWinningParts > 0 ? (string) $totalWinningParts : 'Según escrutinio oficial',
+            'prize_per_participation_label' => $prizesPerPartLabel,
+            'modality_label' => $modalityLabel,
+            'signer_name' => $signerName,
+            'signer_nif' => $signerNif,
+            'signer_role' => $signerRole,
+            'signer_display' => "{$signerName} ({$signerRole})",
+            'signer_name_prefill' => $defaultSignerName,
+            'signer_nif_prefill' => $defaultSignerNif,
+            'signer_role_prefill' => $defaultSignerRole,
+            'has_complete_signer_data' => $defaultSignerName !== '' && $defaultSignerNif !== '',
+        ];
+    }
+
     public function signContractByToken(
         string $token,
         string $signerName,
         ?int $userId = null,
-        ?string $ip = null
+        ?string $ip = null,
+        ?string $signerNif = null,
+        ?string $signerRole = null
     ): EntityLotteryPrizeSetting {
         $setting = EntityLotteryPrizeSetting::query()
             ->where('contract_token', $token)
@@ -1045,21 +1205,57 @@ class EntityLotteryPrizePaymentService
             throw new \InvalidArgumentException('El enlace de firma no es válido o el contrato ya fue gestionado.');
         }
 
+        $setting->loadMissing(['entity', 'lottery']);
+        $agreementRef = $setting->contract_reference
+            ?: sprintf('AMP-%s-%05d', ($setting->lottery?->draw_date ? \Carbon\Carbon::parse($setting->lottery->draw_date)->format('Y') : date('Y')), (int) $setting->id);
+
         $setting->update([
             'contract_status' => EntityLotteryPrizeSetting::CONTRACT_SIGNED,
+            'contract_reference' => $agreementRef,
             'contract_signed_at' => now(),
             'contract_token' => null,
             'contract_signed_by_user_id' => $userId,
-            'contract_signer_name' => $signerName,
+            'contract_signer_name' => trim($signerName),
+            'contract_signer_nif' => $signerNif !== null ? trim($signerNif) : $setting->contract_signer_nif,
+            'contract_signer_role' => $signerRole !== null ? trim($signerRole) : ($setting->contract_signer_role ?: 'Firmante Autorizado de la Entidad'),
         ]);
 
-        $this->log($setting, 'contract_signed', [
-            'signer_name' => $signerName,
+        $fresh = $setting->fresh(['entity', 'lottery']);
+        $contractData = $this->buildMandateContractData($fresh);
+        $pdfRelativePath = sprintf(
+            'contracts/prize-mandates/%d/%s-%s.pdf',
+            (int) $fresh->entity_id,
+            strtolower($agreementRef),
+            now()->format('YmdHis')
+        );
+
+        try {
+            $pdfBytes = \Barryvdh\DomPDF\Facade\Pdf::loadView('prize_payments.contract-pdf', [
+                'setting' => $fresh,
+                'contractData' => $contractData,
+            ])->output();
+
+            \Illuminate\Support\Facades\Storage::disk('local')->put($pdfRelativePath, $pdfBytes);
+            $fresh->update([
+                'contract_pdf_path' => $pdfRelativePath,
+                'contract_document_hash' => hash('sha256', $pdfBytes),
+            ]);
+            $fresh = $fresh->fresh();
+        } catch (\Throwable $e) {
+            \Log::warning('Error generando PDF del mandato de premios: '.$e->getMessage());
+        }
+
+        $this->log($fresh, 'contract_signed', [
+            'agreement_reference' => $agreementRef,
+            'signer_name' => trim($signerName),
+            'signer_nif' => $fresh->contract_signer_nif,
+            'signer_role' => $fresh->contract_signer_role,
+            'document_hash' => $fresh->contract_document_hash,
             'ip' => $ip,
             'via' => 'token',
         ], $userId);
 
-        return $setting->fresh();
+        return $fresh;
     }
 
     public function changeModeBySuperAdmin(
@@ -1217,6 +1413,53 @@ class EntityLotteryPrizePaymentService
         }
 
         return array_values(array_unique($userIds));
+    }
+
+    protected function notifyEntityPrizeFundsConfirmed(EntityLotteryPrizeSetting $setting, bool $paymentsActivated): void
+    {
+        $setting->loadMissing(['entity.manager.user', 'lottery']);
+        $entity = $setting->entity;
+        $lottery = $setting->lottery;
+        if (! $entity || ! $lottery) {
+            return;
+        }
+
+        $managerUser = $entity->manager?->user;
+        $emails = array_values(array_unique(array_filter(
+            [$managerUser?->email, $entity->email],
+            fn ($e) => is_string($e) && trim($e) !== '' && filter_var(trim($e), FILTER_VALIDATE_EMAIL)
+        )));
+        if ($emails === []) {
+            return;
+        }
+
+        $recipientName = trim((string) (($managerUser?->name ?? '').' '.($managerUser?->last_name ?? '')));
+        if ($recipientName === '') {
+            $recipientName = $entity->name ?? 'Entidad';
+        }
+
+        $confirmedAmount = (float) ($setting->funds_deposited_amount ?: $setting->funds_required_amount);
+        $depositConcept = sprintf('PREMIOS-S%d-E%d', (int) $lottery->id, (int) $entity->id);
+        $panelUrl = url('/entity-prize-funds');
+
+        foreach ($emails as $email) {
+            try {
+                \Illuminate\Support\Facades\Mail::to(trim($email))->send(
+                    new \App\Mail\EntityPrizeFundsConfirmedMail(
+                        entity: $entity,
+                        lottery: $lottery,
+                        setting: $setting,
+                        recipientName: $recipientName,
+                        confirmedAmount: $confirmedAmount,
+                        paymentsActivated: $paymentsActivated,
+                        depositConcept: $depositConcept,
+                        panelUrl: $panelUrl,
+                    )
+                );
+            } catch (\Throwable $e) {
+                \Log::warning('Fallo enviando email de confirmación de fondos a entidad: '.$e->getMessage());
+            }
+        }
     }
 
     protected function notifyUsersPrizePaymentsUnlocked(EntityLotteryPrizeSetting $setting, string $channel): void
@@ -1575,11 +1818,8 @@ class EntityLotteryPrizePaymentService
 
     protected function presencialContactMessage(EntityLotteryPrizeSetting $setting): ?string
     {
-        if ($setting->presencial_contact_text) {
-            return $setting->presencial_contact_text;
-        }
-
         $parts = array_filter([
+            $setting->presencial_contact_text,
             $setting->presencial_contact_address,
             $setting->presencial_contact_city,
             $setting->presencial_contact_province,

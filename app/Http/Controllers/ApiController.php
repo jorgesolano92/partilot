@@ -1817,14 +1817,6 @@ class ApiController extends Controller
             return;
         }
 
-        // Organizador natural: nunca crear/promover cuenta panel con el nombre del grupo como responsable.
-        if ($entity->isNaturalOrganizer()) {
-            app(\App\Services\EntityPanelAccessService::class)
-                ->repairNaturalOrganizerPrimaryFromSigner($entity);
-
-            return;
-        }
-
         $displayName = trim((string) $entity->name) ?: 'Entidad';
 
         $user = User::where('email', $email)->first();
@@ -1869,15 +1861,18 @@ class ApiController extends Controller
             ]);
         }
 
-        // Cuenta panel = solo acceso informativo: nunca gestor responsable.
-        Manager::firstOrCreate(
+        Manager::query()
+            ->where('entity_id', $entity->id)
+            ->update(['is_primary' => false]);
+
+        Manager::updateOrCreate(
             [
                 'user_id' => $user->id,
                 'entity_id' => $entity->id,
             ],
             [
                 'administration_id' => null,
-                'is_primary' => false,
+                'is_primary' => true,
                 'permission_sellers' => true,
                 'permission_design' => true,
                 'permission_statistics' => true,
@@ -1885,14 +1880,6 @@ class ApiController extends Controller
                 'status' => 1,
             ]
         );
-
-        Manager::query()
-            ->where('entity_id', $entity->id)
-            ->where('user_id', $user->id)
-            ->update([
-                'is_primary' => false,
-                'pending_primary' => false,
-            ]);
     }
 
     /**
@@ -2313,6 +2300,28 @@ class ApiController extends Controller
 
         if (empty($winningNumbers)) {
             return ['has_won' => false, 'prize_amount' => 0, 'prize_category' => null];
+        }
+
+        $administrationId = (int) ($set->entity?->administration_id ?? $reserve?->entity?->administration_id ?? 0);
+        if ($lottery) {
+            $scrutinyConfirmedQuery = DB::table('administration_lottery_scrutinies')
+                ->where('lottery_id', $lottery->id)
+                ->where('is_scrutinized', true)
+                ->where('is_saved', true);
+            if ($administrationId > 0) {
+                $scrutinyConfirmedQuery->where('administration_id', $administrationId);
+            }
+            if (! $scrutinyConfirmedQuery->exists()) {
+                return [
+                    'has_won' => false,
+                    'pending_scrutiny' => true,
+                    'draw_status' => 'pending_results',
+                    'prize_amount' => 0,
+                    'prize_tax_withheld' => 0,
+                    'prize_net_amount' => 0,
+                    'prize_category' => 'Pendiente de escrutinio',
+                ];
+            }
         }
 
         $queryNumbers = \App\Services\Scrutiny\PrizeTaxService::queryNumberVariants($winningNumbers);

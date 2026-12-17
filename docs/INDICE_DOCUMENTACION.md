@@ -15,7 +15,7 @@
 |--------|------------|
 | Diseño / impresión | `resumen_estado_impresion_diseno.md`, `plan_operativo_impresion.md`, `impresion.md`, `cambios dedign.md` |
 | Spec vs gaps | `especificacion-vs-desarrollo.md` |
-| Devoluciones | `devoluciones-flujo-para-app.md`, `devoluciones-participaciones-digitales.md`, `devoluciones-informes-liquidacion-comunicaciones.md` |
+| Devoluciones | `devoluciones-flujo-para-app.md`, `devoluciones-participaciones-digitales.md`, `devoluciones-informes-liquidacion-comunicaciones.md`, `devoluciones-multi-numero-y-validacion.md` |
 | Pagos y Ventanilla | `pagos-premios-ventanilla-y-liquidacion-entidad.md` |
 | Sorteos y Escrutinio | `escrutinio-automatico-y-correccion-administracion.md`, `entrega-escrutinio-listas-y-modales.md` |
 | Notificaciones / cron | `SCHEDULER_AND_KIND_LABELS.md` |

@@ -670,9 +670,19 @@ class ConfigurationController extends Controller
             ->map(function ($group, $nif) {
                 $first = $group->sortByDesc('donated_at')->first();
 
+                $cp = trim((string) ($first->codigo_postal ?? ''));
+                $cpDigits = preg_replace('/\D+/', '', $cp);
+                $codProvincia = strlen($cpDigits) >= 2 ? substr($cpDigits, 0, 2) : '';
+
                 return [
                     $nif,
                     trim(($first->apellidos ?? '').' '.($first->nombre ?? '')),
+                    $first->email ?? '',
+                    $first->direccion ?? '',
+                    $cp,
+                    $codProvincia,
+                    $first->ciudad ?? '',
+                    $first->provincia ?? '',
                     number_format((float) $group->sum('importe_donacion'), 2, ',', ''),
                     $group->count(),
                     $group->contains(fn ($d) => (bool) $d->certificado_fiscal) ? 'Sí' : 'No',
@@ -691,7 +701,7 @@ class ConfigurationController extends Controller
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, ['Entidad', $entity->name, 'NIF entidad', $entity->nif_cif, 'Ejercicio', $year], ';');
-            fputcsv($out, ['NIF donante', 'Apellidos y nombre', 'Importe donado (€)', 'Nº donaciones', 'Pidió certificado'], ';');
+            fputcsv($out, ['NIF donante', 'Apellidos y nombre', 'Email', 'Dirección', 'Código Postal', 'Código Provincia (AEAT)', 'Localidad', 'Provincia', 'Importe donado (€)', 'Nº donaciones', 'Pidió certificado'], ';');
             foreach ($rows as $row) {
                 fputcsv($out, $row, ';');
             }

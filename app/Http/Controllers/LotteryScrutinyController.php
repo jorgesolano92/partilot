@@ -339,13 +339,13 @@ class LotteryScrutinyController extends Controller
                 ->with('error', $blockedMessage);
         }
 
-        $alreadySaved = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
-            ->where('lottery_id', $lotteryId)
+        $existingSaved = AdministrationLotteryScrutiny::where('administration_id', (int) $administrationId)
+            ->where('lottery_id', (int) $lotteryId)
             ->where('is_saved', true)
             ->exists();
-        if ($alreadySaved) {
+        if ($existingSaved) {
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
-                ->with('info', 'El escrutinio ya ha sido guardado');
+                ->with('info', 'Este escrutinio ya está guardado y bloqueado; no puede reprocesarse.');
         }
 
         try {
@@ -415,12 +415,13 @@ class LotteryScrutinyController extends Controller
             ->where('administration_lottery_scrutinies.is_saved', true)
             ->sum('scrutiny_detailed_results.premio_total');
 
-        $existingScrutiny = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
+        $existingLocked = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
             ->where('lottery_id', $lotteryId)
             ->lockForUpdate()
             ->first();
-        if ($existingScrutiny && $existingScrutiny->is_saved) {
-            throw new \RuntimeException('El escrutinio ya está guardado y no se puede volver a procesar.');
+
+        if ($existingLocked && $existingLocked->is_saved) {
+            throw new \RuntimeException('El escrutinio ya está guardado y no puede sobrescribirse.');
         }
 
         $scrutiny = AdministrationLotteryScrutiny::updateOrCreate([
@@ -486,12 +487,14 @@ class LotteryScrutinyController extends Controller
                 continue;
             }
 
-            $this->runScrutiny($lottery, $administrationId, [
-                'is_scrutinized' => true,
-                'scrutinized_at' => now(),
-                'scrutinized_by' => $actorUserId,
-                'is_saved' => false,
-            ], true);
+            DB::transaction(function () use ($lottery, $administrationId, $actorUserId) {
+                $this->runScrutiny($lottery, $administrationId, [
+                    'is_scrutinized' => true,
+                    'scrutinized_at' => now(),
+                    'scrutinized_by' => $actorUserId,
+                    'is_saved' => false,
+                ], true);
+            });
 
             $generated++;
         }
@@ -1398,7 +1401,8 @@ class LotteryScrutinyController extends Controller
                             
                             if ($importeJugado > 0 && $ticketPrice > 0) {
                                 $participacionesPorDecimo = $ticketPrice / $importeJugado;
-                                $decimosDeEsteSet = ceil(($participacionesVendidas / $participacionesPorDecimo) * 100) / 100;
+                                $decimosExactos = round(($participacionesVendidas * $importeJugado) / $ticketPrice, 6);
+                                $decimosDeEsteSet = ceil($decimosExactos * 100) / 100;
                                 $totalDecimos += $decimosDeEsteSet;
                                 
                                 $isPhysical = ((int) ($set->physical_participations ?? 0) > 0)
@@ -1474,6 +1478,13 @@ class LotteryScrutinyController extends Controller
                 ->with('info', 'El escrutinio ya ha sido guardado');
         }
 
+        $prizePaymentService = app(EntityLotteryPrizePaymentService::class);
+        $blockedMessage = $prizePaymentService->administrationScrutinyBlockedMessage((int) $administrationId, (int) $lotteryId);
+        if ($blockedMessage !== null) {
+            return redirect()->route('lottery.scrutiny', $lotteryId)
+                ->with('error', $blockedMessage);
+        }
+
         try {
             $alreadySaved = false;
 
@@ -1511,7 +1522,6 @@ class LotteryScrutinyController extends Controller
 
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
                 ->with('success', 'Escrutinio guardado exitosamente');
-
         } catch (\Exception $e) {
             return redirect()->back()
                 ->with('error', 'Error al guardar el escrutinio: ' . $e->getMessage());
@@ -1546,14 +1556,21 @@ class LotteryScrutinyController extends Controller
                 ->with('error', 'El escrutinio ya está confirmado y no puede modificarse');
         }
 
+        $request->merge([
+            'confirmation_word' => mb_strtolower(trim((string) $request->input('confirmation_word', ''))),
+            'reason' => trim((string) $request->input('reason', '')),
+        ]);
+
         $validated = $request->validate([
             'winning_number' => ['required', 'string', 'regex:/^\d{1,5}$/'],
             'premio_por_decimo' => ['required', 'numeric', 'min:0'],
-            'confirmation_word' => ['required', 'string', 'in:CONFIRMAR'],
-            'reason' => ['nullable', 'string', 'max:1000'],
+            'confirmation_word' => ['required', 'string', 'in:cambiar resultado'],
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
         ], [
             'winning_number.regex' => 'El número premiado debe tener entre 1 y 5 dígitos.',
-            'confirmation_word.in' => 'Debes escribir exactamente la palabra CONFIRMAR para aplicar el cambio.',
+            'confirmation_word.in' => 'Debes escribir exactamente "cambiar resultado" para aplicar el cambio.',
+            'reason.required' => 'Debes indicar un motivo para modificar el resultado.',
+            'reason.min' => 'El motivo debe tener al menos 3 caracteres.',
         ]);
 
         $detailedResult = ScrutinyDetailedResult::with('set')

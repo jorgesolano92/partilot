@@ -46,11 +46,19 @@
                         <div class="alert alert-warning">{{ session('warning') }}</div>
                     @endif
 
-            		<h4 class="header-title">
-
-                    	Datos Administración
-
-                    </h4>
+            		<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            			<h4 class="header-title mb-0">
+	                    	Datos Administración
+	                    </h4>
+	                    @if(auth()->user()?->isSuperAdmin() && !session('impersonator_user_id'))
+	                    	<form method="POST" action="{{ route('impersonate.administration', $administration->id) }}" class="m-0">
+	                    		@csrf
+	                    		<button type="submit" class="btn btn-dark rounded-pill px-3 btn-sm">
+	                    			<i class="ri-user-shared-line me-1"></i> Entrar como esta administración
+	                    		</button>
+	                    	</form>
+	                    @endif
+            		</div>
 
                     <br>
 

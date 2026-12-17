@@ -14,7 +14,6 @@ class ExampleTest extends TestCase
     {
         $response = $this->get('/');
 
-        // Panel root redirects guests toward the dashboard/login flow.
-        $response->assertRedirect('/dashboard');
+        $response->assertStatus(200);
     }
 }

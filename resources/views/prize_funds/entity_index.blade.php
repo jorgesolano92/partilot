@@ -248,6 +248,11 @@
                                                         <i class="ri-hand-coin-line me-1"></i> Ventanilla
                                                     </a>
                                                 @endif
+                                                @if(!empty($row['settlement_paid_at_label']) && auth()->check() && (auth()->user()->isSuperAdmin() || auth()->user()->isEntity()))
+                                                    <a href="{{ route('entity-prize-funds.donations-certificates', $row['setting_id']) }}" class="btn btn-sm btn-outline-success rounded-pill px-3" title="Descargar donaciones con certificado fiscal">
+                                                        <i class="ri-award-line me-1"></i> Certificados donaciones
+                                                    </a>
+                                                @endif
                                                 <a href="{{ route('entity-prize-funds.pdf', $row['setting_id']) }}" class="btn btn-sm btn-outline-dark rounded-pill px-3">
                                                     <i class="ri-file-pdf-line me-1"></i> PDF
                                                 </a>

@@ -10,6 +10,7 @@ class AdministrationAuditLog extends Model
     protected $fillable = [
         'administration_id',
         'user_id',
+        'impersonated_by_user_id',
         'field',
         'old_value',
         'new_value',
@@ -25,5 +26,10 @@ class AdministrationAuditLog extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function impersonatedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'impersonated_by_user_id');
     }
 }

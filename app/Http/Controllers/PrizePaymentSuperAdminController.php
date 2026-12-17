@@ -170,6 +170,23 @@ class PrizePaymentSuperAdminController extends Controller
         return back()->with('success', 'Contrato enviado por email a la entidad.');
     }
 
+    public function resendScrutinyEmail(EntityLotteryPrizeSetting $prizePayment)
+    {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
+
+        try {
+            $result = app(\App\Services\ScrutinyPrizeNotificationService::class)
+                ->resendEntitySummary($prizePayment, (int) auth()->id());
+        } catch (\InvalidArgumentException|\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with(
+            'success',
+            'Email de escrutinio e ingreso reenviado a: '.implode(', ', $result['recipients']).'.'
+        );
+    }
+
     public function changeMode(Request $request, EntityLotteryPrizeSetting $prizePayment)
     {
         abort_unless(auth()->user()?->isSuperAdmin(), 403);

@@ -243,7 +243,7 @@ class DevolutionSinglePdfService
             $lotteryAmount = round($lotteryAmount, 2);
         } else {
             $lotteryAmount = $totalPlayed > 0.009
-                ? round(ceil($totalPlayed / $ticketPrice) * $ticketPrice, 2)
+                ? round(ceil(($totalPlayed - 0.0001) / $ticketPrice) * $ticketPrice, 2)
                 : 0.0;
         }
         if ($reserveCounts['devueltas_total'] === 0) {

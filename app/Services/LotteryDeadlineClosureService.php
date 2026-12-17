@@ -335,9 +335,8 @@ class LotteryDeadlineClosureService
             return 0.0;
         }
 
-        $total = 0.0;
-        $sets = Set::query()->with('reserve.lottery:id,ticket_price')->whereIn('id', $setIds)->get();
         $byNumber = [];
+        $sets = Set::query()->with(['reserve.lottery:id,ticket_price'])->whereIn('id', $setIds)->get();
         foreach ($sets as $set) {
             $fisicasNoDev = Participation::query()
                 ->where('set_id', $set->id)
@@ -363,6 +362,7 @@ class LotteryDeadlineClosureService
         }
 
         $lottery = $sets->first()?->reserve?->lottery;
+        $total = 0.0;
         foreach ($byNumber as $amountNum) {
             $total += $this->roundUpToDecimo(round($amountNum, 4), $lottery);
         }
@@ -1177,6 +1177,7 @@ class LotteryDeadlineClosureService
      */
     private function calculateLiquidation(array $setIds, array $physicalToSellIds): float
     {
+        $total = 0.0;
         $sets = Set::query()->with('reserve.lottery:id,ticket_price')->whereIn('id', $setIds)->get()->keyBy('id');
         $sellCounts = Participation::query()
             ->whereIn('id', $physicalToSellIds)
@@ -1198,6 +1199,7 @@ class LotteryDeadlineClosureService
                 ->whereRaw("participation_code LIKE '1D/%'")
                 ->count();
 
+            // Entidad→admin: PVP o PVP−donativo según LOTTERY_DONATION_RECIPIENT
             $price = $this->administrationLiquidationUnitPrice($set);
             $amountSet = ($physicalCount + $digitalesVendidas) * $price;
             $rawNums = is_array($set->reserve?->reservation_numbers) ? $set->reserve->reservation_numbers : [];

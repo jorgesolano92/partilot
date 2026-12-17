@@ -200,8 +200,8 @@
                                         <textarea name="presencial_contact_notes" class="form-control" rows="2">{{ old('presencial_contact_notes', $prizeSetting->presencial_contact_notes) }}</textarea>
                                     </div>
                                     <div class="col-12">
-                                        <label class="form-label fw-semibold">Contraseña del gestor principal de la entidad (obligatoria)</label>
-                                        <input type="password" name="manager_password" class="form-control" required placeholder="Introduce la contraseña del gestor principal" autocomplete="current-password">
+                                        <label class="form-label fw-semibold">Palabra de confirmación (escribe exactamente <code>CONFIRMAR CAMBIO</code>)</label>
+                                        <input type="text" name="confirm_word" class="form-control" required placeholder="CONFIRMAR CAMBIO" autocomplete="off">
                                     </div>
                                 </div>
                                 <button type="submit" class="btn btn-primary mt-3">Guardar contacto</button>

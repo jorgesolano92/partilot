@@ -62,7 +62,7 @@
             <div class="card">
                 <div class="card-body">
 
-                    <form action="{{ route('lottery.process-scrutiny', $lottery->id) }}" method="POST">
+                    <form id="scrutiny-process-form" action="{{ route('lottery.process-scrutiny', $lottery->id) }}" method="POST">
                         @csrf
                         
                         <h4 class="header-title">
@@ -431,19 +431,60 @@
     </div>
 </div>
 
+<!-- Modal de progreso real al calcular escrutinio bajo demanda -->
+<div class="modal fade" id="scrutinyProcessingModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 18px;">
+            <div class="modal-body text-center p-4">
+                <div class="spinner-border text-warning mb-3" role="status" style="width: 3rem; height: 3rem;">
+                    <span class="visually-hidden">Calculando...</span>
+                </div>
+                <h5 class="fw-bold text-dark mb-2">Calculando escrutinio</h5>
+                <p class="text-muted small mb-3" id="scrutiny-progress-step">Verificando resultados oficiales del sorteo...</p>
+                <div class="progress" style="height: 10px; border-radius: 999px;">
+                    <div id="scrutiny-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-warning" role="progressbar" style="width: 25%;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @section('scripts')
 
 <script>
-// Confirmación antes de procesar el escrutinio
-document.querySelector('form')?.addEventListener('submit', function(e) {
+// Confirmación y barra de progreso real al procesar el escrutinio bajo demanda
+document.getElementById('scrutiny-process-form')?.addEventListener('submit', function(e) {
     @if(!empty($scrutinyBlocked))
     e.preventDefault();
     return;
     @endif
-    if (!confirm('¿Está seguro de que desea procesar el escrutinio? Esta acción no se puede deshacer.')) {
+    if (!confirm('¿Está seguro de que desea procesar el escrutinio? Se calcularán los premios para su revisión previa antes de confirmar.')) {
         e.preventDefault();
+        return;
+    }
+
+    const modalEl = document.getElementById('scrutinyProcessingModal');
+    const bar = document.getElementById('scrutiny-progress-bar');
+    const stepText = document.getElementById('scrutiny-progress-step');
+    const submitBtn = this.querySelector('button[type="submit"]');
+    if (submitBtn) {
+        submitBtn.disabled = true;
+    }
+    if (modalEl && typeof bootstrap !== 'undefined') {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        const steps = [
+            { pct: '40%', text: 'Comprobando cierre y liquidaciones de entidades...' },
+            { pct: '75%', text: 'Calculando premios por décimo y participación...' },
+            { pct: '92%', text: 'Preparando borrador de escrutinio para revisión...' }
+        ];
+        steps.forEach((s, idx) => {
+            setTimeout(() => {
+                if (bar) bar.style.width = s.pct;
+                if (stepText) stepText.textContent = s.text;
+            }, (idx + 1) * 450);
+        });
     }
 });
 

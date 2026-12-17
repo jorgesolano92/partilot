@@ -15,6 +15,11 @@
                 </div>
                 <div class="d-flex gap-2">
                     <a href="{{ route('prize-funds.index') }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">Volver</a>
+                    @if($data['setting']->settlement_paid_at !== null && auth()->user()?->isSuperAdmin())
+                        <a href="{{ route('entity-prize-funds.donations-certificates', $data['setting']->id) }}" class="btn btn-success btn-sm rounded-pill px-3">
+                            <i class="ri-award-line me-1"></i> Certificados donaciones
+                        </a>
+                    @endif
                     <a href="{{ route('prize-funds.pdf', $data['setting']->id) }}" class="btn btn-info text-white btn-sm rounded-pill px-3">
                         <i class="ri-file-pdf-line me-1"></i> Imprimir / Descargar Informe Completo PDF
                     </a>

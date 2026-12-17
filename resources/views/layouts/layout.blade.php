@@ -1198,7 +1198,7 @@
                                 <span class="menu-icon">
                                     <img src="{{url('icons_')}}/comunicados{{$selected == 1 ? '_selected' : ''}}.svg" alt="">
                                 </span>
-                                <span class="menu-text"> Comunicaciones </span>
+                                <span class="menu-text"> {{ auth()->user()?->isSuperAdmin() ? 'Comunicaciones' : 'Notificaciones' }} </span>
                                 @php $selected = null; @endphp
                             </a>
                         </li>
@@ -1390,7 +1390,7 @@
                             </div>
 
                             <!-- Sidebar Menu Toggle Button (solo móvil/tablet) -->
-                            <button class="button-toggle-menu d-lg-none me-2">
+                            <button type="button" class="button-toggle-menu d-lg-none me-2" aria-label="Abrir menú">
                                 <i class="mdi mdi-menu"></i>
                             </button>
 
@@ -1410,7 +1410,7 @@
                                     Request::is('social*') => ['title' => 'Web Social', 'crumb' => 'Web Social', 'icon' => 'icons_/websocial.svg'],
                                     Request::is('requests*') => ['title' => 'Solicitudes', 'crumb' => 'Solicitudes', 'icon' => 'icons_/solicitudes.svg'],
                                     Request::is('notifications*') => ['title' => 'Notificaciones', 'crumb' => 'Notificaciones', 'icon' => 'icons_/notificaciones.svg'],
-                                    Request::is('communications*') => ['title' => 'Comunicaciones', 'crumb' => 'Comunicaciones', 'icon' => 'icons_/comunicados.svg'],
+                                    Request::is('communications*') => ['title' => auth()->user()?->isSuperAdmin() ? 'Comunicaciones' : 'Notificaciones', 'crumb' => auth()->user()?->isSuperAdmin() ? 'Comunicaciones' : 'Notificaciones', 'icon' => 'icons_/comunicados.svg'],
                                     Request::is('prize-payments*') => ['title' => 'Fondos y activación', 'crumb' => 'Pagos premios', 'icon' => 'icons_/pagos.svg'],
                                     Request::is('transfer-requests*') => ['title' => 'Solicitudes y remesas', 'crumb' => 'Pagos premios', 'icon' => 'icons_/pagos.svg'],
                                     Request::is('prize-funds*') || Request::is('entity-prize-funds*') => ['title' => 'Liquidación (3m)', 'crumb' => 'Pagos premios', 'icon' => 'icons_/pagos.svg'],
@@ -1728,6 +1728,24 @@
                                 </a>
                             </div>
                         @endif
+                    @endif
+
+                    @if(session('impersonator_user_id'))
+                        <div class="alert alert-dark mx-3 mt-3 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert" style="border-radius: 14px; background: #1e293b; color: #ffffff; border: 1px solid #f59e0b;">
+                            <div>
+                                <i class="ri-user-shared-line me-1 text-warning"></i>
+                                Estás operando como <strong>{{ session('impersonated_label') }}</strong>
+                                <span class="ms-2 opacity-75" style="font-size: 0.875rem;">
+                                    (Super Admin real: {{ session('impersonator_email') }} · registrado en auditoría)
+                                </span>
+                            </div>
+                            <form method="POST" action="{{ route('impersonate.stop') }}" class="m-0">
+                                @csrf
+                                <button type="submit" class="btn btn-sm btn-warning fw-semibold rounded-pill px-3">
+                                    <i class="ri-logout-box-r-line me-1"></i> Volver a Super Admin
+                                </button>
+                            </form>
+                        </div>
                     @endif
 
                     @yield('content')
@@ -3121,6 +3139,21 @@
             localStorage.removeItem('guide-step2');
             localStorage.removeItem('guide-step3');
             localStorage.removeItem('guide-step4');
+
+            // app.min.js solo enlaza el primer .button-toggle-menu (botón lateral de escritorio).
+            // Reenviar los clics del botón hamburguesa móvil/tablet al toggle principal.
+            (function () {
+                var toggles = document.querySelectorAll('.button-toggle-menu');
+                if (toggles.length > 1) {
+                    var primaryToggle = toggles[0];
+                    for (var i = 1; i < toggles.length; i++) {
+                        toggles[i].addEventListener('click', function (e) {
+                            e.preventDefault();
+                            primaryToggle.click();
+                        });
+                    }
+                }
+            })();
         </script>
 
         @include('partials.cookie-consent-banner')

@@ -360,9 +360,9 @@
                                 <p>El sorteo aún no se ha celebrado. Vuelve a consultar después de la fecha del sorteo para ver si tu participación tiene premio.</p>
                                 <span class="badge-pill">SORTEO NO CELEBRADO</span>
                             @else
-                                <h4>Resultados pendientes</h4>
-                                <p>El sorteo ya tiene fecha, pero los resultados aún no están publicados.</p>
-                                <span class="badge-pill">RESULTADOS PENDIENTES</span>
+                                <h4>Pendiente de escrutinio</h4>
+                                <p>El sorteo ya tiene fecha, pero la administración de lotería aún no ha confirmado el escrutinio.</p>
+                                <span class="badge-pill">PENDIENTE DE ESCRUTINIO</span>
                             @endif
                         </div>
                     @elseif(!empty($ticket['prize_info']['has_won']))

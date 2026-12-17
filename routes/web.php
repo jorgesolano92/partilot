@@ -273,6 +273,7 @@ Route::middleware(['throttle:20,1'])->group(function () {
 });
 Route::get('/contrato-premio/firmar/{token}', [\App\Http\Controllers\PrizePaymentContractController::class, 'show'])->name('prize-contract.sign');
 Route::post('/contrato-premio/firmar/{token}', [\App\Http\Controllers\PrizePaymentContractController::class, 'store'])->name('prize-contract.sign.submit');
+Route::get('/contrato-premio/pdf/{prizePayment}', [\App\Http\Controllers\PrizePaymentContractController::class, 'downloadPdf'])->name('prize-contract.pdf');
 Route::get('/contrato-administracion/firmar/{token}', [AdministrationContractController::class, 'show'])->name('administration-contract.sign');
 Route::post('/contrato-administracion/firmar/{token}', [AdministrationContractController::class, 'store'])->name('administration-contract.sign.submit');
 Route::get('/contrato-administracion/ir-al-panel/{administration}', [AdministrationContractController::class, 'goToPanel'])
@@ -307,6 +308,14 @@ Route::post('/design/external/save-snapshot', [\App\Http\Controllers\DesignContr
 Route::post('/design/external/generate-qr', [\App\Http\Controllers\BackController::class, 'generarQr'])->name('design.external.generateQr');
 Route::get('/design/external/thank-you', [\App\Http\Controllers\DesignController::class, 'externalThankYou'])->name('design.external.thankYou');
 Route::get('/design/external/file/{id}/download', [\App\Http\Controllers\DesignController::class, 'externalDownloadFileSession'])->name('design.external.downloadFile');
+
+Route::middleware(['auth'])->group(function () {
+    Route::post('/impersonate/stop', [\App\Http\Controllers\ImpersonationController::class, 'stop'])->name('impersonate.stop');
+    Route::middleware(['role:super_admin'])->group(function () {
+        Route::post('/impersonate/administration/{administration}', [\App\Http\Controllers\ImpersonationController::class, 'startAdministration'])->name('impersonate.administration');
+        Route::post('/impersonate/entity/{entity}', [\App\Http\Controllers\ImpersonationController::class, 'startEntity'])->name('impersonate.entity');
+    });
+});
 
 // Rutas protegidas por autenticación (cuenta panel entidad: solo lectura vía entity_panel.readonly)
 Route::middleware(['auth', 'administration_saas_contract', 'entity_framework_contract', 'panel_legal_accepted', 'panel_account_active', 'active_entity.context', 'entity_panel.readonly', 'entity_manager.legacy_password', 'provisional_password.changed', 'print_shop.scope'])->group(function () {
@@ -426,6 +435,7 @@ Route::group(['prefix' => 'prize-payments', 'middleware' => 'role:super_admin', 
     Route::post('/{prizePayment}/activate-presencial', [PrizePaymentSuperAdminController::class, 'activatePresencial'])->name('activate-presencial');
     Route::put('/{prizePayment}/messages', [PrizePaymentSuperAdminController::class, 'updateMessages'])->name('update-messages');
     Route::post('/{prizePayment}/send-contract', [PrizePaymentSuperAdminController::class, 'sendContract'])->name('send-contract');
+    Route::post('/{prizePayment}/resend-scrutiny-email', [PrizePaymentSuperAdminController::class, 'resendScrutinyEmail'])->name('resend-scrutiny-email');
     Route::put('/{prizePayment}/change-mode', [PrizePaymentSuperAdminController::class, 'changeMode'])->name('change-mode');
     Route::post('/{prizePayment}/block-payments', [PrizePaymentSuperAdminController::class, 'blockPayments'])->name('block-payments');
     Route::post('/{prizePayment}/unblock-payments', [PrizePaymentSuperAdminController::class, 'unblockPayments'])->name('unblock-payments');
@@ -456,6 +466,7 @@ Route::group(['prefix' => 'entity-prize-funds', 'as' => 'entity-prize-funds.'], 
     Route::get('/', [\App\Http\Controllers\EntityPrizeFundsController::class, 'index'])->name('index');
     Route::post('/bank-account', [\App\Http\Controllers\EntityPrizeFundsController::class, 'saveBankAccount'])->name('save-bank-account');
     Route::get('/{prizeFund}/pdf', [\App\Http\Controllers\EntityPrizeFundsController::class, 'downloadPdf'])->name('pdf');
+    Route::get('/{prizeFund}/donations-certificates', [\App\Http\Controllers\EntityPrizeFundsController::class, 'downloadDonationCertificates'])->name('donations-certificates');
 });
 
 Route::group(['prefix' => 'pago-ventanilla', 'as' => 'counter-payments.'], function () {

@@ -359,19 +359,6 @@ class LotteryResultSyncService
             ]);
         }
 
-        // Generar automáticamente borradores de escrutinio para las administraciones con reservas
-        try {
-            app(\App\Http\Controllers\LotteryScrutinyController::class)
-                ->generateDraftScrutiniesForLottery($lottery, $actorUserId);
-        } catch (\Throwable $e) {
-            Log::warning('No se pudieron generar automáticamente los borradores de escrutinio', [
-                'lottery_id' => $lottery->id,
-                'error' => $e->getMessage(),
-            ]);
-        }
-
-        NotifyLotteryResultsPublishedJob::dispatch((int) $lottery->id, $actorUserId);
-
         return $result;
     }
 
@@ -563,14 +550,14 @@ class LotteryResultSyncService
         $main = [];
         foreach (['primerPremio', 'segundoPremio'] as $key) {
             if (!empty($data[$key]['decimo'])) {
-                $main[] = $data[$key]['decimo'];
+                $main[] = \App\Services\Scrutiny\PrizeTaxService::padNumber($data[$key]['decimo']);
             }
         }
         foreach (['tercerosPremios', 'cuartosPremios', 'quintosPremios'] as $listKey) {
             if (!empty($data[$listKey]) && is_array($data[$listKey])) {
                 foreach ($data[$listKey] as $item) {
                     if (!empty($item['decimo'])) {
-                        $main[] = $item['decimo'];
+                        $main[] = \App\Services\Scrutiny\PrizeTaxService::padNumber($item['decimo']);
                     }
                 }
             }
@@ -580,8 +567,14 @@ class LotteryResultSyncService
 
         return array_values(array_filter($pedreas, function ($p) use ($mainSet) {
             $num = $p['decimo'] ?? $p['numero'] ?? null;
+            if ($num === null || trim((string) $num) === '') {
+                return true;
+            }
+            $padded = ctype_digit(trim((string) $num))
+                ? \App\Services\Scrutiny\PrizeTaxService::padNumber($num)
+                : trim((string) $num);
 
-            return $num === null || !isset($mainSet[$num]);
+            return !isset($mainSet[$padded]);
         }));
     }
 

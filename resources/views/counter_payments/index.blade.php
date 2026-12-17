@@ -727,8 +727,8 @@ document.addEventListener('DOMContentLoaded', function () {
                             <textarea name="presencial_contact_notes" class="form-control" rows="2" style="border-radius: 14px;" placeholder="Observaciones y URL de Google Maps...">{{ old('presencial_contact_notes', $activeSetting->presencial_contact_notes) }}</textarea>
                         </div>
                         <div class="col-12">
-                            <label class="form-label small fw-semibold mb-1 text-dark">Contraseña del gestor principal de la entidad (obligatoria)</label>
-                            <input type="password" name="manager_password" class="form-control vp-input-pill" required placeholder="Introduce la contraseña del gestor principal" autocomplete="current-password">
+                            <label class="form-label small fw-semibold mb-1 text-dark">Palabra de confirmación (escribe exactamente <code>CONFIRMAR CAMBIO</code>)</label>
+                            <input type="text" name="confirm_word" class="form-control vp-input-pill" required placeholder="CONFIRMAR CAMBIO" autocomplete="off">
                         </div>
                     </div>
                 </div>

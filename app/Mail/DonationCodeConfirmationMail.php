@@ -13,11 +13,32 @@ class DonationCodeConfirmationMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public ParticipationDonation $donation) {}
+    public function __construct(public ParticipationDonation $donation)
+    {
+        $this->donation->loadMissing([
+            'user',
+            'entity.administration',
+            'targetAdministration',
+            'items.participation.set.reserve.lottery',
+        ]);
+    }
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Donación y código de recarga - Partilot');
+        $donAmt = (float) ($this->donation->importe_donacion ?? 0);
+        $codAmt = (float) ($this->donation->importe_codigo ?? 0);
+        if ($donAmt > 0 && $codAmt > 0) {
+            $prefix = 'D-#' . $this->donation->id;
+            $label = 'Justificante de donación y código de recarga';
+        } elseif ($codAmt > 0) {
+            $prefix = 'C-#' . $this->donation->id;
+            $label = 'Justificante de código de recarga';
+        } else {
+            $prefix = 'D-#' . $this->donation->id;
+            $label = 'Justificante de donación de premio';
+        }
+
+        return new Envelope(subject: "{$label} ({$prefix}) - Partilot");
     }
 
     public function content(): Content

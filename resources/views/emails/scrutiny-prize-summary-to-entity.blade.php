@@ -130,11 +130,20 @@
 
                             <!-- Bloque específico por escenario -->
                             @if(in_array($scenarioCode, ['presencial_with_digital', 'online_partilot'], true) && $totalPartilot > 0)
+                                @if($setting->contract_status === \App\Models\EntityLotteryPrizeSetting::CONTRACT_PENDING)
+                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; margin-bottom:14px;">
+                                        <tr>
+                                            <td style="padding:12px 16px; font-size:12.5px; color:#1e3a8a; line-height:1.5;">
+                                                <strong>Paso 1 · Firma del contrato (obligatorio antes del ingreso):</strong> Acabamos de enviarte un correo aparte con el enlace para firmar el contrato específico de cobro de premios de este sorteo. <strong>Fírmalo primero</strong> y realiza después la transferencia indicada a continuación.
+                                            </td>
+                                        </tr>
+                                    </table>
+                                @endif
                                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#fffbeb; border:1px solid #fde68a; border-radius:8px; margin-bottom:20px;">
                                     <tr>
                                         <td style="padding:14px 16px;">
                                             <div style="font-size:13px; font-weight:700; color:#92400e; margin-bottom:6px;">
-                                                Instrucciones de ingreso para activar el pago en PARTILOT
+                                                {{ $setting->contract_status === \App\Models\EntityLotteryPrizeSetting::CONTRACT_PENDING ? 'Paso 2 · Instrucciones de ingreso para activar el pago en PARTILOT' : 'Instrucciones de ingreso para activar el pago en PARTILOT' }}
                                             </div>
                                             <p style="margin:0 0 10px 0; font-size:12.5px; color:#78350f; line-height:1.5;">
                                                 @if($scenarioCode === 'presencial_with_digital')

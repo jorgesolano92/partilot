@@ -436,13 +436,8 @@ class EntityController extends Controller
             $managerUser->update(['role' => User::ROLE_ENTITY]);
         }
 
-        $panelAccess = app(EntityPanelAccessService::class);
         if ($managerUser->isPanelAccount()) {
-            $panelAccess->releasePanelAccountIfPrimaryManager($entity, $managerUser);
-        }
-        // Organizador natural: el responsable debe quedar con el nombre del firmante, nunca el del grupo.
-        if (($entityInformation['client_type'] ?? $entity->client_type) === Entity::CLIENT_TYPE_NATURAL_ORGANIZER) {
-            $panelAccess->repairNaturalOrganizerPrimaryFromSigner($entity->fresh(), $managerUser->fresh());
+            app(EntityPanelAccessService::class)->releasePanelAccountIfPrimaryManager($entity, $managerUser);
         }
 
         $this->forgetWizardSession($request);
@@ -1047,9 +1042,18 @@ class EntityController extends Controller
             ->sortByDesc('updated_at')
             ->first();
 
-        // La cuenta panel es solo informativa: nunca listarla ni tratarla como gestor.
         $managersVisible = $entity->managers->filter(function ($m) use ($entity) {
-            return ! $entity->isOwnPanelAccount($m->user);
+            $u = $m->user;
+            if (! $u) {
+                return true;
+            }
+
+            // Mostrar siempre el gestor principal aunque sea la cuenta panel de la entidad.
+            if ($m->is_primary) {
+                return true;
+            }
+
+            return ! ($u->panel_account_type === 'entity' && (int) $u->panel_account_id === (int) $entity->id);
         })->values();
 
         $entityPanelUser = User::where('panel_account_type', 'entity')
@@ -1270,24 +1274,6 @@ class EntityController extends Controller
         $this->assertCanEditEntityData();
 
         $entity = Entity::forUser(auth()->user())->findOrFail($id);
-        $isNaturalOrganizer = $entity->isNaturalOrganizer();
-
-        $nifCifRules = [
-            'nullable',
-            'string',
-            'max:20',
-            new \App\Rules\EntityDocument,
-            new \App\Rules\UniqueEntityDocument((int) $entity->id),
-        ];
-        // Viaje de estudios / organizador natural: CIF no obligatorio; si se escribe, sí se valida.
-        // Entidad jurídica activa: CIF obligatorio.
-        if (! $isNaturalOrganizer) {
-            array_unshift($nifCifRules, Rule::requiredIf(function () use ($request, $entity) {
-                $status = $request->input('status', $entity->status);
-
-                return (string) $status === '1' || (int) $status === 1;
-            }));
-        }
 
         $validated = $request->validate([
             'administration_id' => 'nullable|integer|exists:administrations,id',
@@ -1296,9 +1282,22 @@ class EntityController extends Controller
             'city' => 'nullable|string|max:255',
             'postal_code' => 'nullable|string|max:10',
             'address' => 'nullable|string|max:500',
-            'nif_cif' => $nifCifRules,
+            'nif_cif' => [
+                Rule::requiredIf(function () use ($request, $entity) {
+                    $status = $request->input('status', $entity->status);
+
+                    return (string) $status === '1' || (int) $status === 1;
+                }),
+                'nullable',
+                'string',
+                'max:20',
+                new \App\Rules\EntityDocument,
+                new \App\Rules\UniqueEntityDocument((int) $entity->id),
+            ],
             'phone' => 'nullable|string|max:20',
             'billing_iban' => 'nullable|string|max:34',
+            'billing_account_holder' => 'nullable|string|max:255',
+            'billing_account_nif' => 'nullable|string|max:50',
             'email' => 'nullable|email|max:255',
             'comments' => 'nullable|string|max:1000',
             'status' => 'nullable|in:-1,0,1',
@@ -1308,13 +1307,7 @@ class EntityController extends Controller
             'entity_pays_management_fee' => 'nullable|boolean',
             'entity_pays_print_fee' => 'nullable|boolean',
             'is_non_profit' => 'nullable|boolean',
-        ], [
-            'nif_cif.required' => 'Indique el NIF/CIF.',
         ]);
-
-        if (array_key_exists('nif_cif', $validated) && trim((string) ($validated['nif_cif'] ?? '')) === '') {
-            $validated['nif_cif'] = null;
-        }
 
         // Convertir status: -1 = null (pendiente), 1 = activo, 0 = inactivo
         $validated['status'] = $validated['status'] === '-1' ? null : ($validated['status'] ?? null);
@@ -1341,8 +1334,21 @@ class EntityController extends Controller
         }
 
         unset($validated['remove_image'], $validated['panel_password']);
-        if (! auth()->user()?->isSuperAdmin()) {
-            unset($validated['billing_iban']);
+        if (array_key_exists('billing_iban', $validated)) {
+            $ibanClean = strtoupper(preg_replace('/\s+/', '', (string) ($validated['billing_iban'] ?? '')) ?? '');
+            if ($ibanClean !== '') {
+                $ibanValidator = \Validator::make(['billing_iban' => $ibanClean], [
+                    'billing_iban' => [new \App\Rules\SpanishIban],
+                ]);
+                if ($ibanValidator->fails()) {
+                    return back()->withErrors(['billing_iban' => 'El IBAN introducido no es un IBAN español válido.'])->withInput();
+                }
+                $validated['billing_iban'] = $ibanClean;
+                $validated['billing_iban_confirmed_at'] = now();
+                $validated['billing_iban_confirmed_by_user_id'] = auth()->id();
+            } else {
+                $validated['billing_iban'] = null;
+            }
         }
 
         $panelUser = User::where('panel_account_type', 'entity')
@@ -1375,27 +1381,15 @@ class EntityController extends Controller
         }
 
         if ($panelUser) {
-            $panelAccess = app(\App\Services\EntityPanelAccessService::class);
-            $panelIsPrimary = $panelAccess->isPrimaryManagerOf($entity, $panelUser);
-
-            // Nunca pisar el nombre personal del responsable con el nombre del viaje/grupo.
-            $panelUpdates = [
+            $panelUser->update([
                 'email' => $entity->email,
+                'name' => trim((string) $entity->name) ?: 'Entidad',
                 'phone' => $entity->phone,
                 'nif_cif' => $entity->nif_cif,
-            ];
-            if (! $panelIsPrimary) {
-                $panelUpdates['name'] = trim((string) $entity->name) ?: 'Entidad';
-            }
-            $panelUser->update($panelUpdates);
-
+            ]);
             if ($request->filled('panel_password')) {
                 $panelUser->password = $request->panel_password;
                 $panelUser->save();
-            }
-
-            if ($isNaturalOrganizer && $panelIsPrimary) {
-                $panelAccess->repairNaturalOrganizerPrimaryFromSigner($entity, $panelUser->fresh());
             }
         }
 
@@ -1508,10 +1502,9 @@ class EntityController extends Controller
         }
 
         // Actualizar o crear relación manager-entity
-        $manager = Manager::where('entity_id', $entity->id)->where('is_primary', true)->first()
-            ?? Manager::where('entity_id', $entity->id)->first();
+        $manager = Manager::where('entity_id', $entity->id)->first();
         if ($manager) {
-            $manager->update(['user_id' => $user->id, 'is_primary' => true]);
+            $manager->update(['user_id' => $user->id]);
         } else {
             Manager::create([
                 'user_id' => $user->id,
@@ -1523,14 +1516,6 @@ class EntityController extends Controller
                 'permission_payments' => true,
                 'status' => 1, // Activo por defecto para el gestor principal
             ]);
-        }
-
-        $panelAccess = app(EntityPanelAccessService::class);
-        if ($user->isPanelAccount()) {
-            $panelAccess->releasePanelAccountIfPrimaryManager($entity, $user);
-        }
-        if ($entity->isNaturalOrganizer()) {
-            $panelAccess->repairNaturalOrganizerPrimaryFromSigner($entity->fresh(), $user->fresh());
         }
 
         return redirect()->route('entities.show', $entity->id)

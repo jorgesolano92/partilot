@@ -1,6 +1,11 @@
 @extends('layouts.layout')
 
-@section('title','Comunicaciones')
+@php
+    $isSuperAdminComm = (bool) auth()->user()?->isSuperAdmin();
+    $commSectionTitle = $isSuperAdminComm ? 'Comunicaciones' : 'Notificaciones';
+@endphp
+
+@section('title', $commSectionTitle)
 
 @section('content')
 
@@ -12,10 +17,10 @@
             <div class="page-title-box">
                 <div class="page-title-right">
                     <ol class="breadcrumb m-0">
-                        <li class="breadcrumb-item active">Comunicaciones</li>
+                        <li class="breadcrumb-item active">{{ $commSectionTitle }}</li>
                     </ol>
                 </div>
-                <h4 class="page-title">Comunicaciones (Emails)</h4>
+                <h4 class="page-title">{{ $isSuperAdminComm ? 'Comunicaciones (Emails)' : 'Notificaciones del sistema' }}</h4>
             </div>
         </div>
     </div>
@@ -93,15 +98,17 @@
                                                             <img src="{{ url('assets/form-groups/eye.svg') }}" alt="">
                                                         </button>
                                                     @endif
-                                                    <form method="POST" action="{{ route('communications.resend', $log->id) }}" class="d-inline resend-email-form" data-recipient="{{ $log->recipient_email }}" data-type="{{ $log->displayMessageType() }}">
-                                                        @csrf
-                                                        <button type="button" class="pl-row-action-btn resend-email-log" {{ empty($log->mail_class) ? 'disabled' : '' }} title="Reenviar email">
-                                                            <i class="ri-refresh-line"></i>
+                                                    @if($isSuperAdminComm)
+                                                        <form method="POST" action="{{ route('communications.resend', $log->id) }}" class="d-inline resend-email-form" data-recipient="{{ $log->recipient_email }}" data-type="{{ $log->displayMessageType() }}">
+                                                            @csrf
+                                                            <button type="button" class="pl-row-action-btn resend-email-log" {{ empty($log->mail_class) ? 'disabled' : '' }} title="Reenviar email">
+                                                                <i class="ri-refresh-line"></i>
+                                                            </button>
+                                                        </form>
+                                                        <button type="button" class="pl-row-delete-btn" onclick="deleteEmailLog({{ $log->id }})" title="Eliminar">
+                                                            <i class="ri-delete-bin-6-line"></i>
                                                         </button>
-                                                    </form>
-                                                    <button type="button" class="pl-row-delete-btn" onclick="deleteEmailLog({{ $log->id }})" title="Eliminar">
-                                                        <i class="ri-delete-bin-6-line"></i>
-                                                    </button>
+                                                    @endif
                                                 </div>
                                             </td>
                                         </tr>

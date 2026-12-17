@@ -153,4 +153,82 @@ class EntityPrizeFundsController extends Controller
 
         return $pdf->download($filename);
     }
+
+    /**
+     * Descarga las donaciones con certificado fiscal solicitado para este sorteo/entidad
+     * una vez Partilot ha confirmado el ingreso del sobrante y donaciones.
+     */
+    public function downloadDonationCertificates(EntityLotteryPrizeSetting $prizeFund)
+    {
+        $user = auth()->user();
+        abort_unless($user && ($user->isEntity() || $user->isSuperAdmin()), 403);
+        abort_unless($user->isSuperAdmin() || $user->canAccessEntity((int) $prizeFund->entity_id), 403);
+        abort_unless($prizeFund->settlement_paid_at !== null, 403, 'Disponible una vez Partilot confirme el ingreso de donaciones y sobrante.');
+
+        $prizeFund->loadMissing(['entity', 'lottery']);
+        $entityId = (int) $prizeFund->entity_id;
+        $lotteryId = (int) $prizeFund->lottery_id;
+
+        $donations = \App\Models\ParticipationDonation::query()
+            ->forEntity($entityId)
+            ->where('certificado_fiscal', true)
+            ->where('importe_donacion', '>', 0)
+            ->whereHas('participations.set.reserve', fn ($q) => $q->where('lottery_id', $lotteryId))
+            ->with(['participations:id,participation_code,participation_number'])
+            ->orderBy('donated_at')
+            ->get();
+
+        $entityName = (string) ($prizeFund->entity?->name ?? 'entidad');
+        $entityNif = (string) ($prizeFund->entity?->nif_cif ?? '');
+        $lotteryName = (string) ($prizeFund->lottery?->name ?? ('Sorteo '.$lotteryId));
+        $safeEntity = \Illuminate\Support\Str::slug($entityName) ?: 'entidad';
+        $filename = 'certificados_donaciones_'.$safeEntity.'_sorteo_'.$lotteryId.'.csv';
+
+        return response()->streamDownload(function () use ($donations, $entityName, $entityNif, $lotteryName, $prizeFund) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['Entidad', $entityName, 'NIF entidad', $entityNif, 'Sorteo', $lotteryName, 'Ingreso confirmado', $prizeFund->settlement_paid_at?->format('d/m/Y H:i')], ';');
+            fputcsv($out, [
+                'Fecha donación',
+                'NIF / NIE donante',
+                'Apellidos',
+                'Nombre',
+                'Email',
+                'Dirección',
+                'Código Postal',
+                'Código Provincia (AEAT)',
+                'Localidad',
+                'Provincia',
+                'Importe donado (€)',
+                'Participaciones',
+            ], ';');
+
+            foreach ($donations as $d) {
+                $cp = trim((string) ($d->codigo_postal ?? ''));
+                $cpDigits = preg_replace('/\D+/', '', $cp);
+                $codProvincia = strlen($cpDigits) >= 2 ? substr($cpDigits, 0, 2) : '';
+                $parts = $d->participations
+                    ->map(fn ($p) => $p->participation_code ?: (string) $p->participation_number)
+                    ->implode(', ');
+
+                fputcsv($out, [
+                    $d->donated_at?->format('d/m/Y H:i') ?? '',
+                    strtoupper(trim((string) ($d->nif ?? ''))),
+                    trim((string) ($d->apellidos ?? '')),
+                    trim((string) ($d->nombre ?? '')),
+                    trim((string) ($d->email ?? '')),
+                    trim((string) ($d->direccion ?? '')),
+                    $cp,
+                    $codProvincia,
+                    trim((string) ($d->ciudad ?? '')),
+                    trim((string) ($d->provincia ?? '')),
+                    number_format((float) $d->importe_donacion, 2, ',', ''),
+                    $parts,
+                ], ';');
+            }
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
 }

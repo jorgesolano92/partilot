@@ -241,10 +241,45 @@
                                             if ($row['saldo_color'] === 'surplus') {
                                                 $saldoFormatted = '-' . $saldoFormatted;
                                             }
+                                            $rowClickType = '';
+                                            $rowClickUrl = '';
+                                            if (!Auth::user()->isEntityPanelReadOnly()) {
+                                                if (!empty($row['can_devolution'])) {
+                                                    if (($selectedTipo ?? 'administracion') === 'vendedor' && !($isEntitySellerDirectMode ?? false)) {
+                                                        $rowClickType = 'sellers-modal';
+                                                    } elseif (!empty($row['devolution_url'])) {
+                                                        $rowClickType = 'url';
+                                                        $rowClickUrl = $row['devolution_url'];
+                                                    }
+                                                } else {
+                                                    if ($isEntitySellerDirectMode ?? false) {
+                                                        if (!empty($row['liquidate_url'])) {
+                                                            $rowClickType = 'url';
+                                                            $rowClickUrl = $row['liquidate_url'];
+                                                        }
+                                                    } elseif (($selectedTipo ?? 'administracion') === 'vendedor') {
+                                                        $rowClickType = 'sellers-modal';
+                                                    } else {
+                                                        $rowClickType = 'url';
+                                                        $rowClickUrl = route('devolutions.create', [
+                                                            'entity_id' => $row['entity_id'],
+                                                            'lottery_id' => $row['lottery_id'],
+                                                            'reserve_id' => $row['anchor_reserve_id'],
+                                                            'tipo' => 'administracion',
+                                                            'step' => 'liquidacion',
+                                                        ]);
+                                                    }
+                                                }
+                                            }
                                         @endphp
                                         <tr class="{{ $row['is_attention'] ? 'pl-row-attention' : '' }}"
                                             data-province="{{ $row['province'] }}"
-                                            data-city="{{ $row['city'] }}">
+                                            data-city="{{ $row['city'] }}"
+                                            @if($rowClickType)
+                                                data-row-click-type="{{ $rowClickType }}"
+                                                @if($rowClickUrl) data-row-click-url="{{ $rowClickUrl }}" @endif
+                                                style="cursor: pointer;"
+                                            @endif>
                                             <td class="pl-col-check no-click" onclick="event.stopPropagation();">
                                                 <input type="checkbox" class="form-check-input pl-row-check" value="{{ $row['anchor_reserve_id'] }}" aria-label="Seleccionar fila">
                                             </td>
@@ -420,16 +455,27 @@
                                                             </span>
                                                         @endif
                                                     @elseif(!Auth::user()->isEntityPanelReadOnly() && ($selectedTipo ?? 'administracion') === 'administracion')
-                                                        <a href="{{ route('devolutions.create', ['entity_id' => $row['entity_id'], 'lottery_id' => $row['lottery_id'], 'reserve_id' => $row['anchor_reserve_id'], 'tipo' => 'administracion', 'step' => 'liquidacion']) }}"
-                                                            class="pl-row-action-btn"
-                                                            title="Cierre y modalidad de pago de premios">
-                                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                                                <path d="M9 6h6l-1 3h-4L9 6z"/>
-                                                                <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
-                                                                <path d="M12 12v5"/>
-                                                                <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
-                                                            </svg>
-                                                        </a>
+                                                        @if($row['can_edit_prize_mode'] ?? true)
+                                                            <a href="{{ route('devolutions.create', ['entity_id' => $row['entity_id'], 'lottery_id' => $row['lottery_id'], 'reserve_id' => $row['anchor_reserve_id'], 'tipo' => 'administracion', 'step' => 'liquidacion']) }}"
+                                                                class="pl-row-action-btn"
+                                                                title="{{ !empty($row['has_prize_mode_locked']) ? 'Cambiar forma de pago de premios (actual: ' . ($row['prize_mode_label'] ?? '') . ') — disponible hasta el día anterior al sorteo' : 'Cierre y modalidad de pago de premios' }}">
+                                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                                    <path d="M9 6h6l-1 3h-4L9 6z"/>
+                                                                    <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
+                                                                    <path d="M12 12v5"/>
+                                                                    <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
+                                                                </svg>
+                                                            </a>
+                                                        @else
+                                                            <span class="pl-row-action-btn is-disabled" title="Plazo cerrado: no se puede modificar la forma de pago desde el día del sorteo (solo Super Admin)">
+                                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                                    <path d="M9 6h6l-1 3h-4L9 6z"/>
+                                                                    <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
+                                                                    <path d="M12 12v5"/>
+                                                                    <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
+                                                                </svg>
+                                                            </span>
+                                                        @endif
                                                     @endif
 
                                                     <button type="button"
@@ -1217,6 +1263,20 @@ $(document).ready(function() {
             .done(function(res) { alert(res.message || 'Enviado.'); })
             .fail(function(xhr) { alert(xhr.responseJSON?.message || 'No se pudo enviar el email.'); })
             .always(function() { $btn.prop('disabled', false).html('<i class="ri-mail-send-line me-1"></i> Email'); });
+    });
+
+    $(document).on('click', 'tr[data-row-click-type]', function(e) {
+        if ($(e.target).closest('.no-click, a, button, input, label, select, textarea').length) {
+            return;
+        }
+        const $tr = $(this);
+        const type = $tr.data('row-click-type');
+        const url = $tr.data('row-click-url');
+        if (type === 'url' && url) {
+            window.location.href = url;
+        } else if (type === 'sellers-modal') {
+            $tr.find('.btn-sellers-breakdown').first().trigger('click');
+        }
     });
 });
 </script>

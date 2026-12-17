@@ -50,7 +50,10 @@ class ProcessDevolutionTask implements ShouldQueue
 
         $previousUser = Auth::user();
         $previousRequest = app()->bound('request') ? app('request') : null;
-        Auth::setUser($user);
+        $switchedUser = ! $previousUser || (int) $previousUser->getAuthIdentifier() !== (int) $user->getAuthIdentifier();
+        if ($switchedUser) {
+            Auth::setUser($user);
+        }
         try {
             $request = Request::create('/devolutions', 'POST', $payload);
             $request->setUserResolver(fn () => $user);
@@ -75,10 +78,14 @@ class ProcessDevolutionTask implements ShouldQueue
             if ($previousRequest) {
                 app()->instance('request', $previousRequest);
             }
-            if ($previousUser) {
-                Auth::setUser($previousUser);
-            } else {
-                Auth::forgetUser();
+            if ($switchedUser) {
+                if ($previousUser) {
+                    Auth::setUser($previousUser);
+                } elseif (method_exists(Auth::guard(), 'forgetUser')) {
+                    Auth::guard()->forgetUser();
+                } else {
+                    Auth::logout();
+                }
             }
         }
     }
