@@ -146,16 +146,8 @@ class DevolutionSinglePdfService
         }
 
         $totalDetailRows = count($rows);
-        $maxPdfRows = 250;
+        // Sin tope: anuladas y devueltas salen todas (el PDF se genera en segundo plano).
         $truncatedPdfRows = false;
-        if ($totalDetailRows > $maxPdfRows) {
-            // Las anuladas salen todas. Solo se recorta el resto, que no es el caso de una anulación.
-            $annulledTail = array_values(array_filter($rows, fn ($r) => ! empty($r['is_annulled'])));
-            $normalAll = array_values(array_filter($rows, fn ($r) => empty($r['is_annulled'])));
-            $normalHead = array_slice($normalAll, 0, $maxPdfRows);
-            $truncatedPdfRows = count($normalHead) < count($normalAll);
-            $rows = array_merge($normalHead, $annulledTail);
-        }
         $primaryManager = $devolution->entity?->managers?->sortByDesc('is_primary')->first()?->user;
         $responsibleName = $primaryManager
             ? trim(implode(' ', array_filter([$primaryManager->name, $primaryManager->last_name, $primaryManager->last_name2])))
