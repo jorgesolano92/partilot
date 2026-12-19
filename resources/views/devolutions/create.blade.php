@@ -3556,7 +3556,9 @@ $(document).ready(function() {
         }
     });
 
+    let guardarLiquidarInFlight = false;
     $('#btn-confirm-guardar-liquidar').on('click', function() {
+        if (guardarLiquidarInFlight) return;
         const $btn = $(this);
         $('#guardar-liquidar-error').addClass('d-none').text('');
 
@@ -3579,6 +3581,8 @@ $(document).ready(function() {
         }
 
         const ejecutarGuardarLiquidar = async (finalPayload) => {
+            if (guardarLiquidarInFlight) return;
+            guardarLiquidarInFlight = true;
             $btn.prop('disabled', true).text('Procesando...');
             const payload = finalPayload;
 
@@ -3642,9 +3646,10 @@ $(document).ready(function() {
             actualizarDisponiblesParaDevolver();
             mostrarPaso('paso-liquidacion');
             configurarLiquidacionPorTipo();
+            $btn.text('Hecho');
         } catch (err) {
+            guardarLiquidarInFlight = false;
             $('#guardar-liquidar-error').removeClass('d-none').text(err.message || 'Error al procesar Guardar / Liquidar.');
-        } finally {
             $btn.prop('disabled', false).text('Aceptar y Liquidar');
         }
         };
@@ -4505,8 +4510,11 @@ $(document).ready(function() {
         );
     });
 
+    let liquidacionInFlight = false;
+
     // Event listener para aceptar liquidación
     $('#btn-aceptar-liquidacion').click(function() {
+        if (liquidacionInFlight) return;
         if (!entidadSeleccionada || !sorteoSeleccionado) {
             mostrarMensaje('No se han cargado los datos de la entidad. Ábrela otra vez desde el listado de devoluciones.', 'error');
             return;
@@ -4881,6 +4889,14 @@ $(document).ready(function() {
     });
 
     function enviarLiquidacionCompleta(payloadData, $triggerBtn) {
+        if (liquidacionInFlight) return;
+        liquidacionInFlight = true;
+        if ($triggerBtn && $triggerBtn.length) {
+            $triggerBtn.prop('disabled', true).text('Procesando...');
+        }
+        $('#btn-confirmar-liquidacion-definitiva').prop('disabled', true);
+        $('#btn-confirmar-modalidad-pago').prop('disabled', true);
+
         $.ajax({
             url: "{{ route('devolutions.store') }}",
             method: 'POST',
@@ -4907,28 +4923,43 @@ $(document).ready(function() {
                         window.open('/devolutions/' + response.devolution_id + '/pdf', '_blank');
                     }
                     mostrarMensaje('Liquidación procesada correctamente. Se ha generado el PDF justificante.', 'success');
+                    if ($triggerBtn && $triggerBtn.length) {
+                        $triggerBtn.text('Hecho');
+                    }
                     setTimeout(() => {
                         window.location.href = response.devolution_id
                             ? ('/devolutions/' + response.devolution_id)
                             : "{{ route('devolutions.index') }}";
                     }, 1800);
                 } else {
+                    liquidacionInFlight = false;
                     mostrarMensaje(response.message || 'Error al procesar la liquidacion', 'error');
+                    if ($triggerBtn && $triggerBtn.length) {
+                        $triggerBtn.prop('disabled', false).text('Aceptar Liquidación');
+                    }
+                    $('#btn-confirmar-liquidacion-definitiva').prop('disabled', false);
+                    $('#btn-confirmar-modalidad-pago').prop('disabled', false);
                 }
             },
             error: function(xhr, status, error) {
                 if (manejarAdvertenciaLiquidacionVendedores(xhr, payloadData, function (p) {
+                    liquidacionInFlight = false;
                     enviarLiquidacionCompleta(p, $triggerBtn);
                 })) {
+                    liquidacionInFlight = false;
+                    if ($triggerBtn && $triggerBtn.length) {
+                        $triggerBtn.prop('disabled', false).text('Aceptar Liquidación');
+                    }
                     return;
                 }
+                liquidacionInFlight = false;
                 console.error('Error en liquidacion:', error);
                 mostrarMensaje(xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : 'Error al procesar la liquidacion', 'error');
-            },
-            complete: function() {
                 if ($triggerBtn && $triggerBtn.length) {
-                    $triggerBtn.prop('disabled', false).text('Aceptar Liquidacion');
+                    $triggerBtn.prop('disabled', false).text('Aceptar Liquidación');
                 }
+                $('#btn-confirmar-liquidacion-definitiva').prop('disabled', false);
+                $('#btn-confirmar-modalidad-pago').prop('disabled', false);
             }
         });
     }

@@ -2113,7 +2113,8 @@ class DevolutionsController extends Controller
                 'resource_key' => $resourceKey,
             ]);
 
-            if ($task->status === BackgroundTask::STATUS_PENDING) {
+            // Un segundo clic reutiliza la tarea pendiente: no volver a encolar el mismo trabajo.
+            if ($task->wasRecentlyCreated) {
                 ProcessDevolutionTask::dispatch($task->uuid);
             }
 
@@ -2127,6 +2128,7 @@ class DevolutionsController extends Controller
             ]);
         }
 
+        $storeLock = null;
         try {
             DB::beginTransaction();
 
@@ -2173,6 +2175,39 @@ class DevolutionsController extends Controller
             $requiresPrizePaymentMode = ! $soloDevolucion
                 && $tipoDevolucionEarly !== 'vendedor'
                 && ! $this->administrationSkipsPrizePaymentMode();
+
+            $pagosFingerprint = collect($data['liquidacion']['pagos'] ?? [])
+                ->map(fn ($p) => [
+                    'm' => (string) ($p['payment_method'] ?? ''),
+                    'a' => round((float) ($p['amount'] ?? 0), 2),
+                ])
+                ->sortBy(fn ($p) => $p['m'].':'.$p['a'])
+                ->values()
+                ->all();
+            $devolverFingerprint = collect($data['liquidacion']['devolver'] ?? $data['participations'] ?? [])
+                ->map(fn ($id) => (int) $id)
+                ->filter()
+                ->sort()
+                ->values()
+                ->all();
+            $storeLockKey = sprintf(
+                'devolution-store:%d:%d:%d:%d:%s:%s',
+                (int) $data['entity_id'],
+                (int) $data['lottery_id'],
+                (int) ($data['reserve_id'] ?? 0),
+                (int) ($data['seller_id'] ?? 0),
+                $tipoDevolucionEarly,
+                md5(json_encode([$devolverFingerprint, $pagosFingerprint], JSON_THROW_ON_ERROR))
+            );
+            $storeLock = Cache::lock($storeLockKey, 45);
+            if (! $storeLock->get()) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ya hay una liquidación en curso para este bloque. Espera un momento y no pulses otra vez.',
+                ], 409);
+            }
 
             if ($requiresPrizePaymentMode && empty($data['prize_payment_mode'])) {
                 DB::rollBack();
@@ -3111,6 +3146,10 @@ class DevolutionsController extends Controller
                 'success' => false,
                 'message' => 'Error al procesar la devolución: ' . $e->getMessage()
             ], 500);
+        } finally {
+            if ($storeLock) {
+                optional($storeLock)->release();
+            }
         }
     }
 
@@ -4199,12 +4238,15 @@ class DevolutionsController extends Controller
                 $amount = (float) $p->amount;
                 $entries[] = [
                     'id' => $p->id,
+                    'devolution_id' => $dev->id,
                     'date' => $p->payment_date ? $p->payment_date->format('d/m/Y H:i') : ($p->created_at?->format('d/m/Y H:i') ?? '—'),
-                    'type' => $amount < 0 ? 'Devolución de superávit (Admin → Entidad)' : 'Pago (Entidad → Admin)',
+                    'type' => $amount < 0 ? 'surplus_refund' : 'payment',
+                    'type_label' => $amount < 0 ? 'Devolución superávit' : 'Pago entidad',
                     'method' => ucfirst((string) $p->payment_method),
                     'amount' => $amount,
                     'notes' => $p->notes ?? '',
                     'pdf_url' => route('devolutions.economic-entry-pdf', $p->id),
+                    'can_delete' => true,
                 ];
             }
         }
@@ -4251,47 +4293,84 @@ class DevolutionsController extends Controller
         $signedAmount = $validated['entry_type'] === 'surplus_refund'
             ? -abs((float) $validated['amount'])
             : abs((float) $validated['amount']);
+        $paymentMethod = (string) $validated['payment_method'];
 
-        $payment = DB::transaction(function () use ($entityId, $lotteryId, $reserveId, $user, $validated, $signedAmount) {
-            $devolution = Devolution::query()
-                ->where('entity_id', $entityId)
-                ->where('lottery_id', $lotteryId)
-                ->where('reserve_id', $reserveId)
-                ->whereNull('seller_id')
-                ->orderByDesc('id')
-                ->first();
+        $lockKey = sprintf(
+            'economic-entry:%d:%d:%d:%.2f:%s',
+            $entityId,
+            $lotteryId,
+            $reserveId,
+            $signedAmount,
+            $paymentMethod
+        );
+        $lock = Cache::lock($lockKey, 30);
+        if (! $lock->get()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Ya se está registrando un apunte igual. Espera un momento y no pulses otra vez.',
+            ], 409);
+        }
 
-            if (! $devolution) {
-                $now = now();
-                $devolution = Devolution::create([
-                    'entity_id' => $entityId,
-                    'lottery_id' => $lotteryId,
-                    'reserve_id' => $reserveId,
-                    'seller_id' => null,
-                    'user_id' => $user->id,
-                    'total_participations' => 0,
-                    'total_liquidation' => 0,
-                    'return_reason' => 'Apunte económico',
-                    'devolution_date' => $now->toDateString(),
-                    'devolution_time' => $now->format('H:i:s'),
-                    'status' => 'liquidado',
-                    'notes' => 'Cabecera creada automáticamente para apuntes económicos.',
+        try {
+            $duplicate = $this->findRecentDuplicateEconomicPayment(
+                $entityId,
+                $lotteryId,
+                $reserveId,
+                $signedAmount,
+                $paymentMethod
+            );
+            if ($duplicate) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Apunte ya registrado (se evitó un duplicado por doble clic).',
+                    'payment' => $duplicate,
+                    'deduplicated' => true,
                 ]);
             }
 
-            $defaultNote = $validated['entry_type'] === 'surplus_refund'
-                ? 'Devolución de superávit (Administración → Entidad) - '.ucfirst($validated['payment_method'])
-                : 'Pago recibido (Entidad → Administración) - '.ucfirst($validated['payment_method']);
+            $payment = DB::transaction(function () use ($entityId, $lotteryId, $reserveId, $user, $validated, $signedAmount, $paymentMethod) {
+                $devolution = Devolution::query()
+                    ->where('entity_id', $entityId)
+                    ->where('lottery_id', $lotteryId)
+                    ->where('reserve_id', $reserveId)
+                    ->whereNull('seller_id')
+                    ->orderByDesc('id')
+                    ->first();
 
-            return DevolutionPayment::create([
-                'devolution_id' => $devolution->id,
-                'amount' => $signedAmount,
-                'payment_method' => $validated['payment_method'],
-                'from_number' => null,
-                'notes' => trim((string) ($validated['notes'] ?? '')) ?: $defaultNote,
-                'payment_date' => now(),
-            ]);
-        });
+                if (! $devolution) {
+                    $now = now();
+                    $devolution = Devolution::create([
+                        'entity_id' => $entityId,
+                        'lottery_id' => $lotteryId,
+                        'reserve_id' => $reserveId,
+                        'seller_id' => null,
+                        'user_id' => $user->id,
+                        'total_participations' => 0,
+                        'total_liquidation' => 0,
+                        'return_reason' => 'Apunte económico',
+                        'devolution_date' => $now->toDateString(),
+                        'devolution_time' => $now->format('H:i:s'),
+                        'status' => 'liquidado',
+                        'notes' => 'Cabecera creada automáticamente para apuntes económicos.',
+                    ]);
+                }
+
+                $defaultNote = $validated['entry_type'] === 'surplus_refund'
+                    ? 'Devolución de superávit (Administración → Entidad) - '.ucfirst($paymentMethod)
+                    : 'Pago recibido (Entidad → Administración) - '.ucfirst($paymentMethod);
+
+                return DevolutionPayment::create([
+                    'devolution_id' => $devolution->id,
+                    'amount' => $signedAmount,
+                    'payment_method' => $paymentMethod,
+                    'from_number' => null,
+                    'notes' => trim((string) ($validated['notes'] ?? '')) ?: $defaultNote,
+                    'payment_date' => now(),
+                ]);
+            });
+        } finally {
+            optional($lock)->release();
+        }
 
         return response()->json([
             'success' => true,
@@ -4514,12 +4593,14 @@ class DevolutionsController extends Controller
                 $amount = (float) $p->amount;
                 $economicList[] = [
                     'id' => $p->id,
+                    'devolution_id' => $dev->id,
                     'date' => $p->payment_date ? Carbon::parse($p->payment_date)->format('d/m/Y H:i') : ($p->created_at?->format('d/m/Y H:i') ?? '—'),
                     'type' => $amount < 0 ? 'Devolución superávit (Admin → Entidad)' : ($sellerName ? "Pago vendedor ({$sellerName})" : 'Pago (Entidad → Admin)'),
                     'method' => ucfirst((string) $p->payment_method),
                     'amount' => $amount,
                     'notes' => $p->notes ?? '',
                     'pdf_url' => route('devolutions.economic-entry-pdf', $p->id),
+                    'can_delete' => $tipo !== 'vendedor' && ($user->isSuperAdmin() || $user->isAdministration()),
                 ];
             }
         }
@@ -6501,8 +6582,13 @@ class DevolutionsController extends Controller
                 return $resp;
             }
 
-            $devolution = Devolution::forUser(auth()->user())->findOrFail($devolutionId);
-            if (! $this->currentUser()->canManageEntityDevolutions((int) $devolution->entity_id)) {
+            $user = $this->currentUser();
+            if (! $user->isSuperAdmin() && ! $user->isAdministration()) {
+                return response()->json(['success' => false, 'message' => 'Solo Administración o Super Administrador pueden borrar apuntes económicos.'], 403);
+            }
+
+            $devolution = Devolution::forUser($user)->findOrFail($devolutionId);
+            if (! $user->canManageEntityDevolutions((int) $devolution->entity_id)) {
                 return response()->json(['success' => false, 'message' => 'Sin permiso.'], 403);
             }
             if ($resp = $this->forbidEntityManagerAdminLiquidationPayments($devolution)) {
@@ -6517,7 +6603,7 @@ class DevolutionsController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Pago eliminado correctamente'
+                'message' => 'Apunte económico eliminado correctamente.',
             ]);
 
         } catch (\Exception $e) {
@@ -6526,6 +6612,35 @@ class DevolutionsController extends Controller
                 'message' => 'Error al eliminar el pago: ' . $e->getMessage()
             ], 500);
         }
+    }
+
+    /**
+     * Evita duplicar un apunte económico idéntico por doble clic (mismo bloque, importe y método en ~2 min).
+     */
+    private function findRecentDuplicateEconomicPayment(
+        int $entityId,
+        int $lotteryId,
+        int $reserveId,
+        float $signedAmount,
+        string $paymentMethod,
+        int $withinSeconds = 120
+    ): ?DevolutionPayment {
+        $reserveIds = $this->reserveIdsForInventoryPool($reserveId);
+
+        return DevolutionPayment::query()
+            ->where('payment_method', $paymentMethod)
+            ->whereBetween('amount', [$signedAmount - 0.009, $signedAmount + 0.009])
+            ->where('created_at', '>=', now()->subSeconds($withinSeconds))
+            ->whereHas('devolution', function ($q) use ($entityId, $lotteryId, $reserveIds) {
+                $q->where('entity_id', $entityId)
+                    ->where('lottery_id', $lotteryId)
+                    ->whereNull('seller_id')
+                    ->where(function ($qq) use ($reserveIds) {
+                        $qq->whereIn('reserve_id', $reserveIds)->orWhereNull('reserve_id');
+                    });
+            })
+            ->orderByDesc('id')
+            ->first();
     }
 
     private function notifyEntityManagerOfAnnulment(int $entityId, int $count, string $motivo): void

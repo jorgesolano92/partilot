@@ -15,6 +15,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 
 class ProcessDevolutionTask implements ShouldQueue
 {
@@ -35,8 +36,26 @@ class ProcessDevolutionTask implements ShouldQueue
      */
     public function handle(BackgroundTaskService $backgroundTaskService): void
     {
+        $lock = Cache::lock('process-devolution-task:'.$this->taskUuid, 180);
+        if (! $lock->get()) {
+            return;
+        }
+
+        try {
+            $this->runTask($backgroundTaskService);
+        } finally {
+            optional($lock)->release();
+        }
+    }
+
+    private function runTask(BackgroundTaskService $backgroundTaskService): void
+    {
         $task = BackgroundTask::query()->where('uuid', $this->taskUuid)->first();
         if (! $task) {
+            return;
+        }
+
+        if (in_array($task->status, [BackgroundTask::STATUS_COMPLETED, BackgroundTask::STATUS_CANCELLED], true)) {
             return;
         }
 

@@ -402,7 +402,9 @@ document.addEventListener('DOMContentLoaded', function() {
         });
 
         if (!reserveId || !lotteryId || entries.length === 0) return;
+        if (btn.dataset.saving === '1') return;
 
+        btn.dataset.saving = '1';
         btn.disabled = true;
         btn.textContent = 'Guardando...';
         feedback.className = 'mt-3 d-none';
@@ -434,13 +436,14 @@ document.addEventListener('DOMContentLoaded', function() {
             document.querySelectorAll('.apunte-amount-field').forEach(inp => inp.value = '');
             document.getElementById('apunteConceptInput').value = '';
             recalcTotal();
+            btn.textContent = 'Guardado';
             setTimeout(() => window.location.reload(), 1800);
         } catch (xhr) {
             const msg = (xhr && xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Error al registrar el apunte.';
             feedback.className = 'mt-3 alert alert-danger small mb-0';
             feedback.textContent = msg;
+            btn.dataset.saving = '0';
             btn.disabled = false;
-        } finally {
             btn.textContent = 'Aceptar';
         }
     });

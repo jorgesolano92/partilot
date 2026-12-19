@@ -809,6 +809,15 @@ $(document).ready(function() {
         }
     }
 
+    const canManageEconomicEntries = @json((bool) ($canManageEconomicEntries ?? false));
+    const deletePaymentUrlTemplate = @json(url('devolutions/__DEV__/payments/__PAY__'));
+
+    function paymentDeleteUrl(devolutionId, paymentId) {
+        return deletePaymentUrlTemplate
+            .replace('__DEV__', encodeURIComponent(devolutionId))
+            .replace('__PAY__', encodeURIComponent(paymentId));
+    }
+
     function renderEconomicEntries(entries) {
         const $container = $('#economic-entries-history');
         if (!entries || entries.length === 0) {
@@ -818,10 +827,14 @@ $(document).ready(function() {
 
         let html = '<div class="list-group list-group-flush">';
         entries.forEach(function(item) {
-            const isRefund = item.type === 'surplus_refund';
+            const isRefund = item.type === 'surplus_refund' || Number(item.amount) < 0;
             const badgeClass = isRefund ? 'bg-success-subtle text-success' : 'bg-primary-subtle text-primary';
-            const badgeText = isRefund ? 'Devolución superávit' : 'Pago entidad';
+            const badgeText = item.type_label || (isRefund ? 'Devolución superávit' : 'Pago entidad');
             const amountText = (isRefund ? '-' : '+') + formatEuro(Math.abs(item.amount));
+            const canDelete = canManageEconomicEntries && item.can_delete && item.devolution_id && item.id;
+            const deleteBtn = canDelete
+                ? `<button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2 py-0 btn-delete-economic-entry" data-devolution-id="${item.devolution_id}" data-payment-id="${item.id}" title="Borrar apunte"><i class="ri-delete-bin-line"></i> Borrar</button>`
+                : '';
 
             html += `
                 <div class="list-group-item d-flex justify-content-between align-items-center px-2 py-2">
@@ -834,13 +847,60 @@ $(document).ready(function() {
                     <div class="d-flex align-items-center gap-2">
                         <span class="fw-bold ${isRefund ? 'text-success' : 'text-dark'}">${amountText}</span>
                         ${item.pdf_url ? `<a href="${item.pdf_url}" target="_blank" class="btn btn-sm btn-outline-danger rounded-pill px-2 py-0" title="Descargar justificante PDF"><i class="ri-file-pdf-line"></i> PDF</a>` : ''}
+                        ${deleteBtn}
                     </div>
                 </div>
             `;
-});
+        });
         html += '</div>';
         $container.html(html);
     }
+
+    function reloadEconomicEntriesModal() {
+        const entityId = $('#economic-entity-id').val();
+        const lotteryId = $('#economic-lottery-id').val();
+        const reserveId = $('#economic-reserve-id').val();
+        if (!entityId || !lotteryId || !reserveId) return;
+        $('#economic-entries-history').html('<div class="text-muted small text-center py-3">Cargando apuntes...</div>');
+        $.get("{{ route('devolutions.economic-entries') }}", {
+            entity_id: entityId,
+            lottery_id: lotteryId,
+            reserve_id: reserveId
+        }).done(function(res) {
+            if (res && res.success) {
+                renderEconomicSummary(res.summary);
+                renderEconomicEntries(res.entries);
+            }
+        }).fail(function() {
+            $('#economic-entries-history').html('<div class="text-danger small text-center py-3">Error al cargar los apuntes.</div>');
+        });
+    }
+
+    $(document).on('click', '.btn-delete-economic-entry', function() {
+        const $btn = $(this);
+        const devolutionId = $btn.data('devolution-id');
+        const paymentId = $btn.data('payment-id');
+        if (!devolutionId || !paymentId) return;
+        if (!confirm('¿Borrar este apunte económico? Esta acción no se puede deshacer.')) return;
+
+        $btn.prop('disabled', true).text('Borrando...');
+        $.ajax({
+            url: paymentDeleteUrl(devolutionId, paymentId),
+            method: 'DELETE',
+            headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json' }
+        }).done(function(res) {
+            if (res && res.success) {
+                window.location.reload();
+            } else {
+                alert((res && res.message) || 'No se pudo borrar el apunte.');
+                $btn.prop('disabled', false).html('<i class="ri-delete-bin-line"></i> Borrar');
+            }
+        }).fail(function(xhr) {
+            const msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Error al borrar el apunte.';
+            alert(msg);
+            $btn.prop('disabled', false).html('<i class="ri-delete-bin-line"></i> Borrar');
+        });
+    });
 
     $(document).on('click', '.btn-economic-entries', function() {
         if (!economicModal) return;
@@ -879,7 +939,10 @@ $(document).ready(function() {
     const confirmEconomicModal = confirmEconomicModalEl ? new bootstrap.Modal(confirmEconomicModalEl) : null;
     let economicEntryConfirmed = false;
 
+    let economicEntrySaving = false;
+
     $('#btn-confirm-economic-entry-accept').on('click', function() {
+        if (economicEntrySaving) return;
         if (confirmEconomicModal) confirmEconomicModal.hide();
         economicEntryConfirmed = true;
         $('#form-economic-entry').trigger('submit');
@@ -887,6 +950,7 @@ $(document).ready(function() {
 
     $('#form-economic-entry').on('submit', function(e) {
         e.preventDefault();
+        if (economicEntrySaving) return;
         if (!economicEntryConfirmed && confirmEconomicModal) {
             const amt = parseFloat($('#economic-amount').val()) || 0;
             const typeText = $('#economic-entry-type option:selected').text().trim();
@@ -898,8 +962,11 @@ $(document).ready(function() {
             return;
         }
         economicEntryConfirmed = false;
+        economicEntrySaving = true;
         const $saveBtn = $('#btn-save-economic-entry');
+        const $confirmBtn = $('#btn-confirm-economic-entry-accept');
         $saveBtn.prop('disabled', true).text('Guardando...');
+        $confirmBtn.prop('disabled', true);
 
         $.ajax({
             url: "{{ route('devolutions.economic-entries.store') }}",
@@ -919,7 +986,9 @@ $(document).ready(function() {
                     window.location.reload();
                 } else {
                     alert(res.message || 'No se pudo guardar el apunte económico.');
+                    economicEntrySaving = false;
                     $saveBtn.prop('disabled', false).text('Guardar apunte');
+                    $confirmBtn.prop('disabled', false);
                 }
             },
             error: function(xhr) {
@@ -927,10 +996,12 @@ $(document).ready(function() {
                     ? xhr.responseJSON.message
                     : 'Error al guardar el apunte económico.';
                 alert(msg);
+                economicEntrySaving = false;
                 $saveBtn.prop('disabled', false).text('Guardar apunte');
+                $confirmBtn.prop('disabled', false);
             }
-});
-});
+        });
+    });
 
     const sellersModalEl = document.getElementById('modal-sellers-breakdown');
     const sellersModal = sellersModalEl ? new bootstrap.Modal(sellersModalEl) : null;
@@ -1094,6 +1165,10 @@ $(document).ready(function() {
                     const emailBtnE = (e.is_offline_seller && e.seller_email && e.send_email_url)
                         ? `<button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 btn-send-signed-email" data-url="${e.send_email_url}" data-email="${$('<div>').text(e.seller_email).html()}"><i class="ri-mail-send-line me-1"></i> Email</button>`
                         : '';
+                    const canDeleteEntry = canManageEconomicEntries && e.can_delete && e.devolution_id && e.id && String(e.id).indexOf('SS-') !== 0;
+                    const deleteBtnE = canDeleteEntry
+                        ? `<button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3 btn-delete-economic-entry" data-devolution-id="${e.devolution_id}" data-payment-id="${e.id}" title="Borrar apunte"><i class="ri-delete-bin-line me-1"></i>Borrar</button>`
+                        : '';
                     html += `
                         <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 px-2 py-2">
                             <div>
@@ -1108,6 +1183,7 @@ $(document).ready(function() {
                                 <a href="${e.pdf_url}" target="_blank" class="btn btn-sm btn-outline-danger rounded-pill px-3">
                                     <i class="ri-file-pdf-line me-1"></i> PDF
                                 </a>
+                                ${deleteBtnE}
                             </div>
                         </div>
                     `;

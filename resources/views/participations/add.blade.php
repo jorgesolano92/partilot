@@ -1016,6 +1016,8 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
 
+        if (btn.dataset.saving === '1') return;
+        btn.dataset.saving = '1';
         btn.disabled = true;
         btn.textContent = 'Guardando...';
 
@@ -1041,17 +1043,20 @@ document.addEventListener('DOMContentLoaded', function() {
                     feedback.innerHTML = (res.message || 'Apunte registrado correctamente.') + pdfLink;
                     document.getElementById('apunteAmount').value = '';
                     document.getElementById('apunteNotes').value = '';
+                    btn.textContent = 'Guardado';
                 } else {
                     feedback.className = 'mt-2 alert alert-danger small mb-0';
                     feedback.textContent = (res && res.message) ? res.message : 'No se pudo registrar el apunte.';
+                    btn.dataset.saving = '0';
+                    btn.disabled = false;
+                    btn.textContent = 'Guardar Apunte';
                 }
             },
             error: function(xhr) {
                 const msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Error al registrar el apunte.';
                 feedback.className = 'mt-2 alert alert-danger small mb-0';
                 feedback.textContent = msg;
-            },
-            complete: function() {
+                btn.dataset.saving = '0';
                 btn.disabled = false;
                 btn.textContent = 'Guardar Apunte';
             }
