@@ -1034,6 +1034,9 @@ class EntityController extends Controller
             ->forUser(auth()->user())
             ->findOrFail($id);
 
+        app(EntityPanelAccessService::class)->promoteSameEmailResponsibleManager($entity);
+        $entity->load(['administration', 'manager.user', 'managers.user', 'pendingManagerInvitations']);
+
         PendingEntityManagerInvitation::ensureRejectedAtColumn();
 
         $pendingManagerInvitations = $entity->pendingManagerInvitations;

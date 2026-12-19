@@ -15,6 +15,15 @@ class EntityPanelReadOnly
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
+        if ($user && $user->isEntityPanelReadOnly() && $user->panel_account_id) {
+            $entity = \App\Models\Entity::query()->find($user->panel_account_id);
+            if ($entity) {
+                app(\App\Services\EntityPanelAccessService::class)->promoteSameEmailResponsibleManager($entity);
+                $user = $user->fresh() ?? $user;
+                $request->setUserResolver(static fn () => $user);
+                auth()->setUser($user);
+            }
+        }
         if (! $user || ! $user->isEntityPanelReadOnly()) {
             return $next($request);
         }

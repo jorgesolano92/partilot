@@ -98,6 +98,11 @@ class AuthController extends Controller
         // Cuenta panel de entidad: activar la entidad pendiente solo si su gestor responsable ya aceptó el cargo.
         if ($user->isPanelAccount() && $user->panel_account_type === 'entity') {
             $entity = \App\Models\Entity::query()->find($user->panel_account_id);
+            if ($entity) {
+                app(\App\Services\EntityPanelAccessService::class)->promoteSameEmailResponsibleManager($entity);
+                $user = $user->fresh() ?? $user;
+                Auth::setUser($user);
+            }
             if ($entity && ($entity->status === null || (int) $entity->status === -1)
                 && $entity->hasAcceptedPrimaryManager()) {
                 $entity->update(['status' => 1]);

@@ -314,6 +314,140 @@ class EntityPanelAccessService
         return $user->fresh();
     }
 
+    /**
+     * Si el gestor responsable usa el mismo correo que la entidad, esa cuenta
+     * deja de ser panel de solo lectura y opera con permisos completos.
+     */
+    public function promoteSameEmailResponsibleManager(Entity $entity): ?User
+    {
+        $entityEmail = ContactEmailRegistry::normalize((string) $entity->email);
+        if ($entityEmail === '') {
+            return null;
+        }
+
+        $user = User::query()
+            ->whereRaw('LOWER(TRIM(email)) = ?', [$entityEmail])
+            ->first();
+        if (! $user) {
+            return null;
+        }
+
+        if ($user->isPanelAccount()) {
+            $isOwnPanel = $user->panel_account_type === 'entity'
+                && (int) $user->panel_account_id === (int) $entity->id;
+            if (! $isOwnPanel) {
+                return null;
+            }
+        }
+
+        $signerEmail = ContactEmailRegistry::normalize((string) ($entity->signer_email ?? ''));
+        $signerIsResponsible = (bool) $entity->signer_is_primary_manager
+            && ($signerEmail === '' || $signerEmail === $entityEmail);
+
+        $manager = Manager::query()
+            ->where('entity_id', $entity->id)
+            ->where('user_id', $user->id)
+            ->first();
+
+        if ($manager && $manager->isInvitationRejected()) {
+            return null;
+        }
+
+        $alreadyPrimary = $manager
+            && ($manager->is_primary || $manager->pending_primary)
+            && ! $manager->isInvitationRejected();
+
+        if (! $signerIsResponsible && ! $alreadyPrimary) {
+            return null;
+        }
+
+        // No convertir en el alta: solo cuando el cargo ya está aceptado.
+        if (! $manager || ! $manager->hasAcceptedRoleLegal()) {
+            return null;
+        }
+
+        if ($signerIsResponsible) {
+            $identity = $this->resolveSameEmailSignerIdentity($entity);
+            if ($identity !== null) {
+                $user->forceFill([
+                    'name' => $identity['name'],
+                    'last_name' => $identity['last_name'],
+                    'last_name2' => $identity['last_name2'],
+                    'nif_cif' => $identity['nif_cif'] ?: $user->nif_cif,
+                    'birthday' => $identity['birthday'] ?: $user->birthday,
+                    'role' => User::ROLE_ENTITY,
+                ])->save();
+            }
+        }
+
+        Manager::query()
+            ->where('entity_id', $entity->id)
+            ->where('user_id', '!=', $user->id)
+            ->where('is_primary', true)
+            ->update(['is_primary' => false, 'pending_primary' => false]);
+
+        Manager::updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'entity_id' => $entity->id,
+            ],
+            [
+                'is_primary' => true,
+                'pending_primary' => false,
+                'permission_sellers' => true,
+                'permission_design' => true,
+                'permission_statistics' => true,
+                'permission_payments' => true,
+                'status' => Manager::STATUS_ACTIVE,
+            ]
+        );
+
+        $user = $user->fresh();
+        if ($user && $user->isPanelAccount()) {
+            $user->forceFill([
+                'panel_account_type' => null,
+                'panel_account_id' => null,
+                'role' => User::ROLE_ENTITY,
+            ])->save();
+
+            Log::info('Entidad '.$entity->id.': el correo '.$entityEmail.' es del gestor responsable; pasa a usuario con permisos completos.');
+        }
+
+        return $user?->fresh();
+    }
+
+    /**
+     * Identidad del firmante cuando comparte correo con la entidad.
+     *
+     * @return array{name: string, last_name: ?string, last_name2: ?string, nif_cif: ?string, birthday: mixed}|null
+     */
+    public function resolveSameEmailSignerIdentity(Entity $entity, array $entityInformation = []): ?array
+    {
+        $signerName = trim((string) ($entityInformation['signer_name'] ?? $entity->signer_name ?? ''));
+        if ($signerName === '') {
+            return null;
+        }
+
+        $accessEmail = ContactEmailRegistry::normalize((string) ($entityInformation['email'] ?? $entity->email ?? ''));
+        $signerEmail = ContactEmailRegistry::normalize((string) ($entityInformation['signer_email'] ?? $entity->signer_email ?? ''));
+        if ($signerEmail !== '' && $accessEmail !== '' && $signerEmail !== $accessEmail) {
+            return null;
+        }
+
+        $lastName = trim((string) ($entityInformation['signer_last_name'] ?? $entity->signer_last_name ?? ''));
+        $lastName2 = trim((string) ($entityInformation['signer_last_name2'] ?? $entity->signer_last_name2 ?? ''));
+        $nif = trim((string) ($entityInformation['signer_nif'] ?? $entity->signer_nif ?? ''));
+        $birthday = $entityInformation['signer_birthday'] ?? $entity->signer_birthday ?? null;
+
+        return [
+            'name' => $signerName,
+            'last_name' => $lastName !== '' ? $lastName : null,
+            'last_name2' => $lastName2 !== '' ? $lastName2 : null,
+            'nif_cif' => $nif !== '' ? $nif : null,
+            'birthday' => $birthday ?: null,
+        ];
+    }
+
     public function findPanelUser(Entity $entity): ?User
     {
         return User::query()
@@ -375,6 +509,8 @@ class EntityPanelAccessService
      */
     public function releasePanelAccountIfPrimaryManager(Entity $entity, ?User $panelUser = null): bool
     {
+        $this->promoteSameEmailResponsibleManager($entity);
+
         $panelUser ??= $this->findPanelUser($entity);
         if (! $panelUser
             || $panelUser->panel_account_type !== 'entity'
@@ -501,6 +637,10 @@ class EntityPanelAccessService
     public function provisionPanelAccess(Entity $entity, array $entityInformation, bool $sendWelcome = false): ?User
     {
         [$panelUser, $plainPassword] = $this->createPanelUser($entity, $entityInformation);
+        $promoted = $this->promoteSameEmailResponsibleManager($entity->fresh());
+        if ($promoted && ! $promoted->isPanelAccount()) {
+            return $promoted;
+        }
         if ($panelUser && $sendWelcome && $plainPassword) {
             $this->sendWelcomeEmail($entity, $panelUser, $plainPassword);
         }

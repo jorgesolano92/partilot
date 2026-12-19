@@ -120,6 +120,7 @@ class RoleLegalAcceptanceService
 
         if ($manager->is_primary && $manager->entity) {
             $manager->entity->update(['status' => 1]);
+            app(EntityPanelAccessService::class)->promoteSameEmailResponsibleManager($manager->entity->fresh());
 
             try {
                 app(EntityPanelAccessService::class)->sendPanelAccessEmail($manager->entity);
