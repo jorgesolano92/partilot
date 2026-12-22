@@ -47,6 +47,17 @@ class AuthenticateApiToken
                 ], 401);
             }
 
+            $tokenUse = (string) ($data['use'] ?? 'session');
+            if ($tokenUse === 'biometric') {
+                $path = trim($request->path(), '/');
+                if ($path !== 'api/auth/refresh' && $path !== 'auth/refresh') {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'El acceso biométrico solo puede renovar la sesión.',
+                    ], 401);
+                }
+            }
+
             $user = User::find($data['user_id']);
             if (!$user) {
                 return response()->json([

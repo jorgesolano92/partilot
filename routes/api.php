@@ -110,6 +110,9 @@ Route::prefix('auth')->group(function () {
     
     // Refresh token
     Route::middleware('auth.api')->post('/refresh', [AuthController::class, 'apiRefresh']);
+
+    // Token biométrico: sobrevive al logout para reentrar con huella o Face ID
+    Route::middleware('auth.api')->post('/biometric-token', [AuthController::class, 'apiBiometricToken']);
     
     // Verificar token
     Route::middleware('auth.api')->get('/verify', function (Request $request) {

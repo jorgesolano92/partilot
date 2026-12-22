@@ -696,9 +696,35 @@ class AuthController extends Controller
     }
 
     /**
+     * API: emite un token biométrico de larga duración.
+     * El logout revoca solo el token de sesión; este token sigue valiendo para /auth/refresh.
+     */
+    public function apiBiometricToken(Request $request)
+    {
+        $bearer = $request->bearerToken();
+        try {
+            $data = $bearer ? Crypt::decrypt($bearer) : null;
+        } catch (\Throwable $e) {
+            $data = null;
+        }
+
+        if (!is_array($data) || (($data['use'] ?? 'session') === 'biometric')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hace falta una sesión activa para activar el acceso biométrico.',
+            ], 401);
+        }
+
+        return response()->json([
+            'success' => true,
+            'token' => $this->issueApiToken($request->user(), 'biometric'),
+        ]);
+    }
+
+    /**
      * Emite un token API cifrado (TTL 30 días) con jti revocable en logout y huella de contraseña.
      */
-    private function issueApiToken(User $user): string
+    private function issueApiToken(User $user, string $use = 'session'): string
     {
         return Crypt::encrypt([
             'user_id' => $user->id,
@@ -706,6 +732,7 @@ class AuthController extends Controller
             'iat' => now()->timestamp,
             'exp' => now()->addDays(30)->timestamp,
             'pwd_fp' => substr(hash('sha256', (string) $user->password), 0, 16),
+            'use' => $use === 'biometric' ? 'biometric' : 'session',
         ]);
     }
 
