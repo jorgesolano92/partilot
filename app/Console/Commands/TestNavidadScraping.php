@@ -28,11 +28,12 @@ class TestNavidadScraping extends Command
     {
         $drawId = $this->argument('drawId');
         
-        $this->info("Probando scraping de pedreas para sorteo de Navidad: $drawId");
+        $this->info("Probando obtención de pedreas para sorteo de Navidad: $drawId");
         
         $scrapingService = new NavidadScrapingService();
         $obtained = $scrapingService->obtainPedreas($drawId);
 
+        $this->line('Pedreas URL: ' . ($obtained['sources']['pedreas_url'] ?? '-'));
         $this->line('Tablas URL: ' . ($obtained['sources']['tablas_url'] ?? '-'));
         $this->line('Listado oficial: ' . ($obtained['sources']['listado_oficial_url'] ?? 'no disponible'));
 

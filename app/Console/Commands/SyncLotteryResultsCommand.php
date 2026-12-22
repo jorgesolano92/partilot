@@ -16,12 +16,13 @@ class SyncLotteryResultsCommand extends Command
         $stats = $syncService->syncPendingLotteries((bool) $this->option('force'));
 
         $this->info(sprintf(
-            'Sincronización SELAE: consultados=%d, guardados=%d, sin_publicar=%d, backoff=%d, errores=%d',
+            'Sincronización SELAE: consultados=%d, guardados=%d, sin_publicar=%d, backoff=%d, errores=%d, pedreas=%d',
             $stats['checked'],
             $stats['saved'],
             $stats['not_published'],
             $stats['skipped_backoff'],
-            $stats['errors']
+            $stats['errors'],
+            $stats['pedreas_filled'] ?? 0
         ));
 
         return self::SUCCESS;

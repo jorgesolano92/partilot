@@ -9,34 +9,42 @@ use DOMXPath;
 
 class NavidadScrapingService
 {
+    public const PREMIO_DECIMO_URL = 'https://www.loteriasyapuestas.es/servicios/premioDecimoWeb';
+
     public static function tablasAlambresUrl($drawId): string
     {
         return 'https://www.loteriasyapuestas.es/es/loteria-nacional/tablas-y-alambres?drawId=' . urlencode((string) $drawId);
     }
 
+    public static function premioDecimoUrl($drawId): string
+    {
+        return self::PREMIO_DECIMO_URL . '?idsorteo=' . urlencode((string) $drawId);
+    }
+
     /**
      * Intenta obtener pedreas y metadatos de fuentes oficiales SELAE.
      *
-     * La API JSON de resultados (resultados2) NO incluye pedreas; la fuente usable
-     * es el HTML de tablas-y-alambres (SSR). El listado oficial PDF sirve de respaldo manual.
+     * El JSON de resultados no incluye pedreas. La fuente usable es premioDecimoWeb,
+     * que lista los décimos premiados; las pedreas son los prizeType que empiezan por P.
      *
-     * @return array{ok: bool, pedreas: array, error: ?string, sources: array{tablas_url: string, listado_oficial_url: ?string}}
+     * @return array{ok: bool, pedreas: array, error: ?string, sources: array{pedreas_url: string, tablas_url: string, listado_oficial_url: ?string}}
      */
     public function obtainPedreas($drawId): array
     {
         $sources = [
+            'pedreas_url' => self::premioDecimoUrl($drawId),
             'tablas_url' => self::tablasAlambresUrl($drawId),
             'listado_oficial_url' => $this->resolveListadoOficialUrl($drawId),
         ];
 
         try {
-            $pedreas = $this->getPedreasFromNavidadSorteo($drawId);
+            $pedreas = $this->getPedreasFromPremioDecimoWeb($drawId);
 
             if (count($pedreas) === 0) {
                 return [
                     'ok' => false,
                     'pedreas' => [],
-                    'error' => 'La página de tablas y alambres respondió pero no se extrajo ninguna pedrea.',
+                    'error' => 'El servicio oficial de premios respondió pero no se extrajo ninguna pedrea.',
                     'sources' => $sources,
                 ];
             }
@@ -55,6 +63,89 @@ class NavidadScrapingService
                 'sources' => $sources,
             ];
         }
+    }
+
+    /**
+     * Obtiene las pedreas del sorteo de Navidad desde el comprobador oficial de décimos.
+     *
+     * @return list<string>
+     */
+    public function getPedreasFromPremioDecimoWeb($drawId): array
+    {
+        Log::info("Obteniendo pedreas de premioDecimoWeb para sorteo de Navidad: $drawId");
+
+        $response = Http::withOptions(['verify' => config('app.http_verify_ssl')])
+            ->withHeaders($this->selaeJsonHeaders())
+            ->timeout(45)
+            ->get(self::premioDecimoUrl($drawId));
+
+        if (!$response->successful()) {
+            $hint = $response->status() === 403
+                ? ' (SELAE rechazó la petición del servidor)'
+                : '';
+            throw new \Exception('Error HTTP: ' . $response->status() . $hint);
+        }
+
+        $payload = $response->json();
+        if (!is_array($payload)) {
+            throw new \Exception('El servicio oficial de premios no devolvió un JSON válido.');
+        }
+
+        $pedreas = $this->extractPedreasFromPremioDecimoPayload($payload);
+        Log::info('Pedreas extraídas de premioDecimoWeb: ' . count($pedreas));
+
+        return $pedreas;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return list<string>
+     */
+    public function extractPedreasFromPremioDecimoPayload(array $payload): array
+    {
+        $rows = $payload['compruebe'] ?? null;
+        if (!is_array($rows)) {
+            return [];
+        }
+
+        $pedreas = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+
+            $prizeType = strtoupper(trim((string) ($row['prizeType'] ?? '')));
+            if ($prizeType === '' || !str_starts_with($prizeType, 'P')) {
+                continue;
+            }
+
+            $digits = preg_replace('/\D/', '', (string) ($row['decimo'] ?? ''));
+            if ($digits === null || $digits === '') {
+                continue;
+            }
+
+            $numero = str_pad(substr($digits, -5), 5, '0', STR_PAD_LEFT);
+            if ($this->isValidPedreaNumber($numero)) {
+                $pedreas[$numero] = $numero;
+            }
+        }
+
+        return array_values($pedreas);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function selaeJsonHeaders(): array
+    {
+        return [
+            'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept' => 'application/json, text/plain, */*',
+            'Accept-Language' => 'es-ES,es;q=0.9,en;q=0.8',
+            'Accept-Encoding' => 'gzip, deflate, br',
+            'Connection' => 'keep-alive',
+            'Upgrade-Insecure-Requests' => '1',
+        ];
     }
 
     /**

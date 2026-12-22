@@ -387,7 +387,7 @@ class LotteryResultsFetchService
             $this->lastPedreasFetchMeta = [
                 'ok' => false,
                 'warning' => $this->pedreasWarningMessage(
-                    'El scrape no devolvió pedreas válidas tras filtrar premios principales.',
+                    'El servicio oficial no devolvió pedreas válidas tras filtrar premios principales.',
                     count($existingPedreas) > 0,
                     $obtained['sources'] ?? []
                 ),
@@ -421,8 +421,8 @@ class LotteryResultsFetchService
             $msg .= ' Este sorteo de Navidad aún no tiene pedreas; el escrutinio no podrá liquidarlas hasta cargarlas.';
         }
 
-        if (! empty($sources['tablas_url'])) {
-            $msg .= ' Fuente: tablas y alambres SELAE.';
+        if (! empty($sources['pedreas_url']) || ! empty($sources['tablas_url'])) {
+            $msg .= ' Fuente: comprobador oficial de premios SELAE.';
         }
 
         return $msg;

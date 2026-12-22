@@ -39,7 +39,7 @@ class LotteryResultSyncService
     /**
      * Sincroniza todos los sorteos celebrados que aún no tienen resultados en lottery_results.
      *
-     * @return array{checked: int, saved: int, skipped_backoff: int, not_published: int, errors: int}
+     * @return array{checked: int, saved: int, skipped_backoff: int, not_published: int, errors: int, pedreas_filled: int}
      */
     public function syncPendingLotteries(bool $force = false): array
     {
@@ -49,6 +49,7 @@ class LotteryResultSyncService
             'skipped_backoff' => 0,
             'not_published' => 0,
             'errors' => 0,
+            'pedreas_filled' => 0,
         ];
 
         $now = now();
@@ -62,6 +63,8 @@ class LotteryResultSyncService
             ->get();
 
         if ($pendingLotteries->isEmpty()) {
+            $stats['pedreas_filled'] = $this->fillMissingNavidadPedreas($minCutoffDate, $now);
+
             return $stats;
         }
 
@@ -123,7 +126,93 @@ class LotteryResultSyncService
             }
         }
 
+        $stats['pedreas_filled'] = $this->fillMissingNavidadPedreas($minCutoffDate, $now);
+
         return $stats;
+    }
+
+    /**
+     * Completa pedreas de sorteos de Navidad que ya tienen resultados pero se quedaron sin ellas.
+     */
+    private function fillMissingNavidadPedreas(Carbon $minCutoffDate, Carbon $now): int
+    {
+        $filled = 0;
+        $lotteries = Lottery::query()
+            ->with(['result', 'lotteryType'])
+            ->whereHas('result')
+            ->whereDate('draw_date', '>=', $minCutoffDate)
+            ->whereDate('draw_date', '<=', $now->toDateString())
+            ->orderBy('draw_date')
+            ->get();
+
+        $payloadByDate = [];
+
+        foreach ($lotteries as $lottery) {
+            if (!$this->isNavidadLottery($lottery) || !$lottery->result) {
+                continue;
+            }
+
+            $existingPedreas = is_array($lottery->result->pedreas) ? $lottery->result->pedreas : [];
+            if (count($existingPedreas) > 0) {
+                continue;
+            }
+
+            $drawAt = $this->resolveDrawDateTime($lottery);
+            if ($drawAt->copy()->addMinutes(20)->isFuture()) {
+                continue;
+            }
+
+            $dateKey = $lottery->draw_date->format('Y-m-d');
+            if (!array_key_exists($dateKey, $payloadByDate)) {
+                try {
+                    $payloadByDate[$dateKey] = $this->fetchSelaeJson($this->buildSelaeUrlForDate(Carbon::parse($dateKey)));
+                } catch (\Throwable $e) {
+                    $payloadByDate[$dateKey] = null;
+                    Log::warning('SyncLotteryResults: no se pudieron consultar resultados para completar pedreas', [
+                        'date' => $dateKey,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            $payload = $payloadByDate[$dateKey];
+            if (!is_array($payload)) {
+                continue;
+            }
+
+            $matched = $this->matchLotteryFromSelaePayload($lottery, $payload);
+            if (!$matched || ($matched['tipoSorteo'] ?? null) !== 'N') {
+                continue;
+            }
+
+            $pedreas = $this->resolvePedreasForNavidad($matched, []);
+            if (count($pedreas) === 0) {
+                Log::warning('SyncLotteryResults: el sorteo de Navidad sigue sin pedreas', [
+                    'lottery_id' => $lottery->id,
+                    'lottery_name' => $lottery->name,
+                ]);
+                continue;
+            }
+
+            $lottery->result->update(['pedreas' => $pedreas]);
+            $filled++;
+            Log::info('SyncLotteryResults: pedreas completadas', [
+                'lottery_id' => $lottery->id,
+                'lottery_name' => $lottery->name,
+                'count' => count($pedreas),
+            ]);
+        }
+
+        return $filled;
+    }
+
+    private function isNavidadLottery(Lottery $lottery): bool
+    {
+        $lottery->loadMissing('lotteryType');
+
+        return optional($lottery->lotteryType)->identificador === 'N'
+            || str_contains(mb_strtolower((string) $lottery->description), 'navidad')
+            || str_contains(mb_strtolower((string) $lottery->name), '102/');
     }
 
     /**
@@ -270,10 +359,12 @@ class LotteryResultSyncService
     {
         $response = Http::withOptions(['verify' => config('app.http_verify_ssl')])
             ->withHeaders([
-                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
                 'Accept' => 'application/json, text/plain, */*',
                 'Accept-Language' => 'es-ES,es;q=0.9,en;q=0.8',
+                'Accept-Encoding' => 'gzip, deflate, br',
                 'Connection' => 'keep-alive',
+                'Upgrade-Insecure-Requests' => '1',
             ])
             ->timeout(30)
             ->get($url);

@@ -72,18 +72,19 @@
                                     <div class="alert alert-info mb-2" id="pedreasStatusAlert">
                                         <i class="ri-information-line me-1"></i>
                                         Pedreas cargadas: <strong>{{ $pedreasCount }}</strong>.
-                                        Si al reobtener resultados SELAE bloquea el scrape, se conservarán estas pedreas.
+                                        Si al reobtener resultados no se pueden actualizar, se conservarán estas pedreas.
                                         Fuente oficial:
                                         <a href="{{ $tablasAlambresUrl }}" target="_blank" rel="noopener">Tablas y alambres</a>
-                                        (la API JSON de resultados no incluye pedreas).
+                                        (el JSON de resultados no incluye pedreas).
                                     </div>
                                 @else
                                     <div class="alert alert-warning mb-2" id="pedreasStatusAlert">
                                         <i class="ri-alert-line me-1"></i>
                                         Este sorteo de Navidad <strong>no tiene pedreas</strong> guardadas.
-                                        Hay que obtenerlas desde
-                                        <a href="{{ $tablasAlambresUrl }}" target="_blank" rel="noopener">tablas y alambres SELAE</a>
-                                        (no vienen en la API de resultados). Sin pedreas el escrutinio no las liquidará.
+                                        Se obtienen del comprobador oficial de premios al cargar resultados.
+                                        También puedes consultarlas en
+                                        <a href="{{ $tablasAlambresUrl }}" target="_blank" rel="noopener">tablas y alambres SELAE</a>.
+                                        Sin pedreas el escrutinio no las liquidará.
                                     </div>
                                 @endif
                             </div>
