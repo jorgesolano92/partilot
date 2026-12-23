@@ -3303,6 +3303,12 @@ class ParticipationController extends Controller
         $formatted = $this->formatParticipationForWallet($participation, $request->referencia);
         $drawStatus = (string) ($formatted['draw_status'] ?? 'pending_celebration');
         $hasWon = (bool) ($formatted['has_won'] ?? false);
+        $prizeAmount = (float) ($formatted['premio'] ?? 0);
+        $formatted = $this->applyPrizePaymentGateToWalletItem(
+            $formatted,
+            $participation,
+            $prizeAmount > 0 ? $prizeAmount : null
+        );
         $walletOptions = $digitalizationService->walletRegistrationOptions(
             $participation,
             $lottery,

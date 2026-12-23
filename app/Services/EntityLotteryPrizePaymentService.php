@@ -1579,19 +1579,24 @@ class EntityLotteryPrizePaymentService
             return $setting->presencial_contact_text;
         }
 
-        if (trim((string) $setting->presencial_contact_schedule) === '') {
-            return 'La entidad está organizando los horarios para pagar los premios.';
-        }
-
+        $schedule = trim((string) $setting->presencial_contact_schedule);
         $parts = array_filter([
             $setting->presencial_contact_address,
             $setting->presencial_contact_city,
             $setting->presencial_contact_province,
-            'Horario: '.$setting->presencial_contact_schedule,
+            $schedule !== '' ? 'Horario: '.$schedule : null,
             $setting->presencial_contact_phone ? 'Tel: '.$setting->presencial_contact_phone : null,
             $setting->presencial_contact_email ? 'Email: '.$setting->presencial_contact_email : null,
             $setting->presencial_contact_notes,
         ]);
+
+        if ($parts === []) {
+            return 'La entidad está organizando los horarios para pagar los premios.';
+        }
+
+        if ($schedule === '') {
+            $parts[] = 'La entidad está organizando los horarios para pagar los premios.';
+        }
 
         return implode("\n", $parts);
     }
