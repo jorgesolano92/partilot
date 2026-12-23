@@ -260,9 +260,9 @@ class LotteryScrutinyController extends Controller
             ->where('lottery_id', $lotteryId)
             ->first();
 
-        if ($existingScrutiny && $existingScrutiny->is_scrutinized) {
+        if ($existingScrutiny && $existingScrutiny->is_saved) {
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
-                ->with('info', 'Este sorteo ya ha sido escrutado para esta administración');
+                ->with('info', 'Este sorteo ya ha sido escrutado y confirmado para esta administración');
         }
 
         // Obtener entidades de la administración que tienen reservas para este sorteo
@@ -272,10 +272,6 @@ class LotteryScrutinyController extends Controller
                 $query->where('lottery_id', $lotteryId)
                       ->where('status', 1); // Solo reservas confirmadas
             })
-            ->with(['reserves' => function ($query) use ($lotteryId) {
-                $query->where('lottery_id', $lotteryId)
-                      ->where('status', 1);
-            }])
             ->get();
 
         if ($entitiesWithReserves->isEmpty()) {
@@ -283,35 +279,305 @@ class LotteryScrutinyController extends Controller
                 ->with('warning', 'No hay entidades con reservas confirmadas para este sorteo en la administración seleccionada');
         }
 
-        // Escrutinio por categoría primero (centenas, anterior, etc.) — fuente de verdad de premios
-        $reservedNumbers = $this->getReservedNumbersForAdministration($administrationId, $lotteryId);
-        $scrutinyResults = $this->calculateCategoryScrutiny($lottery, $reservedNumbers);
-        $scrutinyResultsByEntity = $this->organizeResultsByEntity($scrutinyResults, $entitiesWithReserves, $lotteryId);
+        // Paso 1: mostrar resultados oficiales cargados (solo campos rellenados) para revisión antes del resumen
+        $existingSummary = is_array($existingScrutiny?->scrutiny_summary) ? $existingScrutiny->scrutiny_summary : [];
+        $overrides = is_array($existingSummary['admin_result_overrides'] ?? null) ? $existingSummary['admin_result_overrides'] : [];
+        $fields = $this->extractResultFieldsFromModel($lottery->result);
+        foreach ($overrides as $k => $val) {
+            if (array_key_exists($k, $fields) || $val !== '') {
+                $fields[$k] = $val;
+            }
+        }
+        $pedreasCount = ! empty($fields['pedrea'])
+            ? count(array_filter(array_map('trim', explode('-', (string) $fields['pedrea']))))
+            : 0;
 
-        // Datos por entidad alineados con el escrutinio por categoría (incluye digitales vendidas)
-        $scrutinyData = $this->prepareScrutinyData($lottery, $entitiesWithReserves, $scrutinyResults);
-        $scrutinyData = $this->enrichScrutinyDataWithCategoryResults($scrutinyData, $scrutinyResultsByEntity);
-
-        $prizePaymentService = app(EntityLotteryPrizePaymentService::class);
-        $entitiesPendingDevolution = $prizePaymentService->entitiesPendingAdminDevolutionClosure($administrationId, $lotteryId);
-        $scrutinyBlocked = $entitiesPendingDevolution->isNotEmpty();
-        $scrutinyBlockedMessage = $prizePaymentService->administrationScrutinyBlockedMessage($administrationId, $lotteryId);
-        $specialPrizeHintsByEntity = $this->specialPrizeHintsByEntity((int) $lotteryId, (int) $administrationId);
-        $lotteryHasSpecialPrize = $this->lotteryHasSpecialPrizeWithSerieFraccion($lottery);
-
-        return view('lottery.scrutiny', compact(
+        return view('lottery.scrutiny_review_results', compact(
             'lottery',
             'administration',
-            'entitiesWithReserves',
-            'scrutinyData',
-            'scrutinyResults',
-            'scrutinyResultsByEntity',
-            'entitiesPendingDevolution',
-            'scrutinyBlocked',
-            'scrutinyBlockedMessage',
-            'specialPrizeHintsByEntity',
-            'lotteryHasSpecialPrize'
+            'fields',
+            'pedreasCount'
         ));
+    }
+
+    /**
+     * Paso 1 -> Paso 2: guarda overrides locales de resultados para esta administración,
+     * recalcula el borrador de escrutinio en memoria (sin alterar lottery_results global) y muestra el resumen.
+     */
+    public function reviewNext(Request $request, $lotteryId)
+    {
+        $lottery = Lottery::with(['lotteryType', 'result'])->findOrFail($lotteryId);
+        $administrationId = session('selected_administration.id');
+
+        if (! $administrationId) {
+            return redirect()->route('lottery.administrations')
+                ->with('error', 'Debe seleccionar una administración primero');
+        }
+
+        Administration::forUser(auth()->user())->findOrFail($administrationId);
+
+        if (! $lottery->result) {
+            return redirect()->route('lottery.results')
+                ->with('error', 'Este sorteo aún no tiene resultados');
+        }
+
+        $prizePaymentService = app(EntityLotteryPrizePaymentService::class);
+        $blockedMessage = $prizePaymentService->administrationScrutinyBlockedMessage((int) $administrationId, (int) $lotteryId);
+        if ($blockedMessage !== null) {
+            return redirect()->route('lottery.scrutiny', $lotteryId)
+                ->with('error', $blockedMessage);
+        }
+
+        $existingSaved = AdministrationLotteryScrutiny::where('administration_id', (int) $administrationId)
+            ->where('lottery_id', (int) $lotteryId)
+            ->where('is_saved', true)
+            ->exists();
+        if ($existingSaved) {
+            return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
+                ->with('info', 'Este escrutinio ya está guardado y bloqueado; no puede reprocesarse.');
+        }
+
+        $originalFields = $this->extractResultFieldsFromModel($lottery->result);
+        $submittedFields = [];
+        foreach (array_keys($this->resultFieldLabels()) as $key) {
+            if ($request->has($key)) {
+                $submittedFields[$key] = trim((string) $request->input($key, ''));
+            }
+        }
+
+        $resultChanges = $this->computeResultFieldDiffs($originalFields, $submittedFields);
+        $effectiveResult = $this->applyResultOverridesToModel($lottery->result, $submittedFields);
+        $lottery->setRelation('result', $effectiveResult);
+
+        try {
+            DB::beginTransaction();
+
+            $scrutiny = $this->runScrutiny($lottery, (int) $administrationId, [
+                'scrutiny_date' => now(),
+                'is_scrutinized' => true,
+                'scrutinized_by' => Auth::id(),
+            ]);
+
+            DB::commit();
+
+            $scrutiny->refresh();
+            $summary = is_array($scrutiny->scrutiny_summary) ? $scrutiny->scrutiny_summary : [];
+            if ($resultChanges !== []) {
+                $summary['admin_result_overrides'] = $submittedFields;
+                $summary['admin_result_changes'] = $resultChanges;
+            } else {
+                unset($summary['admin_result_overrides'], $summary['admin_result_changes']);
+            }
+            $scrutiny->update(['scrutiny_summary' => $summary]);
+
+            return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Error en reviewNext de escrutinio: ' . $e->getMessage());
+
+            return redirect()->back()
+                ->with('error', 'Error al calcular el escrutinio: ' . $e->getMessage())
+                ->withInput();
+        }
+    }
+
+    /**
+     * Cancela la revisión/borrador en curso sin confirmar el escrutinio.
+     */
+    public function cancelDraft(Request $request, $lotteryId)
+    {
+        $administrationId = session('selected_administration.id');
+        if ($administrationId) {
+            $scrutiny = AdministrationLotteryScrutiny::where('administration_id', (int) $administrationId)
+                ->where('lottery_id', (int) $lotteryId)
+                ->first();
+
+            if ($scrutiny && ! $scrutiny->is_saved) {
+                $summary = is_array($scrutiny->scrutiny_summary) ? $scrutiny->scrutiny_summary : [];
+                unset($summary['admin_result_overrides'], $summary['admin_result_changes']);
+                $scrutiny->update(['scrutiny_summary' => $summary]);
+            }
+        }
+
+        return redirect()->route('lottery.results')
+            ->with('info', 'Escrutinio cancelado. No se ha confirmado ningún cambio.');
+    }
+
+    /** @return array<string, string> */
+    private function resultFieldLabels(): array
+    {
+        return [
+            'premio_especial' => 'Premio Especial',
+            'primer_premio' => 'Primer Premio',
+            'primer_premio_serie' => 'Serie (1.º Premio)',
+            'primer_premio_fraccion' => 'Fracción (1.º Premio)',
+            'reintegros' => 'Reintegros',
+            'segundo_premio' => 'Segundo Premio',
+            'terceros_premios' => 'Terceros Premios',
+            'cuartos_premios' => 'Cuartos Premios',
+            'quintos_premios' => 'Quintos Premios',
+            'extracciones_5_cifras' => 'Extracciones 5 cifras',
+            'extracciones_4_cifras' => 'Extracciones 4 cifras',
+            'extracciones_3_cifras' => 'Extracciones 3 cifras',
+            'extracciones_2_cifras' => 'Extracciones 2 cifras',
+            'pedrea' => 'Pedrea',
+        ];
+    }
+
+    /** @return array<string, string> */
+    private function extractResultFieldsFromModel(LotteryResult $result): array
+    {
+        $joinDecimos = static function ($items): string {
+            if (! is_array($items) || $items === []) {
+                return '';
+            }
+            $vals = [];
+            foreach ($items as $item) {
+                $d = is_array($item) ? (string) ($item['decimo'] ?? '') : (string) $item;
+                $d = trim($d);
+                if ($d !== '') {
+                    $vals[] = $d;
+                }
+            }
+
+            return implode('-', $vals);
+        };
+
+        $pe = is_array($result->premio_especial) ? $result->premio_especial : [];
+        $pp = is_array($result->primer_premio) ? $result->primer_premio : [];
+        $sp = is_array($result->segundo_premio) ? $result->segundo_premio : [];
+
+        return [
+            'premio_especial' => trim((string) ($pe['numero'] ?? $pe['decimo'] ?? '')),
+            'primer_premio' => trim((string) ($pp['decimo'] ?? '')),
+            'primer_premio_serie' => trim((string) ($pp['serie'] ?? '')),
+            'primer_premio_fraccion' => trim((string) ($pp['fraccion'] ?? '')),
+            'reintegros' => $joinDecimos($result->reintegros),
+            'segundo_premio' => trim((string) ($sp['decimo'] ?? '')),
+            'terceros_premios' => $joinDecimos($result->terceros_premios),
+            'cuartos_premios' => $joinDecimos($result->cuartos_premios),
+            'quintos_premios' => $joinDecimos($result->quintos_premios),
+            'extracciones_5_cifras' => $joinDecimos($result->extracciones_cinco_cifras),
+            'extracciones_4_cifras' => $joinDecimos($result->extracciones_cuatro_cifras),
+            'extracciones_3_cifras' => $joinDecimos($result->extracciones_tres_cifras),
+            'extracciones_2_cifras' => $joinDecimos($result->extracciones_dos_cifras),
+            'pedrea' => $joinDecimos($result->pedreas),
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $original
+     * @param  array<string, string>  $submitted
+     * @return list<array{field: string, label: string, old: string, new: string}>
+     */
+    private function computeResultFieldDiffs(array $original, array $submitted): array
+    {
+        $labels = $this->resultFieldLabels();
+        $diffs = [];
+
+        foreach ($submitted as $key => $newVal) {
+            $oldVal = (string) ($original[$key] ?? '');
+            if ($oldVal === $newVal) {
+                continue;
+            }
+            if ($key === 'pedrea') {
+                $oldArr = array_values(array_filter(array_map('trim', explode('-', $oldVal))));
+                $newArr = array_values(array_filter(array_map('trim', explode('-', $newVal))));
+                $added = array_values(array_diff($newArr, $oldArr));
+                $removed = array_values(array_diff($oldArr, $newArr));
+                $diffs[] = [
+                    'field' => $key,
+                    'label' => $labels[$key] ?? $key,
+                    'old' => count($oldArr) . ' números' . ($removed !== [] ? ' (quitados: ' . implode(', ', array_slice($removed, 0, 5)) . (count($removed) > 5 ? '...' : '') . ')' : ''),
+                    'new' => count($newArr) . ' números' . ($added !== [] ? ' (añadidos: ' . implode(', ', array_slice($added, 0, 5)) . (count($added) > 5 ? '...' : '') . ')' : ''),
+                ];
+                continue;
+            }
+            $diffs[] = [
+                'field' => $key,
+                'label' => $labels[$key] ?? $key,
+                'old' => $oldVal !== '' ? $oldVal : '—',
+                'new' => $newVal !== '' ? $newVal : '—',
+            ];
+        }
+
+        return $diffs;
+    }
+
+    /** @param array<string, string> $submitted */
+    private function applyResultOverridesToModel(LotteryResult $base, array $submitted): LotteryResult
+    {
+        $clone = $base->replicate();
+        $clone->id = $base->id;
+
+        $splitDecimos = static function (string $raw): array {
+            $parts = array_values(array_filter(array_map('trim', explode('-', $raw))));
+
+            return array_map(fn ($n) => ['decimo' => $n], $parts);
+        };
+
+        if (array_key_exists('premio_especial', $submitted)) {
+            $clone->premio_especial = $submitted['premio_especial'] !== '' ? ['numero' => $submitted['premio_especial']] : null;
+        }
+        if (array_key_exists('primer_premio', $submitted) || array_key_exists('primer_premio_serie', $submitted) || array_key_exists('primer_premio_fraccion', $submitted)) {
+            $pp = is_array($clone->primer_premio) ? $clone->primer_premio : [];
+            if (array_key_exists('primer_premio', $submitted)) {
+                $pp['decimo'] = $submitted['primer_premio'];
+            }
+            if (array_key_exists('primer_premio_serie', $submitted)) {
+                if ($submitted['primer_premio_serie'] !== '') {
+                    $pp['serie'] = $submitted['primer_premio_serie'];
+                } else {
+                    unset($pp['serie']);
+                }
+            }
+            if (array_key_exists('primer_premio_fraccion', $submitted)) {
+                if ($submitted['primer_premio_fraccion'] !== '') {
+                    $pp['fraccion'] = $submitted['primer_premio_fraccion'];
+                } else {
+                    unset($pp['fraccion']);
+                }
+            }
+            $clone->primer_premio = $pp;
+        }
+        if (array_key_exists('segundo_premio', $submitted)) {
+            $clone->segundo_premio = $submitted['segundo_premio'] !== '' ? ['decimo' => $submitted['segundo_premio']] : null;
+        }
+        if (array_key_exists('reintegros', $submitted)) {
+            $clone->reintegros = $splitDecimos($submitted['reintegros']);
+        }
+        if (array_key_exists('terceros_premios', $submitted)) {
+            $clone->terceros_premios = $splitDecimos($submitted['terceros_premios']);
+        }
+        if (array_key_exists('cuartos_premios', $submitted)) {
+            $clone->cuartos_premios = $splitDecimos($submitted['cuartos_premios']);
+        }
+        if (array_key_exists('quintos_premios', $submitted)) {
+            $clone->quintos_premios = $splitDecimos($submitted['quintos_premios']);
+        }
+        if (array_key_exists('extracciones_5_cifras', $submitted)) {
+            $clone->extracciones_cinco_cifras = $splitDecimos($submitted['extracciones_5_cifras']);
+        }
+        if (array_key_exists('extracciones_4_cifras', $submitted)) {
+            $clone->extracciones_cuatro_cifras = $splitDecimos($submitted['extracciones_4_cifras']);
+        }
+        if (array_key_exists('extracciones_3_cifras', $submitted)) {
+            $clone->extracciones_tres_cifras = $splitDecimos($submitted['extracciones_3_cifras']);
+        }
+        if (array_key_exists('extracciones_2_cifras', $submitted)) {
+            $clone->extracciones_dos_cifras = $splitDecimos($submitted['extracciones_2_cifras']);
+        }
+        if (array_key_exists('pedrea', $submitted)) {
+            $parts = array_values(array_filter(array_map('trim', explode('-', $submitted['pedrea']))));
+            $clone->pedreas = array_map(fn ($n) => [
+                'decimo' => str_pad((string) $n, 5, '0', STR_PAD_LEFT),
+                'prize' => 1000,
+                'tipo' => 'pedrea',
+                'categoria' => 'Pedrea',
+            ], $parts);
+        }
+
+        return $clone;
     }
 
     /**
@@ -339,13 +605,13 @@ class LotteryScrutinyController extends Controller
                 ->with('error', $blockedMessage);
         }
 
-        $alreadySaved = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
-            ->where('lottery_id', $lotteryId)
+        $existingSaved = AdministrationLotteryScrutiny::where('administration_id', (int) $administrationId)
+            ->where('lottery_id', (int) $lotteryId)
             ->where('is_saved', true)
             ->exists();
-        if ($alreadySaved) {
+        if ($existingSaved) {
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
-                ->with('info', 'El escrutinio ya ha sido guardado');
+                ->with('info', 'Este escrutinio ya está guardado y bloqueado; no puede reprocesarse.');
         }
 
         try {
@@ -415,12 +681,13 @@ class LotteryScrutinyController extends Controller
             ->where('administration_lottery_scrutinies.is_saved', true)
             ->sum('scrutiny_detailed_results.premio_total');
 
-        $existingScrutiny = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
+        $existingLocked = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
             ->where('lottery_id', $lotteryId)
             ->lockForUpdate()
             ->first();
-        if ($existingScrutiny && $existingScrutiny->is_saved) {
-            throw new \RuntimeException('El escrutinio ya está guardado y no se puede volver a procesar.');
+
+        if ($existingLocked && $existingLocked->is_saved) {
+            throw new \RuntimeException('El escrutinio ya está guardado y no puede sobrescribirse.');
         }
 
         $scrutiny = AdministrationLotteryScrutiny::updateOrCreate([
@@ -596,6 +863,10 @@ class LotteryScrutinyController extends Controller
         $totalsTax['tax_withheld'] = round($totalsTax['tax_withheld'], 2);
         $totalsTax['net'] = round($totalsTax['net'], 2);
 
+        $pendingResultChanges = is_array($currentSummary['admin_result_changes'] ?? null)
+            ? $currentSummary['admin_result_changes']
+            : [];
+
         return view('lottery.scrutiny_results', compact(
             'lottery',
             'administration',
@@ -605,7 +876,8 @@ class LotteryScrutinyController extends Controller
             'participationCounts',
             'paidCountBySetId',
             'taxByResultId',
-            'totalsTax'
+            'totalsTax',
+            'pendingResultChanges'
         ));
     }
 
@@ -1474,10 +1746,28 @@ class LotteryScrutinyController extends Controller
                 ->with('info', 'El escrutinio ya ha sido guardado');
         }
 
+        $prizePaymentService = app(EntityLotteryPrizePaymentService::class);
+        $blockedMessage = $prizePaymentService->administrationScrutinyBlockedMessage((int) $administrationId, (int) $lotteryId);
+        if ($blockedMessage !== null) {
+            return redirect()->route('lottery.scrutiny', $lotteryId)
+                ->with('error', $blockedMessage);
+        }
+
+        $pendingChanges = is_array(($scrutiny->scrutiny_summary ?? [])['admin_result_changes'] ?? null)
+            ? $scrutiny->scrutiny_summary['admin_result_changes']
+            : [];
+
+        $reason = trim((string) $request->input('reason', ''));
+        if ($pendingChanges !== [] && mb_strlen($reason) < 3) {
+            return redirect()->back()
+                ->with('error', 'Debes indicar el motivo de las modificaciones realizadas antes de aceptar el escrutinio.');
+        }
+
         try {
             $alreadySaved = false;
+            $auditLog = null;
 
-            DB::transaction(function () use ($administrationId, $lotteryId, &$alreadySaved) {
+            DB::transaction(function () use ($administrationId, $lotteryId, $pendingChanges, $reason, $request, &$alreadySaved, &$auditLog) {
                 $scrutiny = AdministrationLotteryScrutiny::where('administration_id', $administrationId)
                     ->where('lottery_id', $lotteryId)
                     ->lockForUpdate()
@@ -1495,10 +1785,41 @@ class LotteryScrutinyController extends Controller
                     return;
                 }
 
+                if ($pendingChanges !== []) {
+                    $summary = is_array($scrutiny->scrutiny_summary) ? $scrutiny->scrutiny_summary : [];
+                    $summary['admin_result_change_reason'] = $reason;
+                    $scrutiny->scrutiny_summary = $summary;
+
+                    $firstChange = $pendingChanges[0];
+                    $firstDetail = $scrutiny->detailedResults()->first();
+                    $auditLog = ScrutinyResultAuditLog::create([
+                        'scrutiny_id' => $scrutiny->id,
+                        'detailed_result_id' => $firstDetail?->id,
+                        'lottery_id' => (int) $lotteryId,
+                        'administration_id' => (int) $administrationId,
+                        'entity_id' => $firstDetail?->entity_id,
+                        'set_id' => $firstDetail?->set_id,
+                        'user_id' => Auth::id(),
+                        'action' => 'admin_result_override',
+                        'old_winning_number' => mb_substr((string) ($firstChange['old'] ?? '—'), 0, 10),
+                        'new_winning_number' => mb_substr((string) ($firstChange['new'] ?? '—'), 0, 10),
+                        'old_premio_por_decimo' => 0,
+                        'new_premio_por_decimo' => 0,
+                        'old_premio_por_participacion' => 0,
+                        'new_premio_por_participacion' => 0,
+                        'old_premio_total' => 0,
+                        'new_premio_total' => (float) ($summary['total_prize_amount'] ?? 0),
+                        'confirmation_word' => 'aceptar cambios',
+                        'reason' => $reason,
+                        'ip_address' => $request->ip(),
+                    ]);
+                }
+
                 $scrutiny->update([
                     'is_saved' => true,
                     'saved_at' => now(),
                     'saved_by' => Auth::id(),
+                    'scrutiny_summary' => $scrutiny->scrutiny_summary,
                 ]);
 
                 app(EntityLotteryPrizePaymentService::class)->syncAfterScrutinySaved($scrutiny);
@@ -1509,9 +1830,31 @@ class LotteryScrutinyController extends Controller
                     ->with('info', 'El escrutinio ya ha sido guardado');
             }
 
+            if ($auditLog !== null && $pendingChanges !== []) {
+                $auditLog->load(['lottery', 'administration', 'entity', 'user']);
+                try {
+                    $superAdminEmails = User::query()
+                        ->where('role', User::ROLE_SUPER_ADMIN)
+                        ->whereNotNull('email')
+                        ->pluck('email')
+                        ->filter()
+                        ->unique()
+                        ->values();
+
+                    $panelUrl = route('lottery.show-results', $lotteryId);
+                    foreach ($superAdminEmails as $email) {
+                        Mail::to($email)->send(new ScrutinyResultModifiedAlertMail($auditLog, $panelUrl, $pendingChanges));
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('No se pudo enviar alerta de modificación de escrutinio al SuperAdmin', [
+                        'audit_log_id' => $auditLog->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
             return redirect()->route('lottery.show-administration-scrutiny', [$lotteryId, $administrationId])
                 ->with('success', 'Escrutinio guardado exitosamente');
-
         } catch (\Exception $e) {
             return redirect()->back()
                 ->with('error', 'Error al guardar el escrutinio: ' . $e->getMessage());

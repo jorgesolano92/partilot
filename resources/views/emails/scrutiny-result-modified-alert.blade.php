@@ -32,37 +32,58 @@
         <p><strong>Entidad afectada:</strong> {{ $auditLog->entity?->name ?? '—' }}</p>
         <p><strong>Fecha/hora:</strong> {{ $auditLog->created_at?->format('d/m/Y H:i:s') ?? now()->format('d/m/Y H:i:s') }} (IP: {{ $auditLog->ip_address ?? '—' }})</p>
 
-        <table>
-            <thead>
-                <tr>
-                    <th>Campo</th>
-                    <th>Valor anterior</th>
-                    <th>Valor nuevo</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td>Número premiado</td>
-                    <td>{{ $auditLog->old_winning_number }}</td>
-                    <td><strong>{{ $auditLog->new_winning_number }}</strong></td>
-                </tr>
-                <tr>
-                    <td>Premio por décimo</td>
-                    <td>{{ number_format((float) $auditLog->old_premio_por_decimo, 2, ',', '.') }} €</td>
-                    <td><strong>{{ number_format((float) $auditLog->new_premio_por_decimo, 2, ',', '.') }} €</strong></td>
-                </tr>
-                <tr>
-                    <td>Premio por participación</td>
-                    <td>{{ number_format((float) $auditLog->old_premio_por_participacion, 2, ',', '.') }} €</td>
-                    <td><strong>{{ number_format((float) $auditLog->new_premio_por_participacion, 2, ',', '.') }} €</strong></td>
-                </tr>
-                <tr>
-                    <td>Premio total línea</td>
-                    <td>{{ number_format((float) $auditLog->old_premio_total, 2, ',', '.') }} €</td>
-                    <td><strong>{{ number_format((float) $auditLog->new_premio_total, 2, ',', '.') }} €</strong></td>
-                </tr>
-            </tbody>
-        </table>
+        @if(!empty($fieldChanges))
+            <table>
+                <thead>
+                    <tr>
+                        <th>Campo de resultado modificado</th>
+                        <th>Valor en sistema</th>
+                        <th>Valor modificado por la administración</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($fieldChanges as $chg)
+                        <tr>
+                            <td><strong>{{ $chg['label'] ?? $chg['field'] ?? 'Campo' }}</strong></td>
+                            <td>{{ $chg['old'] ?? '—' }}</td>
+                            <td><strong>{{ $chg['new'] ?? '—' }}</strong></td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        @else
+            <table>
+                <thead>
+                    <tr>
+                        <th>Campo</th>
+                        <th>Valor anterior</th>
+                        <th>Valor nuevo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Número premiado</td>
+                        <td>{{ $auditLog->old_winning_number }}</td>
+                        <td><strong>{{ $auditLog->new_winning_number }}</strong></td>
+                    </tr>
+                    <tr>
+                        <td>Premio por décimo</td>
+                        <td>{{ number_format((float) $auditLog->old_premio_por_decimo, 2, ',', '.') }} €</td>
+                        <td><strong>{{ number_format((float) $auditLog->new_premio_por_decimo, 2, ',', '.') }} €</strong></td>
+                    </tr>
+                    <tr>
+                        <td>Premio por participación</td>
+                        <td>{{ number_format((float) $auditLog->old_premio_por_participacion, 2, ',', '.') }} €</td>
+                        <td><strong>{{ number_format((float) $auditLog->new_premio_por_participacion, 2, ',', '.') }} €</strong></td>
+                    </tr>
+                    <tr>
+                        <td>Premio total línea</td>
+                        <td>{{ number_format((float) $auditLog->old_premio_total, 2, ',', '.') }} €</td>
+                        <td><strong>{{ number_format((float) $auditLog->new_premio_total, 2, ',', '.') }} €</strong></td>
+                    </tr>
+                </tbody>
+            </table>
+        @endif
 
         @if(!empty($auditLog->reason))
             <p><strong>Motivo indicado por la administración:</strong><br>{{ $auditLog->reason }}</p>

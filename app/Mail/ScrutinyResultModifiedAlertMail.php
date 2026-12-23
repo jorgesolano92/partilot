@@ -15,7 +15,8 @@ class ScrutinyResultModifiedAlertMail extends Mailable
 
     public function __construct(
         public ScrutinyResultAuditLog $auditLog,
-        public string $panelUrl = ''
+        public string $panelUrl = '',
+        public array $fieldChanges = []
     ) {}
 
     public function envelope(): Envelope

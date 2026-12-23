@@ -591,6 +591,8 @@ Route::group(['prefix' => 'lottery'], function() {
     Route::get('/results', [LotteryController::class, 'showLotteryResults'])->name('lottery.results');
     // Rutas de escrutinio
     Route::get('/scrutiny/{lottery}', [LotteryScrutinyController::class, 'show'])->name('lottery.scrutiny');
+    Route::post('/scrutiny/{lottery}/review-next', [LotteryScrutinyController::class, 'reviewNext'])->name('lottery.scrutiny-review-next');
+    Route::post('/scrutiny/{lottery}/cancel', [LotteryScrutinyController::class, 'cancelDraft'])->name('lottery.cancel-scrutiny');
     Route::post('/scrutiny/{lottery}/process', [LotteryScrutinyController::class, 'process'])->name('lottery.process-scrutiny');
     Route::post('/scrutiny/{lottery}/save', [LotteryScrutinyController::class, 'save'])->name('lottery.save-scrutiny');
     Route::post('/scrutiny/{lottery}/detailed-result/{detailedResult}/adjust', [LotteryScrutinyController::class, 'adjustDetailedResult'])->name('lottery.adjust-detailed-result');

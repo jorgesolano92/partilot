@@ -84,14 +84,14 @@ class AdministrationLotteryScrutiny extends Model
      */
     public function getScrutinySummaryAttribute($value)
     {
-        $summary = json_decode($value, true);
-        
-        return [
+        $summary = is_array($value) ? $value : (json_decode((string) $value, true) ?: []);
+
+        return array_merge($summary, [
             'total_entities' => $summary['total_entities'] ?? 0,
             'total_winning_participations' => $summary['total_winning_participations'] ?? 0,
             'total_non_winning_participations' => $summary['total_non_winning_participations'] ?? 0,
-            'total_prize_amount' => $summary['total_prize_amount'] ?? 0.00
-        ];
+            'total_prize_amount' => $summary['total_prize_amount'] ?? 0.00,
+        ]);
     }
 
     /**
