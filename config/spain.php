@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 /**
  * Puerta territorial España (app).

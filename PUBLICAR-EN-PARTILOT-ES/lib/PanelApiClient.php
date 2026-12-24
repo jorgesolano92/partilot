@@ -47,6 +47,10 @@ final class PanelApiClient
             ];
         }
 
+        if (str_starts_with($body, "\xEF\xBB\xBF")) {
+            $body = substr($body, 3);
+        }
+
         $data = json_decode($body, true);
         if (! is_array($data)) {
             return [
