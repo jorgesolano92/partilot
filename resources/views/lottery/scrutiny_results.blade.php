@@ -386,12 +386,9 @@
                                                     <i class="ri-check-line me-1"></i> Aceptar
                                                 </button>
                                             @else
-                                                <form action="{{ route('lottery.save-scrutiny', $lottery->id) }}" method="POST" style="display: inline;">
-                                                    @csrf
-                                                    <button type="submit" style="border-radius: 30px; width: 200px; background-color: #28a745; color: #fff; padding: 8px; font-weight: bolder; position: relative;" class="btn btn-md btn-success mt-2" onclick="return confirm('¿Está seguro de que desea aceptar y guardar el escrutinio? Esta acción no se puede deshacer.')">
-                                                        <i class="ri-check-line me-1"></i> Aceptar
-                                                    </button>
-                                                </form>
+                                                <button type="button" data-bs-toggle="modal" data-bs-target="#confirmAcceptScrutinyModal" style="border-radius: 30px; width: 200px; background-color: #28a745; color: #fff; padding: 8px; font-weight: bolder; position: relative;" class="btn btn-md btn-success mt-2">
+                                                    <i class="ri-check-line me-1"></i> Aceptar
+                                                </button>
                                             @endif
                                         @else
                                             <div class="alert alert-success mt-2" style="border-radius: 30px; width: 200px; margin: 0 auto;">
@@ -424,6 +421,44 @@
 
 
 </div> <!-- container -->
+
+@if(!$scrutiny->is_saved && empty($pendingResultChanges))
+<div class="modal fade" id="confirmAcceptScrutinyModal" tabindex="-1" aria-labelledby="confirmAcceptScrutinyModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow" style="border-radius: 20px; overflow: hidden;">
+            <div class="modal-header border-0 pb-0" style="background: #f8f9fa; padding: 20px 24px 12px;">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width: 38px; height: 38px; background: #e8f8ee; color: #28a745;">
+                        <i class="ri-shield-check-line fs-5"></i>
+                    </span>
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0 text-dark" id="confirmAcceptScrutinyModalLabel">Confirmar y guardar escrutinio</h5>
+                        <small class="text-muted">Acción definitiva</small>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <form action="{{ route('lottery.save-scrutiny', $lottery->id) }}" method="POST">
+                @csrf
+                <div class="modal-body" style="padding: 18px 24px;">
+                    <p class="mb-2 text-dark" style="font-size: 14px; line-height: 1.5;">
+                        ¿Está seguro de que desea aceptar y guardar el escrutinio?
+                    </p>
+                    <div class="alert alert-warning border-0 rounded-4 mb-0 py-2 px-3 small">
+                        <i class="ri-alert-line me-1"></i> Esta acción no se puede deshacer y comunicará los resultados oficiales a las entidades y ganadores.
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0" style="padding: 0 24px 20px;">
+                    <button type="button" class="btn btn-light rounded-pill px-4 fw-semibold" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-success rounded-pill px-4 fw-bold" style="background-color: #28a745; border-color: #28a745;">
+                        <i class="ri-check-line me-1"></i> Aceptar y guardar
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endif
 
 <!-- Modal para mostrar detalles de premios -->
 <div class="modal fade" id="prizeDetailsModal" tabindex="-1" aria-labelledby="prizeDetailsModalLabel" aria-hidden="true">
@@ -599,12 +634,20 @@ function updateAdjustPreview() {
 
 document.addEventListener('DOMContentLoaded', function() {
     const wordInput = document.getElementById('adjustConfirmationWord');
+    const reasonInput = document.getElementById('adjustReason');
     const submitBtn = document.getElementById('adjustSubmitBtn');
     const premioInput = document.getElementById('adjustPremioPorDecimo');
+    const syncAdjustSubmitState = () => {
+        if (!wordInput || !submitBtn) return;
+        const wordOk = wordInput.value.trim().toLowerCase() === 'cambiar resultado';
+        const reasonOk = !reasonInput || reasonInput.value.trim().length >= 3;
+        submitBtn.disabled = !(wordOk && reasonOk);
+    };
     if (wordInput && submitBtn) {
-        wordInput.addEventListener('input', function() {
-            submitBtn.disabled = wordInput.value.trim() !== 'CONFIRMAR';
-        });
+        wordInput.addEventListener('input', syncAdjustSubmitState);
+        if (reasonInput) {
+            reasonInput.addEventListener('input', syncAdjustSubmitState);
+        }
     }
     if (premioInput) {
         premioInput.addEventListener('input', updateAdjustPreview);
@@ -645,15 +688,15 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
 
                     <div class="mb-3">
-                        <label for="adjustReason" class="form-label fw-semibold">Motivo de la corrección (opcional)</label>
-                        <textarea class="form-control" id="adjustReason" name="reason" rows="2" maxlength="1000" placeholder="Ej. Error en dígito o importe detectado en lista oficial"></textarea>
+                        <label for="adjustReason" class="form-label fw-semibold">Motivo de la corrección (obligatorio)</label>
+                        <textarea class="form-control" id="adjustReason" name="reason" rows="2" minlength="3" maxlength="1000" placeholder="Ej. Error en dígito o importe detectado en lista oficial" required></textarea>
                     </div>
 
                     <div class="mb-2">
                         <label for="adjustConfirmationWord" class="form-label fw-semibold text-danger">
-                            Escribe <code>CONFIRMAR</code> para aplicar este cambio:
+                            Escribe <code>cambiar resultado</code> para aplicar este cambio:
                         </label>
-                        <input type="text" class="form-control" id="adjustConfirmationWord" name="confirmation_word" autocomplete="off" placeholder="CONFIRMAR" required>
+                        <input type="text" class="form-control" id="adjustConfirmationWord" name="confirmation_word" autocomplete="off" placeholder="cambiar resultado" required>
                     </div>
                 </div>
                 <div class="modal-footer">

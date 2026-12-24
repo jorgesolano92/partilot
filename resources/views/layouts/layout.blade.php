@@ -1305,10 +1305,8 @@
                                 try {
                                     $entityIdsMenu = $currentUser->accessibleEntityIds();
                                     if ($entityIdsMenu !== []) {
-                                        $hasPresencialPrizePayment = \App\Models\EntityLotteryPrizeSetting::query()
-                                            ->whereIn('entity_id', $entityIdsMenu)
-                                            ->where('prize_payment_mode', \App\Models\EntityLotteryPrizeSetting::MODE_PRESENCIAL)
-                                            ->exists();
+                                        $hasPresencialPrizePayment = app(\App\Services\CounterPrizePaymentService::class)
+                                            ->hasCounterAccessForEntities($entityIdsMenu);
                                     }
                                 } catch (\Throwable) {
                                     $hasPresencialPrizePayment = false;
@@ -1728,6 +1726,24 @@
                                 </a>
                             </div>
                         @endif
+                    @endif
+
+                    @if(session('impersonator_user_id'))
+                        <div class="alert alert-dark mx-3 mt-3 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert" style="border-radius: 14px; background: #1e293b; color: #ffffff; border: 1px solid #f59e0b;">
+                            <div>
+                                <i class="ri-user-shared-line me-1 text-warning"></i>
+                                Estás operando como <strong>{{ session('impersonated_label') }}</strong>
+                                <span class="ms-2 opacity-75" style="font-size: 0.875rem;">
+                                    (Super Admin real: {{ session('impersonator_email') }} · registrado en auditoría)
+                                </span>
+                            </div>
+                            <form method="POST" action="{{ route('impersonate.stop') }}" class="m-0">
+                                @csrf
+                                <button type="submit" class="btn btn-sm btn-warning fw-semibold rounded-pill px-3">
+                                    <i class="ri-logout-box-r-line me-1"></i> Volver a Super Admin
+                                </button>
+                            </form>
+                        </div>
                     @endif
 
                     @yield('content')

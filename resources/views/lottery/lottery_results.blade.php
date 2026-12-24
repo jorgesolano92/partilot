@@ -175,16 +175,16 @@
                                     </td>
                                     <td>
                                         @php
-                                            $isScrutinized = false;
+                                            $isScrutinySaved = false;
                                             if (session('selected_administration.id')) {
                                                 $scrutiny = \App\Models\AdministrationLotteryScrutiny::where('administration_id', session('selected_administration.id'))
                                                     ->where('lottery_id', $lottery->id)
-                                                    ->where('is_scrutinized', true)
+                                                    ->where('is_saved', true)
                                                     ->first();
-                                                $isScrutinized = !is_null($scrutiny);
+                                                $isScrutinySaved = !is_null($scrutiny);
                                             }
                                         @endphp
-                                        @if($isScrutinized)
+                                        @if($isScrutinySaved)
                                             <label class="badge bg-success">SI</label>
                                         @else
                                             <label class="badge bg-danger">NO</label>
@@ -192,20 +192,10 @@
                                     </td>
                                     <td>{{ $lottery->lotteryType->name ?? 'Sin tipo' }}</td>
                                     <td class="text-end">
-                                        @php
-                                            $isScrutinized = false;
-                                            if (session('selected_administration.id')) {
-                                                $scrutiny = \App\Models\AdministrationLotteryScrutiny::where('administration_id', session('selected_administration.id'))
-                                                    ->where('lottery_id', $lottery->id)
-                                                    ->where('is_scrutinized', true)
-                                                    ->first();
-                                                $isScrutinized = !is_null($scrutiny);
-                                            }
-                                        @endphp
-                                        @if($isScrutinized)
+                                        @if($isScrutinySaved)
                                             <a href="{{ route('lottery.show-administration-scrutiny', [$lottery->id, session('selected_administration.id')]) }}" class="btn btn-sm btn-light" title="Ver Escrutinio"><img src="{{url('assets/form-groups/results.svg')}}" alt="" width="12"></a>
                                         @elseif($lottery->result && session('selected_administration.id'))
-                                            <a href="{{url('lottery/scrutiny', $lottery->id)}}" class="btn btn-sm btn-light" title="Realizar Escrutinio"><img src="{{url('assets/form-groups/escrutinio.svg')}}" alt="" width="12"></a>
+                                            <a href="{{ route('lottery.scrutiny', $lottery->id) }}" class="btn btn-sm btn-light" title="Realizar Escrutinio"><img src="{{url('assets/form-groups/escrutinio.svg')}}" alt="" width="12"></a>
                                         @else
                                             <span class="btn btn-sm btn-light disabled" title="Sorteo sin resultados aún"><img src="{{url('assets/form-groups/escrutinio.svg')}}" alt="" width="12" style="opacity: 0.5;"></span>
                                         @endif

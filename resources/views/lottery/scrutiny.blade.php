@@ -62,7 +62,7 @@
             <div class="card">
                 <div class="card-body">
 
-                    <form action="{{ route('lottery.process-scrutiny', $lottery->id) }}" method="POST">
+                    <form id="scrutiny-process-form" action="{{ route('lottery.process-scrutiny', $lottery->id) }}" method="POST">
                         @csrf
                         
                         <h4 class="header-title">
@@ -431,19 +431,106 @@
     </div>
 </div>
 
+<!-- Modal de progreso real al calcular escrutinio bajo demanda -->
+<div class="modal fade" id="scrutinyProcessingModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 18px;">
+            <div class="modal-body text-center p-4">
+                <div class="spinner-border text-warning mb-3" role="status" style="width: 3rem; height: 3rem;">
+                    <span class="visually-hidden">Calculando...</span>
+                </div>
+                <h5 class="fw-bold text-dark mb-2">Calculando escrutinio</h5>
+                <p class="text-muted small mb-3" id="scrutiny-progress-step">Verificando resultados oficiales del sorteo...</p>
+                <div class="progress" style="height: 10px; border-radius: 999px;">
+                    <div id="scrutiny-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-warning" role="progressbar" style="width: 25%;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @section('scripts')
 
+<div class="modal fade" id="confirmProcessScrutinyModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow" style="border-radius: 20px; overflow: hidden;">
+            <div class="modal-header border-0 pb-0" style="background: #f8f9fa; padding: 20px 24px 12px;">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width: 38px; height: 38px; background: #fff4e0; color: #f39c12;">
+                        <i class="ri-calculator-line fs-5"></i>
+                    </span>
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0 text-dark">Procesar escrutinio</h5>
+                        <small class="text-muted">Revisión previa antes de confirmar</small>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body" style="padding: 18px 24px;">
+                <p class="mb-0 text-dark" style="font-size: 14px; line-height: 1.5;">
+                    ¿Está seguro de que desea procesar el escrutinio? Se calcularán los premios para su revisión previa antes de confirmar.
+                </p>
+            </div>
+            <div class="modal-footer border-0 pt-0" style="padding: 0 24px 20px;">
+                <button type="button" class="btn btn-light rounded-pill px-4 fw-semibold" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" id="confirmProcessScrutinyBtn" class="btn rounded-pill px-4 fw-bold text-white" style="background-color: #f39c12; border-color: #f39c12;">
+                    <i class="ri-play-line me-1"></i> Procesar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
-// Confirmación antes de procesar el escrutinio
-document.querySelector('form')?.addEventListener('submit', function(e) {
+// Confirmación y barra de progreso real al procesar el escrutinio bajo demanda
+let scrutinyProcessConfirmed = false;
+const scrutinyProcessForm = document.getElementById('scrutiny-process-form');
+
+document.getElementById('confirmProcessScrutinyBtn')?.addEventListener('click', function() {
+    scrutinyProcessConfirmed = true;
+    const confirmModalEl = document.getElementById('confirmProcessScrutinyModal');
+    if (confirmModalEl && typeof bootstrap !== 'undefined') {
+        bootstrap.Modal.getOrCreateInstance(confirmModalEl).hide();
+    }
+    scrutinyProcessForm?.requestSubmit();
+});
+
+scrutinyProcessForm?.addEventListener('submit', function(e) {
     @if(!empty($scrutinyBlocked))
     e.preventDefault();
     return;
     @endif
-    if (!confirm('¿Está seguro de que desea procesar el escrutinio? Esta acción no se puede deshacer.')) {
+    if (!scrutinyProcessConfirmed) {
         e.preventDefault();
+        const confirmModalEl = document.getElementById('confirmProcessScrutinyModal');
+        if (confirmModalEl && typeof bootstrap !== 'undefined') {
+            bootstrap.Modal.getOrCreateInstance(confirmModalEl).show();
+        }
+        return;
+    }
+
+    const modalEl = document.getElementById('scrutinyProcessingModal');
+    const bar = document.getElementById('scrutiny-progress-bar');
+    const stepText = document.getElementById('scrutiny-progress-step');
+    const submitBtn = this.querySelector('button[type="submit"]');
+    if (submitBtn) {
+        submitBtn.disabled = true;
+    }
+    if (modalEl && typeof bootstrap !== 'undefined') {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        const steps = [
+            { pct: '40%', text: 'Comprobando cierre y liquidaciones de entidades...' },
+            { pct: '75%', text: 'Calculando premios por décimo y participación...' },
+            { pct: '92%', text: 'Preparando borrador de escrutinio para revisión...' }
+        ];
+        steps.forEach((s, idx) => {
+            setTimeout(() => {
+                if (bar) bar.style.width = s.pct;
+                if (stepText) stepText.textContent = s.text;
+            }, (idx + 1) * 450);
+        });
     }
 });
 

@@ -33,6 +33,7 @@ class AuditLogService
         AdministrationAuditLog::create([
             'administration_id' => $administration->id,
             'user_id' => $actor?->id,
+            'impersonated_by_user_id' => $this->resolveImpersonatorUserId($request),
             'field' => $field,
             'old_value' => $old,
             'new_value' => $new,
@@ -60,6 +61,7 @@ class AuditLogService
             'entity_id' => $manager->entity_id,
             'manager_id' => $manager->id,
             'user_id' => $actor?->id,
+            'impersonated_by_user_id' => $this->resolveImpersonatorUserId($request),
             'field' => $field,
             'old_value' => $old,
             'new_value' => $new,
@@ -105,6 +107,7 @@ class AuditLogService
         try {
             UserActivityAuditLog::create([
                 'user_id' => $actor?->id,
+                'impersonated_by_user_id' => $this->resolveImpersonatorUserId($request),
                 'administration_id' => $entity->administration_id,
                 'entity_id' => $entity->id,
                 'event' => UserActivityAuditLog::EVENT_ENTITY_UPDATED,
@@ -118,6 +121,47 @@ class AuditLogService
         } catch (\Throwable $e) {
             Log::warning('No se pudo registrar el cambio de entidad: '.$e->getMessage());
         }
+    }
+
+    public function logImpersonation(
+        User $superAdmin,
+        User $targetUser,
+        string $event,
+        string $scopeLabel,
+        Request $request,
+        ?int $administrationId = null,
+        ?int $entityId = null
+    ): void {
+        try {
+            UserActivityAuditLog::create([
+                'user_id' => $targetUser->id,
+                'impersonated_by_user_id' => $superAdmin->id,
+                'administration_id' => $administrationId,
+                'entity_id' => $entityId,
+                'event' => $event,
+                'channel' => UserActivityAuditLog::CHANNEL_PANEL,
+                'field' => 'impersonation',
+                'old_value' => $superAdmin->email,
+                'new_value' => $scopeLabel.' ('.$targetUser->email.')',
+                'ip' => $request->ip(),
+                'user_agent' => substr((string) $request->userAgent(), 0, 500) ?: null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo registrar la suplantación: '.$e->getMessage());
+        }
+    }
+
+    private function resolveImpersonatorUserId(?Request $request): ?int
+    {
+        if ($request && $request->hasSession()) {
+            $id = (int) $request->session()->get('impersonator_user_id', 0);
+
+            return $id > 0 ? $id : null;
+        }
+
+        $id = (int) session('impersonator_user_id', 0);
+
+        return $id > 0 ? $id : null;
     }
 
     /**

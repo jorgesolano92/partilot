@@ -349,11 +349,7 @@
                 <label class="form-label fw-semibold small" for="scConfirmWordInput">
                     Para confirmar y guardar en el log, escribe exactamente la palabra <code>CAMBIAR</code>:
                 </label>
-                <input type="text" id="scConfirmWordInput" class="form-control rounded-pill mb-3" placeholder="CAMBIAR" autocomplete="off">
-                <label class="form-label fw-semibold small" for="scManagerPasswordInput">
-                    Contraseña del gestor principal de la entidad (obligatoria):
-                </label>
-                <input type="password" id="scManagerPasswordInput" class="form-control rounded-pill" placeholder="Contraseña del gestor principal" autocomplete="current-password">
+                <input type="text" id="scConfirmWordInput" class="form-control rounded-pill" placeholder="CAMBIAR" autocomplete="off">
                 <div class="text-danger small mt-2 d-none" id="scConfirmError"></div>
             </div>
             <div class="modal-footer border-0 pt-0">
@@ -494,7 +490,6 @@ document.addEventListener('DOMContentLoaded', function() {
             `<span class="text-muted">Motivo: ${$('<div>').text(motivo).html()}</span>`
         );
         $('#scConfirmWordInput').val('');
-        $('#scManagerPasswordInput').val('');
         $('#scConfirmError').addClass('d-none').text('');
         $('#btnConfirmStatusChange').prop('disabled', true);
 
@@ -506,11 +501,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function syncConfirmButtonState() {
         const wordOk = ($('#scConfirmWordInput').val() || '').trim().toUpperCase() === 'CAMBIAR';
-        const passOk = ($('#scManagerPasswordInput').val() || '').trim().length > 0;
-        $('#btnConfirmStatusChange').prop('disabled', !(wordOk && passOk));
+        $('#btnConfirmStatusChange').prop('disabled', !wordOk);
     }
 
-    $('#scConfirmWordInput, #scManagerPasswordInput').on('input', syncConfirmButtonState);
+    $('#scConfirmWordInput').on('input', syncConfirmButtonState);
 
     $('#btnConfirmStatusChange').on('click', function() {
         const btn = $(this);
@@ -518,7 +512,6 @@ document.addEventListener('DOMContentLoaded', function() {
         const newStatus = $('#scNewStatusSelect').val();
         const motivo = ($('#scMotivoInput').val() || '').trim();
         const confirmWord = ($('#scConfirmWordInput').val() || '').trim();
-        const managerPassword = ($('#scManagerPasswordInput').val() || '');
         const ids = Array.from(selectedMap.keys());
 
         btn.prop('disabled', true).text('Procesando...');
@@ -533,8 +526,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 participation_ids: ids,
                 new_status: newStatus,
                 motivo: motivo,
-                confirm_word: confirmWord,
-                manager_password: managerPassword
+                confirm_word: confirmWord
             },
             success: function(res) {
                 const modalEl = document.getElementById('modalConfirmStatusChange');

@@ -19,6 +19,7 @@ class PaymentOperationAuditLog extends Model
 
     protected $fillable = [
         'user_id',
+        'impersonated_by_user_id',
         'operation_type',
         'amount',
         'entity_id',
@@ -38,5 +39,10 @@ class PaymentOperationAuditLog extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function impersonatedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'impersonated_by_user_id');
     }
 }

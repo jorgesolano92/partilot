@@ -194,6 +194,12 @@
                 <strong>Sorteo finalizado (solo lectura):</strong> puedes consultar <em>Pago Participaciones</em> y <em>Resumen General</em>, pero ya no admite nuevos pagos en ventanilla.
             </div>
         @endif
+        @if($dashboard['is_digital_online_mode'] && $dashboard['has_high_decimo_prize'])
+            <div class="alert alert-warning rounded-4 border-0 shadow-sm mb-3">
+                <i class="ri-vip-crown-line me-1"></i>
+                <strong>Pago presencial habilitado por premio superior (&gt; 2.000 €/décimo):</strong> este sorteo está en modalidad digital (Online), pero se habilita en ventanilla para validar participaciones con premio superior.
+            </div>
+        @endif
         @if(!$dashboard['has_scrutiny'])
             <div class="alert alert-warning rounded-4 border-0 shadow-sm mb-3">
                 <i class="ri-time-line me-1"></i>
@@ -318,6 +324,36 @@
 
                         <div id="vpAssignFeedback" class="small mt-2 d-none"></div>
                     </div>
+
+                    @if(!empty($dashboard['has_high_decimo_prize']))
+                        <div class="vp-soft-box p-3 p-md-4 mt-3 border border-warning-subtle">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <div class="fw-semibold text-dark">
+                                    <i class="ri-qr-code-line me-1 text-warning"></i> Participación Digital · Premio Superior (&gt; 2.000 €/décimo)
+                                </div>
+                            </div>
+                            <p class="small text-muted mb-2">
+                                Escanea el código QR de la app del usuario o introduce manualmente el código numérico justificativo.
+                            </p>
+                            <div class="row g-2 align-items-end">
+                                <div class="col-sm-6">
+                                    <label class="form-label small text-muted mb-1">Código numérico / QR</label>
+                                    <input type="text" id="vpDigitalCodeInput" class="form-control vp-input-pill" placeholder="Ej. 000123-4829" autocomplete="off">
+                                </div>
+                                <div class="col-sm-3">
+                                    <button type="button" id="vpDigitalValidateBtn" class="btn vp-btn-orange w-100 py-2" @disabled(!$dashboard['has_scrutiny'] || $dashboard['is_read_only'])>
+                                        Validar
+                                    </button>
+                                </div>
+                                <div class="col-sm-3">
+                                    <button type="button" id="vpDigitalScanQrBtn" class="btn vp-btn-dark w-100 py-2" @disabled(!$dashboard['has_scrutiny'] || $dashboard['is_read_only'])>
+                                        <i class="ri-camera-line me-1"></i> QR
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="vpDigitalFeedback" class="small mt-2 d-none"></div>
+                        </div>
+                    @endif
 
                     <div class="mt-3">
                         <a href="{{ route('entity-prize-funds.index') }}" class="btn vp-btn-dark px-4 py-2">
@@ -521,7 +557,9 @@ document.addEventListener('DOMContentLoaded', function () {
     const groupKey = @json($activeGroup['group_key'] ?? '');
     const csrfToken = @json(csrf_token());
     const resolveUrl = @json(route('counter-payments.resolve'));
+    const resolveDigitalUrl = @json(route('counter-payments.resolve-digital-code'));
     const payUrl = @json(route('counter-payments.pay'));
+    const hasHighDecimoPrize = @json((bool) ($dashboard['has_high_decimo_prize'] ?? false));
 
     const prefixInput = document.getElementById('vpPrefixInput');
     const prefixMirrors = document.querySelectorAll('.vp-prefix-mirror');
@@ -674,8 +712,126 @@ document.addEventListener('DOMContentLoaded', function () {
             payBtn.textContent = 'Pagar';
         }
     });
+
+    if (hasHighDecimoPrize) {
+        const digitalInput = document.getElementById('vpDigitalCodeInput');
+        const digitalBtn = document.getElementById('vpDigitalValidateBtn');
+        const digitalFeedback = document.getElementById('vpDigitalFeedback');
+        const scanQrBtn = document.getElementById('vpDigitalScanQrBtn');
+        const qrModalEl = document.getElementById('vpQrScannerModal');
+        let html5QrScanner = null;
+
+        function showDigitalFeedback(msg, isError) {
+            if (!digitalFeedback) return;
+            digitalFeedback.textContent = msg;
+            digitalFeedback.className = 'small mt-2 ' + (isError ? 'text-danger fw-semibold' : 'text-success fw-semibold');
+            digitalFeedback.classList.remove('d-none');
+        }
+
+        async function validateDigitalCode(rawCode) {
+            const code = (rawCode || '').trim();
+            if (!code) {
+                showDigitalFeedback('Introduce o escanea un código justificativo.', true);
+                return;
+            }
+            if (digitalBtn) digitalBtn.disabled = true;
+            try {
+                const resp = await fetch(resolveDigitalUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        group_key: groupKey,
+                        digital_code: code
+                    })
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok || !data.item) {
+                    showDigitalFeedback(data.message || 'Código justificativo no válido.', true);
+                    return;
+                }
+                if (!queue.has(data.item.participation_id)) {
+                    queue.set(data.item.participation_id, data.item);
+                    renderQueue();
+                    showDigitalFeedback(`Participación digital ${data.item.participation_code} validada y añadida al resumen de pago.`, false);
+                } else {
+                    showDigitalFeedback(`La participación ${data.item.participation_code} ya está en el resumen de pago.`, false);
+                }
+                if (digitalInput) digitalInput.value = '';
+            } catch (e) {
+                showDigitalFeedback('Error de conexión al validar el código digital.', true);
+            } finally {
+                if (digitalBtn) digitalBtn.disabled = false;
+            }
+        }
+
+        digitalBtn?.addEventListener('click', () => validateDigitalCode(digitalInput?.value));
+        digitalInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                validateDigitalCode(digitalInput.value);
+            }
+        });
+
+        async function stopQrScanner() {
+            if (html5QrScanner) {
+                try {
+                    await html5QrScanner.stop();
+                    await html5QrScanner.clear();
+                } catch (_) {}
+                html5QrScanner = null;
+            }
+        }
+
+        scanQrBtn?.addEventListener('click', async () => {
+            if (!qrModalEl || typeof bootstrap === 'undefined') return;
+            const modal = bootstrap.Modal.getOrCreateInstance(qrModalEl);
+            modal.show();
+            if (typeof Html5Qrcode === 'undefined') {
+                showDigitalFeedback('Lector de cámara no disponible. Introduce el código numérico manualmente.', true);
+                return;
+            }
+            try {
+                html5QrScanner = new Html5Qrcode('vpQrReaderBox');
+                await html5QrScanner.start(
+                    { facingMode: 'environment' },
+                    { fps: 10, qrbox: { width: 240, height: 240 } },
+                    async (decodedText) => {
+                        await stopQrScanner();
+                        modal.hide();
+                        if (digitalInput) digitalInput.value = decodedText;
+                        await validateDigitalCode(decodedText);
+                    }
+                );
+            } catch (err) {
+                showDigitalFeedback('No se pudo iniciar la cámara. Introduce el código numérico manualmente.', true);
+            }
+        });
+
+        qrModalEl?.addEventListener('hidden.bs.modal', stopQrScanner);
+    }
 });
 </script>
+@if(!empty($dashboard['has_high_decimo_prize']))
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<div class="modal fade" id="vpQrScannerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow" style="border-radius: 20px;">
+            <div class="modal-header border-0 pb-1">
+                <h5 class="modal-title fw-bold mb-0">Escanear QR de Participación Digital</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body text-center">
+                <div id="vpQrReaderBox" style="width: 100%; min-height: 260px; border-radius: 14px; overflow: hidden;"></div>
+                <small class="text-muted d-block mt-2">Si la cámara no puede leer el QR, cierra esta ventana e introduce el código numérico manualmente.</small>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
 @endif
 
 @if($activeSetting && $activeSetting->isModePresencial() && !Auth::user()->isEntityPanelReadOnly())
@@ -727,8 +883,8 @@ document.addEventListener('DOMContentLoaded', function () {
                             <textarea name="presencial_contact_notes" class="form-control" rows="2" style="border-radius: 14px;" placeholder="Observaciones y URL de Google Maps...">{{ old('presencial_contact_notes', $activeSetting->presencial_contact_notes) }}</textarea>
                         </div>
                         <div class="col-12">
-                            <label class="form-label small fw-semibold mb-1 text-dark">Contraseña del gestor principal de la entidad (obligatoria)</label>
-                            <input type="password" name="manager_password" class="form-control vp-input-pill" required placeholder="Introduce la contraseña del gestor principal" autocomplete="current-password">
+                            <label class="form-label small fw-semibold mb-1 text-dark">Palabra de confirmación (escribe exactamente <code>CONFIRMAR CAMBIO</code>)</label>
+                            <input type="text" name="confirm_word" class="form-control vp-input-pill" required placeholder="CONFIRMAR CAMBIO" autocomplete="off">
                         </div>
                     </div>
                 </div>

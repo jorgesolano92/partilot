@@ -1430,6 +1430,7 @@
                                                                 <div class="text-secondary small" style="max-width: 560px;">
                                                                     <strong class="text-dark d-block mb-1">¿Cómo se pagarán los premios de este sorteo?</strong>
                                                                     Al confirmar el cierre podrás elegir entre <strong>Pago presencial</strong> (fecha de inicio, días y horarios de cobro, dirección con Google Maps y contacto) o <strong>Pago online</strong> gestionado por Partilot.
+                                                                    <div id="entidad-modalidad-pago-estado" class="mt-2 d-none"></div>
                                                                 </div>
                                                                 <button type="button" class="btn px-4" id="btn-entidad-elegir-modalidad-pago" style="border-radius: 999px; background-color: #e78307; color: #111827; font-weight: 700; padding: 12px 24px;">
                                                                     Definir forma de pago de premios y cerrar
@@ -2751,6 +2752,7 @@ $(document).ready(function() {
                 if (response.success) {
                     const summary = response.summary;
                     liquidacionSummaryActual = summary;
+                    actualizarEstadoBotonModalidadPago(summary);
                     console.log('Resumen calculado:', summary);
                     
                     $('#liquidacion-total-participaciones').text(summary.total_participations);
@@ -4682,7 +4684,47 @@ $(document).ready(function() {
         configurarLiquidacionPorTipo();
     });
 
+    function actualizarEstadoBotonModalidadPago(summary) {
+        const $btn = $('#btn-entidad-elegir-modalidad-pago');
+        const $estado = $('#entidad-modalidad-pago-estado');
+        if (!$btn.length) return;
+
+        const isLocked = Boolean(summary && summary.prize_mode_locked);
+        const mode = summary ? summary.prize_payment_mode : null;
+        const canEdit = !summary || summary.can_edit_prize_mode !== false;
+        const drawDate = summary && summary.draw_date_formatted ? summary.draw_date_formatted : null;
+
+        let estadoHtml = '';
+        if (isLocked) {
+            const modeLabel = mode === 'online' ? 'Pago online (PARTILOT)' : 'Pago presencial';
+            estadoHtml += `<span class="badge bg-light text-dark border me-2">Modalidad actual: <strong>${modeLabel}</strong></span>`;
+        }
+
+        if (!canEdit) {
+            $btn.prop('disabled', true)
+                .css({ opacity: '0.55', cursor: 'not-allowed' })
+                .text('Forma de pago bloqueada (fecha de sorteo alcanzada)');
+            estadoHtml += `<span class="text-danger fw-semibold d-block mt-1">El plazo para modificar la forma de pago finalizó al llegar la fecha del sorteo${drawDate ? ' (' + drawDate + ')' : ''}. Solo el Super Administrador puede cambiarla por urgencia.</span>`;
+        } else {
+            $btn.prop('disabled', false)
+                .css({ opacity: '1', cursor: 'pointer' })
+                .text(isLocked ? 'Cambiar forma de pago de premios' : 'Definir forma de pago de premios y cerrar');
+            if (isLocked) {
+                estadoHtml += `<span class="text-muted">Puedes cambiar de opinión hasta el día anterior al sorteo${drawDate ? ' (' + drawDate + ')' : ''}.</span>`;
+            }
+        }
+
+        if (estadoHtml) {
+            $estado.html(estadoHtml).removeClass('d-none');
+        } else {
+            $estado.empty().addClass('d-none');
+        }
+    }
+
     $('#btn-entidad-elegir-modalidad-pago').on('click', function() {
+        if ($(this).prop('disabled')) {
+            return;
+        }
         $('#btn-aceptar-liquidacion').trigger('click');
     });
 

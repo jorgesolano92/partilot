@@ -163,9 +163,9 @@ function partilot_render_ticket(array $ticket, array $config): void
                 . '<span class="badge-pill">SORTEO NO CELEBRADO</span></div>';
         } else {
             $statusHtml = '<div class="status-box status-pending">'
-                . '<h4>Resultados pendientes</h4>'
-                . '<p>El sorteo ya tiene fecha, pero los resultados aún no están publicados.</p>'
-                . '<span class="badge-pill">RESULTADOS PENDIENTES</span></div>';
+                . '<h4>Pendiente de escrutinio</h4>'
+                . '<p>El sorteo ya tiene fecha, pero la administración de lotería aún no ha confirmado el escrutinio.</p>'
+                . '<span class="badge-pill">PENDIENTE DE ESCRUTINIO</span></div>';
         }
     } elseif (! empty($prize['has_won'])) {
         $amount = number_format((float) ($prize['prize_amount'] ?? 0), 2, ',', '.');
@@ -173,6 +173,20 @@ function partilot_render_ticket(array $ticket, array $config): void
             . '<h4>¡Felicidades!</h4>'
             . '<div class="prize-amount">' . $amount . '€</div>'
             . '<p>Premio por participación</p></div>';
+        $collection = is_array($prize['prize_collection'] ?? null) ? $prize['prize_collection'] : [];
+        $presencialText = trim((string) ($collection['presencial_contact']['formatted'] ?? $collection['user_message'] ?? ''));
+        $showPresencial = $collection !== [] && empty($collection['is_paid']) && (
+            (($collection['block_reason'] ?? null) === 'mode_presencial')
+            || (($collection['mode'] ?? null) === 'presencial')
+            || $presencialText !== ''
+        );
+        if ($showPresencial) {
+            $statusHtml .= '<div class="status-box" style="margin-top:1rem;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;text-align:left;">'
+                . '<h4>Cobro presencial</h4>'
+                . '<p>Esta participación se cobra en la entidad. Presenta el papel. No se puede cobrar online.</p>'
+                . ($presencialText !== '' ? '<p>' . nl2br(partilot_escape($presencialText)) . '</p>' : '')
+                . '</div>';
+        }
     } else {
         $statusHtml = '<div class="status-box status-no-prize">'
             . '<h4>Sin premio</h4>'

@@ -111,7 +111,8 @@ class ParticipationPublicCheckService
         $reservedNumbers = $reserve->reservation_numbers ?? [];
         $winningNumbers = count($reservedNumbers) === 1 ? $reservedNumbers : $reservedNumbers;
 
-        $drawStatus = $this->resolveDrawStatus($lottery);
+        $administrationId = (int) ($set->entity?->administration_id ?? $reserve?->entity?->administration_id ?? 0);
+        $drawStatus = $this->resolveDrawStatus($lottery, $administrationId > 0 ? $administrationId : null);
         $scrutinyResults = collect();
         $totalPrizeAmount = 0.0;
         $allWinningCategories = [];
@@ -166,6 +167,20 @@ class ParticipationPublicCheckService
             $prizeInfo = null;
         } elseif ($scrutinyResults->count() > 0) {
             $drawStatus = 'completed';
+            $prizePaymentService = app(EntityLotteryPrizePaymentService::class);
+            $entityId = (int) ($participation->entity_id ?? $set->entity_id ?? 0);
+            $lotteryId = (int) ($lottery?->id ?? 0);
+            $setting = ($entityId > 0 && $lotteryId > 0)
+                ? $prizePaymentService->getSettings($entityId, $lotteryId)
+                : null;
+            $gate = $prizePaymentService->evaluateOnlineCollection($participation, $totalPrizeAmount);
+            $isPaid = $participation->status === 'pagada'
+                || $participation->collected_at !== null
+                || $participation->donated_at !== null;
+            $presencialContact = ($setting && ($setting->isModePresencial() || ($gate['block_reason'] ?? null) === 'high_decimo_prize'))
+                ? $prizePaymentService->presencialContactPayload($setting)
+                : null;
+
             $prizeInfo = [
                 'has_won' => true,
                 'prize_category' => 'Premio del Escrutinio',
@@ -175,6 +190,14 @@ class ParticipationPublicCheckService
                 'matching_numbers' => $winningNumbers,
                 'winning_categories' => $allWinningCategories,
                 'scrutiny_results_count' => $scrutinyResults->count(),
+                'prize_collection' => [
+                    'is_paid' => $isPaid,
+                    'mode' => $setting?->prize_payment_mode,
+                    'cobrable' => (bool) ($gate['cobrable'] ?? false),
+                    'block_reason' => $gate['block_reason'] ?? null,
+                    'user_message' => $gate['user_message'] ?? null,
+                    'presencial_contact' => $presencialContact,
+                ],
             ];
         } else {
             $drawStatus = 'completed';
@@ -258,7 +281,7 @@ class ParticipationPublicCheckService
      * @param  object|null  $lottery
      * @return 'pending_celebration'|'pending_results'|'completed'
      */
-    public function resolveDrawStatus($lottery): string
+    public function resolveDrawStatus($lottery, ?int $administrationId = null): string
     {
         if (! $lottery || empty($lottery->draw_date)) {
             return 'pending_celebration';
@@ -278,16 +301,19 @@ class ParticipationPublicCheckService
 
         $lotteryId = $lottery->id ?? null;
         if ($lotteryId) {
-            $hasScrutiny = DB::table('administration_lottery_scrutinies')
+            $scrutinyQuery = DB::table('administration_lottery_scrutinies')
                 ->where('lottery_id', $lotteryId)
                 ->where('is_scrutinized', true)
-                ->exists();
-            if ($hasScrutiny) {
+                ->where('is_saved', true);
+            if ($administrationId) {
+                $scrutinyQuery->where('administration_id', $administrationId);
+            }
+            if ($scrutinyQuery->exists()) {
                 return 'completed';
             }
         }
 
-        // Día del sorteo o posterior sin escrutinio publicado.
+        // Día del sorteo o posterior sin escrutinio confirmado por la administración.
         return 'pending_results';
     }
 
@@ -295,7 +321,7 @@ class ParticipationPublicCheckService
     {
         return match ($drawStatus) {
             'completed' => 'Sorteado',
-            'pending_results' => 'Pendiente de resultados',
+            'pending_results' => 'Pendiente de escrutinio',
             default => 'Pendiente de sorteo',
         };
     }

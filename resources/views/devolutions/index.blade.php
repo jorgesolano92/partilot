@@ -420,16 +420,27 @@
                                                             </span>
                                                         @endif
                                                     @elseif(!Auth::user()->isEntityPanelReadOnly() && ($selectedTipo ?? 'administracion') === 'administracion')
-                                                        <a href="{{ route('devolutions.create', ['entity_id' => $row['entity_id'], 'lottery_id' => $row['lottery_id'], 'reserve_id' => $row['anchor_reserve_id'], 'tipo' => 'administracion', 'step' => 'liquidacion']) }}"
-                                                            class="pl-row-action-btn"
-                                                            title="Cierre y modalidad de pago de premios">
-                                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                                                <path d="M9 6h6l-1 3h-4L9 6z"/>
-                                                                <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
-                                                                <path d="M12 12v5"/>
-                                                                <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
-                                                            </svg>
-                                                        </a>
+                                                        @if($row['can_edit_prize_mode'] ?? true)
+                                                            <a href="{{ route('devolutions.create', ['entity_id' => $row['entity_id'], 'lottery_id' => $row['lottery_id'], 'reserve_id' => $row['anchor_reserve_id'], 'tipo' => 'administracion', 'step' => 'liquidacion']) }}"
+                                                                class="pl-row-action-btn"
+                                                                title="{{ !empty($row['has_prize_mode_locked']) ? 'Cambiar forma de pago de premios (actual: ' . ($row['prize_mode_label'] ?? '') . ') — disponible hasta el día anterior al sorteo' : 'Cierre y modalidad de pago de premios' }}">
+                                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                                    <path d="M9 6h6l-1 3h-4L9 6z"/>
+                                                                    <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
+                                                                    <path d="M12 12v5"/>
+                                                                    <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
+                                                                </svg>
+                                                            </a>
+                                                        @else
+                                                            <span class="pl-row-action-btn is-disabled" title="Plazo cerrado: no se puede modificar la forma de pago desde el día del sorteo (solo Super Admin)">
+                                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                                    <path d="M9 6h6l-1 3h-4L9 6z"/>
+                                                                    <path d="M7 9h10c2 2.5 3 5.5 3 8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4c0-2.5 1-5.5 3-8z"/>
+                                                                    <path d="M12 12v5"/>
+                                                                    <path d="M10.5 13.5c0-.8.7-1.5 1.5-1.5s1.5.7 1.5 1.5-.7 1.5-1.5 1.5-1.5.7-1.5 1.5.7 1.5 1.5 1.5 1.5-.7 1.5-1.5"/>
+                                                                </svg>
+                                                            </span>
+                                                        @endif
                                                     @endif
 
                                                     <button type="button"

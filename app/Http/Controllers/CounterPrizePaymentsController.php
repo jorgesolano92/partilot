@@ -94,6 +94,34 @@ class CounterPrizePaymentsController extends Controller
         return response()->json($result, $result['ok'] ? 200 : 422);
     }
 
+    public function resolveDigitalCode(Request $request): JsonResponse
+    {
+        $user = auth()->user();
+        if (! $user || (! $user->isEntity() && ! $user->isSuperAdmin())) {
+            return response()->json(['ok' => false, 'message' => 'Sin permisos.'], 403);
+        }
+
+        $validated = $request->validate([
+            'group_key' => 'required|string|max:120',
+            'digital_code' => 'required|string|max:80',
+        ]);
+
+        $group = $this->counterService->listPresencialGroupsForUser($user, false)
+            ->firstWhere('group_key', $validated['group_key']);
+
+        if (! $group) {
+            return response()->json(['ok' => false, 'message' => 'Sorteo/reserva no disponible para pagos activos.'], 404);
+        }
+
+        $result = $this->counterService->resolveHighPrizeDigitalCode(
+            $group['setting'],
+            $validated['digital_code'],
+            $group['reserve_ids'] ?? null
+        );
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
+    }
+
     public function pay(Request $request): JsonResponse
     {
         $user = auth()->user();

@@ -105,19 +105,28 @@ class LotteryDigitalizationService
         $physical = $this->isPhysicalParticipation($participation);
         $sorteado = $drawStatus === 'completed';
 
-        // Tras el sorteo no se «digitaliza»; se gestiona (cobrar/donar/código) si hay premio.
+        // Tras el sorteo no se «digitaliza»; se gestiona (cobrar/donar/código) si hay premio y no es pago presencial/mayor.
         $canDigitalize = $physical && ! $closed && ! $sorteado;
         $canStore = $physical && ! $closed && ! $sorteado;
         $canManage = $physical && $sorteado && $hasWon;
+        $notice = $closed && ! $canManage
+            ? $this->digitalizationClosedMessage($lottery)
+            : null;
+
+        if ($canManage) {
+            $gate = app(EntityLotteryPrizePaymentService::class)->evaluateOnlineCollection($participation);
+            if (in_array($gate['block_reason'] ?? null, ['mode_presencial', 'high_decimo_prize', 'unilateral_block'], true)) {
+                $canManage = false;
+                $notice = $gate['user_message'] ?? $notice;
+            }
+        }
 
         return [
             'can_digitalize' => $canDigitalize,
             'can_store_in_warehouse' => $canStore,
             'can_manage' => $canManage,
             'digitalization_closed' => $closed,
-            'notice' => $closed && ! $canManage
-                ? $this->digitalizationClosedMessage($lottery)
-                : null,
+            'notice' => $notice,
         ];
     }
 }

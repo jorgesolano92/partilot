@@ -30,7 +30,6 @@ class CounterPrizePaymentService
     public function listPresencialSettingsForUser(\App\Models\User $user): Collection
     {
         $query = EntityLotteryPrizeSetting::query()
-            ->where('prize_payment_mode', EntityLotteryPrizeSetting::MODE_PRESENCIAL)
             ->with(['entity', 'lottery'])
             ->orderByDesc('updated_at');
 
@@ -42,7 +41,47 @@ class CounterPrizePaymentService
             $query->whereIn('entity_id', $entityIds);
         }
 
-        return $query->get();
+        $prizeService = app(EntityLotteryPrizePaymentService::class);
+
+        return $query->get()->filter(function (EntityLotteryPrizeSetting $setting) use ($prizeService) {
+            if ($setting->isModePresencial()) {
+                return true;
+            }
+
+            return $prizeService->hasHighDecimoPrizeForEntityLottery(
+                (int) $setting->entity_id,
+                (int) $setting->lottery_id
+            );
+        })->values();
+    }
+
+    /**
+     * Indica si alguna de las entidades tiene acceso a Pago Ventanilla (modo presencial o premio superior > 2.000 €/décimo).
+     *
+     * @param  array<int, int>  $entityIds
+     */
+    public function hasCounterAccessForEntities(array $entityIds): bool
+    {
+        if ($entityIds === []) {
+            return false;
+        }
+
+        $settings = EntityLotteryPrizeSetting::query()
+            ->whereIn('entity_id', $entityIds)
+            ->get(['id', 'entity_id', 'lottery_id', 'prize_payment_mode']);
+
+        if ($settings->contains(fn (EntityLotteryPrizeSetting $s) => $s->isModePresencial())) {
+            return true;
+        }
+
+        $prizeService = app(EntityLotteryPrizePaymentService::class);
+        foreach ($settings as $setting) {
+            if ($prizeService->hasHighDecimoPrizeForEntityLottery((int) $setting->entity_id, (int) $setting->lottery_id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -300,10 +339,15 @@ class CounterPrizePaymentService
             default => number_format(min($playedAmounts), 2, ',', '.').' € – '.number_format(max($playedAmounts), 2, ',', '.').' €',
         };
 
+        $hasHighDecimoPrize = app(EntityLotteryPrizePaymentService::class)
+            ->hasHighDecimoPrizeForEntityLottery($entityId, $lotteryId, $reserveIds !== [] ? $reserveIds : null);
+
         return [
             'setting' => $setting,
             'is_read_only' => $isReadOnly,
             'has_scrutiny' => (bool) $scrutiny,
+            'has_high_decimo_prize' => $hasHighDecimoPrize,
+            'is_digital_online_mode' => ! $setting->isModePresencial(),
             'design_image_url' => $designImageUrl,
             'lottery_number_label' => $setting->lottery?->displayLabel() ?? ('Sorteo #'.$lotteryId),
             'numbers_label' => $numbers !== [] ? implode(' · ', $numbers) : '—',
@@ -507,6 +551,103 @@ class CounterPrizePaymentService
     }
 
     /**
+     * Valida y resuelve una participación digital con premio superior (> 2.000 €/décimo)
+     * mediante su código QR o código numérico justificativo.
+     *
+     * @param  array<int, int>|null  $reserveIdsFilter
+     * @return array{ok: bool, message?: string, item?: array<string, mixed>}
+     */
+    public function resolveHighPrizeDigitalCode(
+        EntityLotteryPrizeSetting $setting,
+        string $rawCode,
+        ?array $reserveIdsFilter = null
+    ): array {
+        $setting->loadMissing(['entity', 'lottery']);
+        $entityId = (int) $setting->entity_id;
+        $lotteryId = (int) $setting->lottery_id;
+        $prizeService = app(EntityLotteryPrizePaymentService::class);
+
+        if (! $prizeService->hasHighDecimoPrizeForEntityLottery($entityId, $lotteryId, $reserveIdsFilter)) {
+            return ['ok' => false, 'message' => 'Este sorteo no tiene premios superiores a 2.000 €/décimo.'];
+        }
+
+        $p = $prizeService->resolveParticipationFromHighPrizeCode($rawCode);
+        if (! $p) {
+            return ['ok' => false, 'message' => 'El código QR o código numérico no es válido.'];
+        }
+
+        if ((int) $p->entity_id !== $entityId) {
+            return ['ok' => false, 'message' => 'Esta participación pertenece a otra entidad.'];
+        }
+
+        $p->loadMissing(['set.reserve']);
+        if ((int) ($p->set?->reserve?->lottery_id ?? 0) !== $lotteryId) {
+            return ['ok' => false, 'message' => 'Esta participación pertenece a otro sorteo.'];
+        }
+
+        if ($reserveIdsFilter !== null && $reserveIdsFilter !== [] && ! in_array((int) ($p->set?->reserve_id ?? 0), $reserveIdsFilter, true)) {
+            return ['ok' => false, 'message' => 'Esta participación pertenece a otra reserva o número.'];
+        }
+
+        if (! $p->requiresOnlinePrizeCollection()) {
+            return ['ok' => false, 'message' => 'Este código solo aplica a participaciones digitales.'];
+        }
+
+        if (! in_array((string) $p->status, ['vendida', 'pagada'], true)) {
+            return ['ok' => false, 'message' => "La participación no está vendida (estado actual: {$p->status})."];
+        }
+
+        $alreadyPaid = EntityCounterPayment::query()
+            ->where('participation_id', $p->id)
+            ->active()
+            ->exists();
+
+        if ($alreadyPaid || $p->collected_at !== null || $p->donated_at !== null) {
+            return ['ok' => false, 'message' => 'Esta participación digital ya consta como pagada o gestionada.'];
+        }
+
+        if (! $prizeService->exceedsOnlineDecimoThreshold($p)) {
+            return ['ok' => false, 'message' => 'Esta participación no supera los 2.000 €/décimo y debe gestionarse online.'];
+        }
+
+        $adminId = $setting->entity?->administration_id;
+        $scrutiny = $adminId
+            ? AdministrationLotteryScrutiny::query()
+                ->where('lottery_id', $lotteryId)
+                ->where('administration_id', $adminId)
+                ->where('is_saved', true)
+                ->first()
+            : null;
+
+        if (! $scrutiny) {
+            return ['ok' => false, 'message' => 'El sorteo aún no tiene escrutinio guardado.'];
+        }
+
+        $prize = round((float) ScrutinyDetailedResult::query()
+            ->where('scrutiny_id', $scrutiny->id)
+            ->where('entity_id', $entityId)
+            ->where('set_id', (int) $p->set_id)
+            ->where('total_participations', '>', 0)
+            ->sum('premio_por_participacion'), 2);
+
+        if ($prize <= 0) {
+            return ['ok' => false, 'message' => 'La participación no tiene premio asignado en el escrutinio.'];
+        }
+
+        return [
+            'ok' => true,
+            'item' => [
+                'participation_id' => (int) $p->id,
+                'participation_code' => (string) $p->participation_code,
+                'prize_amount' => $prize,
+                'is_digital' => true,
+                'justification_code' => $prizeService->highPrizeJustificationCode($p),
+                'timestamp_label' => now()->format('d/m/y - H:i').'h',
+            ],
+        ];
+    }
+
+    /**
      * Registra el pago presencial en ventanilla (aislado de PARTILOT online).
      *
      * @param  array<int, int>  $participationIds
@@ -575,8 +716,10 @@ class CounterPrizePaymentService
             $paidTotal = 0.0;
             $now = now();
 
+            $prizeService = app(EntityLotteryPrizePaymentService::class);
             foreach ($participations as $p) {
-                if (str_starts_with((string) $p->participation_code, '1D/')) {
+                $isDigital = $p->requiresOnlinePrizeCollection();
+                if ($isDigital && ! $prizeService->exceedsOnlineDecimoThreshold($p)) {
                     continue;
                 }
                 if (! in_array((string) $p->status, ['vendida', 'pagada'], true)) {

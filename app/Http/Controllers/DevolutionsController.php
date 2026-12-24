@@ -427,6 +427,29 @@ class DevolutionsController extends Controller
         $summary['special_prize_required_fractions'] = $units['count'];
         $summary['special_prize_amount'] = $units['amount'];
 
+        $entityIdForPrize = (int) (request()->input('entity_id') ?? 0);
+        if ($entityIdForPrize <= 0 && ! empty($setIds)) {
+            $entityIdForPrize = (int) (Set::query()->whereIn('id', $setIds)->value('entity_id') ?? 0);
+        }
+
+        $lotteryForPrize = $lotteryId ? Lottery::query()->find($lotteryId, ['id', 'draw_date']) : null;
+        $drawDate = $lotteryForPrize?->draw_date ? Carbon::parse($lotteryForPrize->draw_date)->startOfDay() : null;
+        $isDrawDayOrAfter = $drawDate !== null && now()->startOfDay()->gte($drawDate);
+
+        $prizeSetting = ($entityIdForPrize > 0 && $lotteryId)
+            ? EntityLotteryPrizeSetting::query()
+                ->where('entity_id', $entityIdForPrize)
+                ->where('lottery_id', $lotteryId)
+                ->first()
+            : null;
+
+        $summary['prize_payment_mode'] = $prizeSetting?->prize_payment_mode;
+        $summary['prize_mode_locked'] = $prizeSetting !== null && $prizeSetting->mode_locked_at !== null;
+        $summary['is_draw_day_or_after'] = $isDrawDayOrAfter;
+        $summary['can_edit_prize_mode'] = app(EntityLotteryPrizePaymentService::class)
+            ->canChangePrizePaymentMode($this->currentUser(), $lotteryForPrize);
+        $summary['draw_date_formatted'] = $drawDate ? $drawDate->format('d/m/Y') : null;
+
         return $summary;
     }
 
@@ -1329,6 +1352,9 @@ class DevolutionsController extends Controller
             ->get(['entity_id', 'lottery_id'])
             ->mapWithKeys(fn ($d) => [$d->entity_id.':'.$d->lottery_id => true])
             ->all();
+        $prizeSettingsByPair = EntityLotteryPrizeSetting::query()
+            ->get(['entity_id', 'lottery_id', 'prize_payment_mode', 'mode_locked_at'])
+            ->keyBy(fn ($s) => $s->entity_id.':'.$s->lottery_id);
 
         $canManageEconomic = $user->isSuperAdmin() || $user->isAdministration();
         $rows = [];
@@ -1424,6 +1450,14 @@ class DevolutionsController extends Controller
             $isLiquidated = $disponibles === 0 && abs($saldo) <= 0.009;
             $hasDecision = isset($decisionsByPair[$elKey]);
             $isNearDeadline = $effectiveDeadline !== null && $today->copy()->addDays($daysBeforeDraw)->gte($effectiveDeadline);
+            $prizeSetting = $prizeSettingsByPair->get($elKey);
+            $hasPrizeModeLocked = $prizeSetting !== null && $prizeSetting->mode_locked_at !== null;
+            $prizeModeLabel = $prizeSetting?->prize_payment_mode === 'online'
+                ? 'Online'
+                : ($prizeSetting?->prize_payment_mode === 'presencial' ? 'Presencial' : null);
+            $drawDate = $lottery->draw_date ? Carbon::parse($lottery->draw_date)->startOfDay() : null;
+            $isDrawDayOrAfter = $drawDate !== null && $today->gte($drawDate);
+            $canEditPrizeMode = $user->isSuperAdmin() || ! $isDrawDayOrAfter;
 
             if ($isLiquidated) {
                 $estado = 'Liquidado';
@@ -1473,6 +1507,11 @@ class DevolutionsController extends Controller
                 ]),
                 'can_economic' => $canManageEconomic,
                 'economic_enabled' => $canManageEconomic && ! $isLiquidated,
+                'has_prize_mode_locked' => $hasPrizeModeLocked,
+                'prize_payment_mode' => $prizeSetting?->prize_payment_mode,
+                'prize_mode_label' => $prizeModeLabel,
+                'is_draw_day_or_after' => $isDrawDayOrAfter,
+                'can_edit_prize_mode' => $canEditPrizeMode,
                 'latest_devolution_id' => $latestDevId,
             ];
         }
@@ -2277,6 +2316,18 @@ class DevolutionsController extends Controller
                     }
                     // Pago 0 / ruido: no bloquear el cierre; no persistir apuntes.
                     $data['liquidacion']['pagos'] = [];
+                }
+            }
+
+            if ($requiresPrizePaymentMode) {
+                $lotteryForMode = Lottery::query()->find((int) $data['lottery_id'], ['id', 'draw_date']);
+                if (! app(EntityLotteryPrizePaymentService::class)->canChangePrizePaymentMode($this->currentUser(), $lotteryForMode)) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'El plazo para definir o cambiar la forma de pago de premios finalizó al llegar la fecha del sorteo. Solo el Super Administrador puede modificarla.',
+                    ], 422);
                 }
             }
 

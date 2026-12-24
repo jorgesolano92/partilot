@@ -96,11 +96,11 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold text-dark small mb-1" for="erManagerPasswordInput">
-                                Contraseña del gestor principal de la entidad (obligatoria)
+                            <label class="form-label fw-bold text-dark small mb-1" for="erConfirmWordInput">
+                                Palabra de confirmación (escribe exactamente <code>CONFIRMAR CAMBIO</code>)
                             </label>
-                            <input type="password" id="erManagerPasswordInput" class="form-control er-pill-input"
-                                   placeholder="Introduce la contraseña del gestor principal" autocomplete="current-password">
+                            <input type="text" id="erConfirmWordInput" class="form-control er-pill-input"
+                                   placeholder="CONFIRMAR CAMBIO" autocomplete="off">
                         </div>
 
                         <button type="button" id="btnRevertSoldSubmit" class="btn w-100 fw-bold"
@@ -192,7 +192,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const setId = $('#erSetSelect').val();
         const controlCode = ($('#erControlCodeInput').val() || '').trim();
         const motivo = ($('#erMotivoInput').val() || '').trim();
-        const managerPassword = ($('#erManagerPasswordInput').val() || '');
+        const confirmWord = ($('#erConfirmWordInput').val() || '').trim();
         const feedback = $('#erFeedback');
 
         feedback.addClass('d-none').removeClass('alert alert-success alert-danger').text('');
@@ -206,13 +206,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 set_id: setId,
                 control_code: controlCode,
                 motivo: motivo,
-                manager_password: managerPassword
+                confirm_word: confirmWord
             },
             success: function(res) {
                 feedback.removeClass('d-none').addClass('alert alert-success small mb-0').text(res.message || 'Participación revertida.');
                 $('#erControlCodeInput').val('');
                 $('#erMotivoInput').val('');
-                $('#erManagerPasswordInput').val('');
+                $('#erConfirmWordInput').val('');
                 setTimeout(() => window.location.reload(), 1200);
             },
             error: function(xhr) {

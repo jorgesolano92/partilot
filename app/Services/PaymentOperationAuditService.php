@@ -26,8 +26,17 @@ class PaymentOperationAuditService
             return;
         }
 
+        $impersonatorId = (int) (($request && $request->hasSession())
+            ? $request->session()->get('impersonator_user_id', 0)
+            : session('impersonator_user_id', 0));
+
+        if ($impersonatorId > 0) {
+            $context['impersonated_by_user_id'] = $impersonatorId;
+        }
+
         PaymentOperationAuditLog::create([
             'user_id' => $userId,
+            'impersonated_by_user_id' => $impersonatorId > 0 ? $impersonatorId : null,
             'operation_type' => $operationType,
             'amount' => $amount,
             'entity_id' => $entityId,

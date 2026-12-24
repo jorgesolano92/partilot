@@ -2315,6 +2315,28 @@ class ApiController extends Controller
             return ['has_won' => false, 'prize_amount' => 0, 'prize_category' => null];
         }
 
+        $administrationId = (int) ($set->entity?->administration_id ?? $reserve?->entity?->administration_id ?? 0);
+        if ($lottery) {
+            $scrutinyConfirmedQuery = DB::table('administration_lottery_scrutinies')
+                ->where('lottery_id', $lottery->id)
+                ->where('is_scrutinized', true)
+                ->where('is_saved', true);
+            if ($administrationId > 0) {
+                $scrutinyConfirmedQuery->where('administration_id', $administrationId);
+            }
+            if (! $scrutinyConfirmedQuery->exists()) {
+                return [
+                    'has_won' => false,
+                    'pending_scrutiny' => true,
+                    'draw_status' => 'pending_results',
+                    'prize_amount' => 0,
+                    'prize_tax_withheld' => 0,
+                    'prize_net_amount' => 0,
+                    'prize_category' => 'Pendiente de escrutinio',
+                ];
+            }
+        }
+
         $queryNumbers = \App\Services\Scrutiny\PrizeTaxService::queryNumberVariants($winningNumbers);
 
         $scrutinyResults = DB::table('scrutiny_detailed_results')

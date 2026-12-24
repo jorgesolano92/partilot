@@ -753,12 +753,14 @@ class LotteryScrutinyController extends Controller
                 continue;
             }
 
-            $this->runScrutiny($lottery, $administrationId, [
-                'is_scrutinized' => true,
-                'scrutinized_at' => now(),
-                'scrutinized_by' => $actorUserId,
-                'is_saved' => false,
-            ], true);
+            DB::transaction(function () use ($lottery, $administrationId, $actorUserId) {
+                $this->runScrutiny($lottery, $administrationId, [
+                    'is_scrutinized' => true,
+                    'scrutinized_at' => now(),
+                    'scrutinized_by' => $actorUserId,
+                    'is_saved' => false,
+                ], true);
+            });
 
             $generated++;
         }
@@ -1889,14 +1891,21 @@ class LotteryScrutinyController extends Controller
                 ->with('error', 'El escrutinio ya está confirmado y no puede modificarse');
         }
 
+        $request->merge([
+            'confirmation_word' => mb_strtolower(trim((string) $request->input('confirmation_word', ''))),
+            'reason' => trim((string) $request->input('reason', '')),
+        ]);
+
         $validated = $request->validate([
             'winning_number' => ['required', 'string', 'regex:/^\d{1,5}$/'],
             'premio_por_decimo' => ['required', 'numeric', 'min:0'],
-            'confirmation_word' => ['required', 'string', 'in:CONFIRMAR'],
-            'reason' => ['nullable', 'string', 'max:1000'],
+            'confirmation_word' => ['required', 'string', 'in:cambiar resultado'],
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
         ], [
             'winning_number.regex' => 'El número premiado debe tener entre 1 y 5 dígitos.',
-            'confirmation_word.in' => 'Debes escribir exactamente la palabra CONFIRMAR para aplicar el cambio.',
+            'confirmation_word.in' => 'Debes escribir exactamente "cambiar resultado" para aplicar el cambio.',
+            'reason.required' => 'Debes indicar un motivo para modificar el resultado.',
+            'reason.min' => 'El motivo debe tener al menos 3 caracteres.',
         ]);
 
         $detailedResult = ScrutinyDetailedResult::with('set')

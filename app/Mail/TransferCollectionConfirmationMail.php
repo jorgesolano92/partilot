@@ -13,11 +13,20 @@ class TransferCollectionConfirmationMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public ParticipationCollection $collection) {}
+    public function __construct(public ParticipationCollection $collection)
+    {
+        $this->collection->loadMissing([
+            'user',
+            'items.entity',
+            'items.participation.set.reserve.lottery',
+        ]);
+    }
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Cobro por transferencia registrado - Partilot');
+        return new Envelope(
+            subject: 'Justificante de cobro por transferencia (T-#' . $this->collection->id . ') - Partilot'
+        );
     }
 
     public function content(): Content

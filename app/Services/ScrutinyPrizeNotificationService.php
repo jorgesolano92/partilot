@@ -51,12 +51,7 @@ class ScrutinyPrizeNotificationService
             return;
         }
 
-        $billing = PartilotBillingSetting::current();
-        $partilotBank = [
-            'holder' => trim((string) ($billing->company_name ?? '')) ?: 'PARTILOT S.L.',
-            'nif_cif' => trim((string) ($billing->nif_cif ?? '')),
-            'iban' => trim((string) ($billing->bank_account ?? '')),
-        ];
+        $partilotBank = $this->resolvePartilotBankDetails();
 
         $entitySummaries = [];
         $grandTotalPrize = 0.0;
@@ -147,7 +142,10 @@ class ScrutinyPrizeNotificationService
             $recipientName = $administration->name ?? 'Administración de Lotería';
         }
 
-        $panelUrl = url('/lottery/'.$lottery->id.'/scrutiny/administration/'.$administration->id);
+        $panelUrl = route('lottery.show-administration-scrutiny', [
+            'lottery' => $lottery->id,
+            'administration' => $administration->id,
+        ]);
 
         foreach ($recipients as $email) {
             try {
@@ -254,6 +252,119 @@ class ScrutinyPrizeNotificationService
             'user_id' => $scrutiny->saved_by,
             'created_at' => now(),
         ]);
+
+        if ($setting->contract_status === EntityLotteryPrizeSetting::CONTRACT_PENDING) {
+            try {
+                $this->prizePaymentService->sendContractInvitation(
+                    $setting->fresh(),
+                    (int) ($scrutiny->saved_by ?? auth()->id() ?? 0)
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Error enviando contrato automático tras escrutinio', [
+                    'scrutiny_id' => $scrutiny->id,
+                    'entity_id' => $entity->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Reenvía manualmente el correo post-escrutinio (instrucciones de ingreso / resumen) a la entidad.
+     *
+     * @return array{recipients: array<int, string>, scrutiny_id: int}
+     */
+    public function resendEntitySummary(EntityLotteryPrizeSetting $setting, ?int $userId = null): array
+    {
+        $setting->loadMissing(['entity.manager.user', 'entity.administration', 'lottery']);
+        $entity = $setting->entity;
+        $lottery = $setting->lottery;
+        $administration = $entity?->administration;
+
+        if (! $entity || ! $lottery || ! $administration) {
+            throw new \InvalidArgumentException('Faltan datos de entidad, sorteo o administración.');
+        }
+
+        $scrutiny = AdministrationLotteryScrutiny::query()
+            ->where('administration_id', $administration->id)
+            ->where('lottery_id', $lottery->id)
+            ->where('is_saved', true)
+            ->latest('id')
+            ->first();
+
+        if (! $scrutiny) {
+            throw new \InvalidArgumentException('No existe un escrutinio confirmado para este sorteo y administración.');
+        }
+
+        $managerUser = $entity->manager?->user;
+        $recipients = $this->uniqueEmails([
+            $managerUser?->email,
+            $entity->email,
+        ]);
+
+        if ($recipients === []) {
+            throw new \InvalidArgumentException('La entidad no tiene email configurado para enviar el correo.');
+        }
+
+        $recipientName = trim((string) (($managerUser?->name ?? '').' '.($managerUser?->last_name ?? '')));
+        if ($recipientName === '') {
+            $recipientName = $entity->name ?? 'Entidad';
+        }
+
+        $breakdown = $this->prizePaymentService->buildFundsCalculationBreakdown($setting);
+        $scenarioCode = $this->resolveScenarioCode($setting, $breakdown);
+        $depositConcept = sprintf('PREMIOS-S%d-E%d', (int) $lottery->id, (int) $entity->id);
+        $presencialContact = $this->prizePaymentService->presencialContactPayload($setting);
+        $partilotBank = $this->resolvePartilotBankDetails();
+        $panelUrl = url('/entity-prize-funds');
+
+        foreach ($recipients as $email) {
+            Mail::to($email)->send(new ScrutinyPrizeSummaryToEntityMail(
+                scrutiny: $scrutiny,
+                entity: $entity,
+                administration: $administration,
+                lottery: $lottery,
+                setting: $setting,
+                recipientName: $recipientName,
+                scenarioCode: $scenarioCode,
+                breakdown: $breakdown,
+                partilotBank: $partilotBank,
+                depositConcept: $depositConcept,
+                presencialContact: $presencialContact,
+                panelUrl: $panelUrl,
+            ));
+        }
+
+        EntityLotteryPrizeActivationLog::query()->create([
+            'entity_lottery_prize_setting_id' => $setting->id,
+            'event' => 'scrutiny_email_resent',
+            'payload' => [
+                'scrutiny_id' => (int) $scrutiny->id,
+                'scenario' => $scenarioCode,
+                'recipients' => $recipients,
+            ],
+            'user_id' => $userId,
+            'created_at' => now(),
+        ]);
+
+        return [
+            'recipients' => $recipients,
+            'scrutiny_id' => (int) $scrutiny->id,
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function resolvePartilotBankDetails(): array
+    {
+        $billing = PartilotBillingSetting::current();
+
+        return [
+            'holder' => trim((string) ($billing->company_name ?? '')) ?: 'PARTILOT S.L.',
+            'nif_cif' => trim((string) ($billing->nif_cif ?? '')),
+            'iban' => trim((string) ($billing->bank_account ?? '')),
+        ];
     }
 
     /**

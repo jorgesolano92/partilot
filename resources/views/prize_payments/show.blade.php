@@ -273,13 +273,23 @@
                             </form>
                         @endif
 
+                        @if($setting->contract_pdf_path)
+                            <div class="mb-3">
+                                <a href="{{ route('prize-contract.pdf', $setting->id) }}" class="btn btn-outline-dark btn-sm w-100 rounded-pill">
+                                    Descargar contrato firmado (PDF){{ $setting->contract_reference ? ' · ' . $setting->contract_reference : '' }}
+                                </a>
+                            </div>
+                        @endif
+
                         @if($setting->contract_status === 'pending')
                             <div class="mb-3">
                                 <label class="form-label small fw-semibold mb-1">Contrato de gestión de premios</label>
                                 <div class="d-flex gap-2">
-                                    <form method="POST" action="{{ route('prize-payments.send-contract', $setting->id) }}" class="w-50" onsubmit="return confirm('¿Enviar contrato por email a la entidad?');">
+                                    <form method="POST" action="{{ route('prize-payments.send-contract', $setting->id) }}" class="w-50" onsubmit="return confirm('¿Enviar/reenviar contrato por email a la entidad?');">
                                         @csrf
-                                        <button type="submit" class="btn btn-outline-secondary btn-sm w-100 rounded-pill">Enviar email</button>
+                                        <button type="submit" class="btn btn-outline-secondary btn-sm w-100 rounded-pill">
+                                            {{ $setting->contract_sent_at ? 'Reenviar contrato' : 'Enviar contrato' }}
+                                        </button>
                                     </form>
                                     <form method="POST" action="{{ route('prize-payments.mark-contract-signed', $setting->id) }}" class="w-50" onsubmit="return confirm('¿Marcar contrato como firmado manualmente?');">
                                         @csrf
@@ -288,6 +298,16 @@
                                 </div>
                             </div>
                         @endif
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold mb-1">Comunicación post-escrutinio e ingreso</label>
+                            <form method="POST" action="{{ route('prize-payments.resend-scrutiny-email', $setting->id) }}" onsubmit="return confirm('¿Reenviar a la entidad el correo con el resumen del escrutinio e instrucciones de ingreso?');">
+                                @csrf
+                                <button type="submit" class="btn btn-outline-primary btn-sm w-100 rounded-pill">
+                                    Reenviar email de escrutinio e ingreso
+                                </button>
+                            </form>
+                        </div>
 
                         @if(! $setting->is_unilaterally_blocked && $setting->isModeOnline() && ! $setting->online_payments_enabled)
                             <form method="POST" action="{{ route('prize-payments.activate-online', $setting->id) }}" onsubmit="return confirm('¿Activar el cobro online? Se notificará a los usuarios premiados.');">

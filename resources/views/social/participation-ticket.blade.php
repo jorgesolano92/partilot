@@ -185,6 +185,17 @@
             color: #334155;
         }
 
+        .presencial-box {
+            margin-top: 1rem;
+            padding: 1rem 1.1rem;
+            border-radius: 14px;
+            background: #fff7ed;
+            border: 1px solid #fdba74;
+            color: #9a3412;
+            text-align: left;
+        }
+        .presencial-box h4 { margin-bottom: 0.4rem; color: #9a3412; }
+        .presencial-box p { margin-bottom: 0.35rem; white-space: pre-line; }
         .prize-amount {
             font-size: 2rem;
             font-weight: 800;
@@ -360,9 +371,9 @@
                                 <p>El sorteo aún no se ha celebrado. Vuelve a consultar después de la fecha del sorteo para ver si tu participación tiene premio.</p>
                                 <span class="badge-pill">SORTEO NO CELEBRADO</span>
                             @else
-                                <h4>Resultados pendientes</h4>
-                                <p>El sorteo ya tiene fecha, pero los resultados aún no están publicados.</p>
-                                <span class="badge-pill">RESULTADOS PENDIENTES</span>
+                                <h4>Pendiente de escrutinio</h4>
+                                <p>El sorteo ya tiene fecha, pero la administración de lotería aún no ha confirmado el escrutinio.</p>
+                                <span class="badge-pill">PENDIENTE DE ESCRUTINIO</span>
                             @endif
                         </div>
                     @elseif(!empty($ticket['prize_info']['has_won']))
@@ -371,6 +382,24 @@
                             <div class="prize-amount">{{ number_format($ticket['prize_info']['prize_amount'], 2, ',', '.') }}€</div>
                             <p>Premio por participación</p>
                         </div>
+                        @php
+                            $collection = $ticket['prize_info']['prize_collection'] ?? [];
+                            $presencialText = trim((string) ($collection['presencial_contact']['formatted'] ?? $collection['user_message'] ?? ''));
+                            $showPresencial = !empty($collection) && empty($collection['is_paid']) && (
+                                ($collection['block_reason'] ?? null) === 'mode_presencial'
+                                || ($collection['mode'] ?? null) === 'presencial'
+                                || $presencialText !== ''
+                            );
+                        @endphp
+                        @if($showPresencial)
+                            <div class="presencial-box">
+                                <h4>Cobro presencial</h4>
+                                <p>Esta participación se cobra en la entidad. Presenta el papel. No se puede cobrar online.</p>
+                                @if($presencialText !== '')
+                                    <p>{{ $presencialText }}</p>
+                                @endif
+                            </div>
+                        @endif
                     @else
                         <div class="status-box status-no-prize">
                             <h4>Sin premio</h4>

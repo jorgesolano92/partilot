@@ -96,19 +96,15 @@ class EntityLotteryPrizeSettingsController extends Controller
             'presencial_contact_phone' => 'nullable|string|max:50',
             'presencial_contact_email' => 'nullable|email|max:255',
             'presencial_contact_notes' => 'nullable|string|max:2000',
-            'manager_password' => 'required|string',
+            'confirm_word' => 'required|string|max:40',
         ], [
-            'manager_password.required' => 'Debes introducir la contraseña del gestor principal de la entidad.',
+            'confirm_word.required' => 'Debes escribir exactamente CONFIRMAR CAMBIO para guardar los cambios.',
         ]);
 
-        $primaryUser = $entity->primaryManagerUser();
-        if (! $primaryUser) {
-            return back()->withInput()->with('error', 'La entidad no tiene un gestor principal activo para autorizar el cambio.');
+        if (strtoupper(trim((string) $data['confirm_word'])) !== 'CONFIRMAR CAMBIO') {
+            return back()->withInput()->with('error', 'Frase de confirmación incorrecta. Escribe exactamente CONFIRMAR CAMBIO.');
         }
-        if (! \Illuminate\Support\Facades\Hash::check((string) $data['manager_password'], (string) $primaryUser->password)) {
-            return back()->withInput()->with('error', 'La contraseña del gestor principal de la entidad no es correcta.');
-        }
-        unset($data['manager_password']);
+        unset($data['confirm_word']);
 
         $this->prizePaymentService->updatePresencialContact($setting, $data, (int) $user->id);
 

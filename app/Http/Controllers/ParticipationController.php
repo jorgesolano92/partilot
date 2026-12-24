@@ -1112,9 +1112,10 @@ class ParticipationController extends Controller
         $numeroReservado = $reservedDisplay['numeroReservado'];
         $numerosReservados = $reservedDisplay['numerosReservados'];
 
-        $totalPerParticipation = round($set->pricePerParticipation(), 2);
-        $donationPerParticipation = round((float) ($set->donation_amount ?? 0), 2);
-        $playedPerParticipation = max(0.0, round($totalPerParticipation - $donationPerParticipation, 2));
+        $amounts = $this->resolveSetParticipationAmounts($set);
+        $totalPerParticipation = $amounts['total'];
+        $donationPerParticipation = $amounts['donativo'];
+        $playedPerParticipation = $amounts['jugado'];
 
         return response()->json([
             'success' => true,
@@ -1194,9 +1195,10 @@ class ParticipationController extends Controller
             $fechaSorteo = $lottery && $lottery->draw_date
                 ? $lottery->draw_date->format('d/m/y')
                 : '—';
-            $importeJugado = (float) ($set->played_amount ?? 0);
-            $donativo = (float) ($set->donation_amount ?? 0);
-            $importeTotal = round($importeJugado + $donativo, 2);
+            $amounts = $this->resolveSetParticipationAmounts($set);
+            $importeJugado = $amounts['jugado'];
+            $donativo = $amounts['donativo'];
+            $importeTotal = $amounts['total'];
             // sale_date/sale_time se guardan en hora local de la aplicación: se envían con su desfase real.
             $saleDateTime = $p->sale_date
                 ? \Carbon\Carbon::parse(
@@ -1296,9 +1298,10 @@ class ParticipationController extends Controller
                     ? $lottery->draw_date->format('d/m/y')
                     : '—';
                 $qty = (int) $p->quantity;
-                $importeJugado = (float) ($set->played_amount ?? 0);
-                $donativo = (float) ($set->donation_amount ?? 0);
-                $importeTotal = round(($importeJugado + $donativo) * max(1, $qty), 2);
+                $amounts = $this->resolveSetParticipationAmounts($set);
+                $importeJugado = $amounts['jugado'];
+                $donativo = $amounts['donativo'];
+                $importeTotal = round($amounts['total'] * max(1, $qty), 2);
                 $setLabel = $this->setHistorialLabel($set);
                 $sorteoLabel = $this->lotteryHistorialLabel($lottery);
 
@@ -1688,6 +1691,22 @@ class ParticipationController extends Controller
     /**
      * Formatear participación para respuesta de cartera/detalle (entidad, fecha, importes, nº referencia).
      */
+    /**
+     * Calcula importe jugado, donativo y total por participación teniendo en cuenta sets multinúmero.
+     */
+    private function resolveSetParticipationAmounts(Set $set): array
+    {
+        $total = round($set->pricePerParticipation(), 2);
+        $donativo = round((float) ($set->donation_amount ?? 0), 2);
+        $jugado = max(0.0, round($total - $donativo, 2));
+
+        return [
+            'jugado' => $jugado,
+            'donativo' => $donativo,
+            'total' => $total,
+        ];
+    }
+
     private function formatParticipationForWallet(Participation $participation, string $referencia): array
     {
         $set = $participation->set()->with(['reserve.lottery', 'entity.administration', 'designFormats'])->first();
@@ -1718,9 +1737,10 @@ class ParticipationController extends Controller
                 }
             }
         }
-        $importeJugado = (float) ($set->played_amount ?? 0);
-        $donativo = (float) ($set->donation_amount ?? 0);
-        $importeTotal = $importeJugado + $donativo;
+        $amounts = $this->resolveSetParticipationAmounts($set);
+        $importeJugado = $amounts['jugado'];
+        $donativo = $amounts['donativo'];
+        $importeTotal = $amounts['total'];
         $participationCode = $participation->participation_code ?? '';
         $isDigital = str_starts_with($participationCode, '1D/') || $this->setIsDigitalOnly($set);
         $administration = $entity?->administration;
@@ -1728,7 +1748,12 @@ class ParticipationController extends Controller
         $drawStatus = $publicCheck->resolveDrawStatus($lottery);
         $prizeInfo = app(ApiController::class)->getPrizeInfoForReference($numeroReferencia);
 
-        return [
+        $prizeAmount = (float) ($prizeInfo['prize_amount'] ?? 0);
+        $gate = ($drawStatus === 'completed' && ! empty($prizeInfo['has_won']) && $prizeAmount > 0)
+            ? $this->prizePaymentService()->evaluateOnlineCollection($participation, $prizeAmount)
+            : [];
+
+        return array_merge([
             'id' => $participation->id,
             'referencia' => $referencia,
             'entidad' => $entity ? $entity->name : '—',
@@ -1770,7 +1795,7 @@ class ParticipationController extends Controller
                 : null,
             'setLabel' => $this->setHistorialLabel($set),
             'set_number' => $set->set_number ?? null,
-        ];
+        ], $gate);
     }
 
     /**
@@ -2243,10 +2268,6 @@ class ParticipationController extends Controller
                     ]);
                 }
 
-                if ($verifiedInApp) {
-                    $col->markVerified();
-                }
-
                 return $col;
             });
         } catch (\RuntimeException $e) {
@@ -2254,6 +2275,12 @@ class ParticipationController extends Controller
         }
 
         if ($verifiedInApp) {
+            try {
+                $collection->confirmVerification();
+            } catch (\Throwable $e) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Tu solicitud de cobro ha sido verificada y registrada correctamente.',
@@ -4128,6 +4155,10 @@ class ParticipationController extends Controller
                     $item['presencial_contact'] = $this->prizePaymentService()->presencialContactPayload($setting);
                 }
             }
+
+            if (($gate['block_reason'] ?? null) === 'high_decimo_prize' && $participation->requiresOnlinePrizeCollection()) {
+                $item['high_prize_justification'] = $this->prizePaymentService()->highPrizeJustificationPayload($participation);
+            }
         }
 
         return $item;
@@ -4654,12 +4685,10 @@ class ParticipationController extends Controller
             'new_status' => 'required|in:disponible,asignada,devuelta,anulada',
             'motivo' => 'required|string|min:3|max:500',
             'confirm_word' => 'required|string|max:30',
-            'manager_password' => 'required|string',
         ], [
             'motivo.required' => 'Debe indicar el motivo del cambio de estado.',
             'motivo.min' => 'El motivo debe tener al menos 3 caracteres.',
             'confirm_word.required' => 'Debe escribir la palabra de confirmación CAMBIAR.',
-            'manager_password.required' => 'Debes introducir la contraseña del gestor principal de la entidad.',
         ]);
 
         if (strtoupper(trim((string) $validated['confirm_word'])) !== 'CAMBIAR') {
@@ -4670,19 +4699,6 @@ class ParticipationController extends Controller
         }
 
         $set = Set::with('entity')->findOrFail((int) $validated['set_id']);
-        $primaryUser = $set->entity?->primaryManagerUser();
-        if (! $primaryUser) {
-            return response()->json([
-                'success' => false,
-                'message' => 'La entidad no tiene un gestor principal activo para autorizar el cambio.',
-            ], 422);
-        }
-        if (! \Illuminate\Support\Facades\Hash::check((string) $validated['manager_password'], (string) $primaryUser->password)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'La contraseña del gestor principal de la entidad no es correcta.',
-            ], 422);
-        }
         $ids = array_values(array_unique(array_map('intval', $validated['participation_ids'])));
         $newStatus = (string) $validated['new_status'];
         $motivo = trim((string) $validated['motivo']);
@@ -4892,25 +4908,24 @@ class ParticipationController extends Controller
             'set_id' => 'required|integer|exists:sets,id',
             'control_code' => 'required|string|min:18|max:30',
             'motivo' => 'required|string|min:3|max:500',
-            'manager_password' => 'required|string',
+            'confirm_word' => 'required|string|max:40',
         ], [
             'control_code.required' => 'Debes introducir los dígitos de control de la participación física.',
             'control_code.min' => 'El código de control debe tener al menos 18 dígitos (20-21 dígitos impresos).',
             'motivo.required' => 'Debes indicar el motivo del error.',
-            'manager_password.required' => 'Debes introducir la contraseña del gestor principal de la entidad.',
+            'confirm_word.required' => 'Debes escribir exactamente CONFIRMAR CAMBIO para autorizar la operación.',
         ]);
+
+        if (strtoupper(trim((string) $validated['confirm_word'])) !== 'CONFIRMAR CAMBIO') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Frase de confirmación incorrecta. Escribe exactamente CONFIRMAR CAMBIO.',
+            ], 422);
+        }
 
         $set = Set::with(['entity', 'reserve.lottery'])->findOrFail((int) $validated['set_id']);
         if (! $user->canAccessEntity((int) $set->entity_id)) {
             return response()->json(['success' => false, 'message' => 'No tienes permisos sobre esta entidad.'], 403);
-        }
-
-        $primaryUser = $set->entity?->primaryManagerUser();
-        if (! $primaryUser) {
-            return response()->json(['success' => false, 'message' => 'La entidad no tiene un gestor principal activo para autorizar el cambio.'], 422);
-        }
-        if (! \Illuminate\Support\Facades\Hash::check((string) $validated['manager_password'], (string) $primaryUser->password)) {
-            return response()->json(['success' => false, 'message' => 'La contraseña del gestor principal de la entidad no es correcta.'], 422);
         }
 
         [$inSalePeriod, $periodReason] = $this->isSetInActiveSalePeriod($set);

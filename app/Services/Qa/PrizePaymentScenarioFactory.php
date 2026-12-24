@@ -207,7 +207,7 @@ class PrizePaymentScenarioFactory
             (int) $this->entity->id,
             (int) $this->lottery->id,
             EntityLotteryPrizeSetting::MODE_ONLINE,
-            $userId,
+            (int) $this->superadmin->id,
             EntityLotteryPrizeSetting::PAYER_PARTILOT
         );
     }
@@ -218,7 +218,7 @@ class PrizePaymentScenarioFactory
             (int) $this->entity->id,
             (int) $this->lottery->id,
             EntityLotteryPrizeSetting::MODE_ONLINE,
-            $userId,
+            (int) $this->superadmin->id,
             EntityLotteryPrizeSetting::PAYER_ENTITY
         );
     }
@@ -229,7 +229,7 @@ class PrizePaymentScenarioFactory
             (int) $this->entity->id,
             (int) $this->lottery->id,
             EntityLotteryPrizeSetting::MODE_PRESENCIAL,
-            $userId
+            (int) $this->superadmin->id
         );
     }
 
